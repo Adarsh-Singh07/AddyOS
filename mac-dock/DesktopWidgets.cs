@@ -552,7 +552,7 @@ namespace MacDock
         {
             if (veiled == on || IsDisposed || surface == null) return;
             veiled = on;
-            if (on) { LiveBlur.Set(this); surface.Present(Handle, Left, Top, 0); return; }
+            if (on) { LiveBlur.Set(this); surface.Present(Handle, Left, Top, (byte)(paging ? 1 : 0)); return; } // alpha 0 would also stop mouse hits: the rest of a swipe must still reach the tile
             LiveBlur.Set(this, new GlassShape(new RectangleF(0, 0, Width, Height), DeskArt.Radius * scale));
             Render(); Push();
         }
