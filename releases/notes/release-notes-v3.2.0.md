@@ -1,24 +1,24 @@
 MacDock 3.2.0: over 40 desktop widgets, a StandBy screensaver, wallpapers, a Siri-style assistant, a rebuilt Control Center and much more.
 
-![MacDock](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/screenshots/v3.2/mockups/desktop.png)
+![MacDock](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/desktop.png)
 
 ## Dynamic Island
-![Dynamic Island](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/docs/v3.2/island.gif)
+![Dynamic Island](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/docs/v3.2/island.gif)
 
 ## Genie effect
-![Genie effect](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/docs/v3.2/genie.gif)
+![Genie effect](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/docs/v3.2/genie.gif)
 
 ## Control Center
-![Control Center](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/screenshots/v3.2/mockups/control-center.png)
+![Control Center](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/control-center.png)
 
 ## Launchpad
-![Launchpad](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/screenshots/v3.2/mockups/launchpad.png)
+![Launchpad](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/launchpad.png)
 
 ## Desktop widgets
-![Desktop widgets](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/screenshots/v3.2/mockups/widgets.png)
+![Desktop widgets](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/widgets.png)
 
 ## Wallpapers
-![Wallpapers](https://raw.githubusercontent.com/gadgetcue/MacDock/v3.2.0/screenshots/v3.2/mockups/wallpapers.png)
+![Wallpapers](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/wallpapers.png)
 
 # Changes since v3.1
 ### Desktop widgets
