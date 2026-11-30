@@ -10,7 +10,7 @@ namespace MacDock
     {
         public const string Target = "[trash]";
 
-        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        [StructLayout(LayoutKind.Sequential)] // 24 bytes on x64; Pack = 4 made the query fail, so the bin always looked empty
         struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

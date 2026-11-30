@@ -46,7 +46,7 @@ You do not have to take our word for it:
 - **Notifications**: Windows notifications are read straight from the system database, so they show up instantly.
 - **Control Center**: Wi-Fi, Bluetooth, AirDrop-style tile, Focus, display brightness and sound sliders, using real Windows APIs.
 - **Mission Control and Launchpad**: overview of every open window plus an All Apps page; add apps to the dock by dragging.
-- **Touchpad gestures**: 4- or 5-finger swipe up/down on a Precision Touchpad opens and closes Mission Control.
+- **Touchpad gestures**: macOS-style multi-finger gestures on a Precision Touchpad (Settings > Touchpad Gestures, off by default).
 - **Spotlight**: global hotkey search.
 - **Settings app**: dock, theme and icon options.
 - **Icon packs**: `.icns` icon packs in `icons/` and `dark-icons/`, with optional macosicons.com lookup.

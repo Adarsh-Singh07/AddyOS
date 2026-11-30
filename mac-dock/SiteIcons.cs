@@ -40,6 +40,8 @@ namespace MacDock
             }
             catch { }
 
+            if (!NetCfg.Allowed) return null; // saved icons above still show
+
             lock (pending)
             {
                 if (failed.Contains(host) || !pending.Add(host)) return null;

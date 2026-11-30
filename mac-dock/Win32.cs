@@ -58,10 +58,28 @@ namespace MacDock
         // dock's UI thread, and one stuck request never delays the next. Several windows are raised in the order given.
         public static void Focus(params IntPtr[] windows)
         {
-            if (windows.Length == 1 && IsOurs(windows[0])) { FocusNow(windows[0]); return; } // our own window: on the calling (UI) thread
+            if (windows.Length == 1 && IsOurs(windows[0])) // our own window: on the calling (UI) thread
+            {
+                IntPtr own = windows[0];
+                // Minimized, it flies back out of its tile like any window; the restore itself still runs on the UI thread.
+                if (NativeMethods.IsIconic(own) && Genie.TryRestore(own, () => { var d = DockForm.Instance; if (d != null) d.BeginInvoke(new Action(() => FocusNow(own, false))); })) return;
+                FocusNow(own, true);
+                return;
+            }
+            // A minimized window flies out of its dock icon first; Genie calls back to restore it (UI thread only, else false).
+            // No lift above topmost windows then: it would put the unpainted window over the effect's last picture.
+            if (windows.Length == 1 && NativeMethods.IsIconic(windows[0]) && Genie.TryRestore(windows[0], () => Raise(windows, false))) return;
+            Raise(windows, true);
+        }
+
+        // Like Focus, but never above topmost windows: for a window arriving under a picture that is still flying.
+        public static void FocusUnder(IntPtr h) { Raise(new[] { h }, false); }
+
+        static void Raise(IntPtr[] windows, bool lift)
+        {
             var t = new System.Threading.Thread(() =>
             {
-                try { MSG m; PeekMessage(out m, IntPtr.Zero, 0, 0, 0); foreach (IntPtr h in windows) FocusNow(h); } // PeekMessage: AttachThreadInput needs a message queue
+                try { MSG m; PeekMessage(out m, IntPtr.Zero, 0, 0, 0); foreach (IntPtr h in windows) FocusNow(h, lift); } // PeekMessage: AttachThreadInput needs a message queue
                 catch (Exception ex) { Program.Log(ex); }
             }) { IsBackground = true, Priority = System.Threading.ThreadPriority.AboveNormal };
             t.Start();
@@ -70,7 +88,7 @@ namespace MacDock
         [DllImport("user32.dll")] static extern bool PeekMessage(out MSG m, IntPtr h, uint min, uint max, uint remove);
         static bool IsOurs(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); return pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id; }
 
-        static void FocusNow(IntPtr h)
+        static void FocusNow(IntPtr h, bool lift)
         {
             if (!NativeMethods.IsWindow(h)) return;
             // A frozen app must never freeze the dock: restore it asynchronously and never tie our input queue to its thread.
@@ -92,8 +110,8 @@ namespace MacDock
                 if (tgtThread != 0 && tgtThread != me && tgtThread != fgThread && Answers(h)) a2 = AttachThreadInput(me, tgtThread, true);
                 const uint NOSIZE = 1, NOMOVE = 2, SHOW = 0x40, ASYNC = 0x4000; // ASYNC: never wait on the target app's thread
                 SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, NOMOVE | NOSIZE | ASYNC); // to the top (what BringWindowToTop did)
-                SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, NOMOVE | NOSIZE | SHOW | ASYNC); // above any topmost window...
-                SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, NOMOVE | NOSIZE | SHOW | ASYNC); // ...then back to a normal window
+                if (lift) SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, NOMOVE | NOSIZE | SHOW | ASYNC); // above any topmost window...
+                if (lift) SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, NOMOVE | NOSIZE | SHOW | ASYNC); // ...then back to a normal window
                 NativeMethods.SetForegroundWindow(h);
             }
             finally
@@ -254,17 +272,20 @@ namespace MacDock
     {
         public static bool Light;
 
-        public static void Refresh()
+        public static void Refresh() { Light = Read(); }
+
+        // The Windows setting, without adopting it: a change goes through ThemeFade.Switch.
+        public static bool Read()
         {
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
                 {
                     object v = key == null ? null : key.GetValue("AppsUseLightTheme");
-                    Light = v is int && (int)v == 1;
+                    return v is int && (int)v == 1;
                 }
             }
-            catch { Light = false; }
+            catch { return false; }
         }
     }
 }

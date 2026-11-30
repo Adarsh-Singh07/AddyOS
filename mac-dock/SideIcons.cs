@@ -15,12 +15,12 @@ namespace MacDock
             c = Blue;
             switch (key)
             {
-                case "general": case "dock": case "menubar": case "sys-about": case "windows": case "island": case "controlcenter": case "shortcuts": case "advanced": case "about": c = Grey; return true;
+                case "screensaver": case "capture": case "general": case "dock": case "menubar": case "sys-about": case "windows": case "island": case "island-widgets": case "island-nowplaying": case "island-alerts": case "island-popups": case "island-gestures": case "island-internet": case "island-siri": case "island-advanced": case "controlcenter": case "touchpad": case "shortcuts": case "advanced": case "about": c = Grey; return true;
                 case "appearance": c = White; return true;
                 case "icons": c = Orange; return true;
                 case "sys-power": case "sys-time": c = Green; return true;
                 case "sys-notif": c = Red; return true;
-                case "sys-personal": c = Pink; return true;
+                case "sys-personal": case "wallpaper": c = Pink; return true;
                 case "launchpad": case "sys-display": case "sys-network": case "sys-privacy": case "sys-apps": case "sys-accounts": case "sys-update": case "sys-files": return true;
             }
             return false;
@@ -38,6 +38,19 @@ namespace MacDock
             using (var path = SetUi.Round(r, 6.5f))
             using (var lg = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), Color.FromArgb(36, 36, 38), Color.FromArgb(24, 24, 26), 90f))
                 g.FillPath(lg, path);
+            if (key == "wallpaper")
+            {
+                // A picture: rounded frame, sun and a wave, one round-capped stroke.
+                float x = r.X + r.Width / 2f, y = r.Y + r.Height / 2f;
+                using (var pen = new Pen(c, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    using (var frame = SetUi.Round(new RectangleF(x - 7.5f, y - 6.25f, 15f, 12.5f), 3f)) g.DrawPath(pen, frame);
+                    g.DrawEllipse(pen, x - 4.5f, y - 3.4f, 2.8f, 2.8f);
+                    g.DrawBezier(pen, x - 7f, y + 3.6f, x - 1f, y - 2.6f, x + 1.5f, y + 5.6f, x + 7f, y + 0.4f);
+                }
+                g.Restore(old);
+                return true;
+            }
             try
             {
                 var fam = Typography.SystemFamily(fontName); // shared and cached: never disposed

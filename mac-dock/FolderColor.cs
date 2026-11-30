@@ -144,7 +144,7 @@ namespace MacDock
     {
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
 
-        public static string Show(string current)
+        public static string Show(string current, string title = "Rename")
         {
             string result = null;
             using (var f = new System.Windows.Forms.Form())
@@ -152,7 +152,7 @@ namespace MacDock
             using (var ok = new System.Windows.Forms.Button())
             using (var cancel = new System.Windows.Forms.Button())
             {
-                f.Text = "Rename"; f.TopMost = true; f.ShowInTaskbar = false;
+                f.Text = title; f.TopMost = true; f.ShowInTaskbar = false;
                 f.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
                 f.MaximizeBox = false; f.MinimizeBox = false;
                 f.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;

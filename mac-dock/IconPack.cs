@@ -134,6 +134,8 @@ namespace MacDock
         {
             if (!Enabled) return null;
             if (kind == Kind.App && IconChoice.UseOriginal(target, label)) return null;
+            // Web apps keep their own icon unless "MacDock Icon" was picked for that app.
+            if (kind == Kind.App && IconChoice.Mode(target, label) != "pack" && Pwa.IsWebApp(target, label)) return null;
             switch (kind)
             {
                 case Kind.Mission: return Load("Mission Control");

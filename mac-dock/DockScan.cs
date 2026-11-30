@@ -45,7 +45,17 @@ namespace MacDock
         }
 
         // First snapshot, taken on the UI thread at startup before the background thread exists.
-        public static Snap ScanNow(string cfg) { configPath = cfg; var s = Scan(); latest = s; return s; }
+        // A slow drive must not hold up startup: after half a second the dock starts from the last known kinds.
+        public static void ScanNow(string cfg)
+        {
+            configPath = cfg;
+            var t = new Thread(() => { try { var s = Scan(); lock (wake) if (latest == null || latest.Sig == "") latest = s; } catch (Exception ex) { Program.Log(ex); } });
+            t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start();
+            if (t.Join(500)) return;
+            var f = new Snap { Running = new Dictionary<string, List<IntPtr>>(StringComparer.OrdinalIgnoreCase), Kinds = new Dictionary<string, Kind?>(StringComparer.OrdinalIgnoreCase), Stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase), Sig = "" };
+            lock (wake) if (latest == null) latest = f;
+            Program.Log("DockScan: first scan still running, starting from cached app details");
+        }
 
         public static void Start(Control ui, Action changed)
         {
@@ -92,7 +102,9 @@ namespace MacDock
                 {
                     Kind k; s.Kinds[t] = DockForm.TryClassify(t, out k) ? (Kind?)k : null;
                     s.Stamps[t] = DockForm.FileStamp(t);
+                    if (AppInfo.Slow(t)) { AppInfo.Remember("K", t, s.Kinds[t].HasValue ? s.Kinds[t].Value.ToString() : ""); AppInfo.Remember("S", t, s.Stamps[t].ToString()); }
                 }
+                AppInfo.Save();
                 foreach (string t in s.Running.Keys) if (!s.Stamps.ContainsKey(t)) s.Stamps[t] = DockForm.FileStamp(t);
                 try { s.ConfigStamp = configPath != null && File.Exists(configPath) ? File.GetLastWriteTime(configPath) : DateTime.MinValue; } catch { }
                 var sb = new System.Text.StringBuilder();
@@ -120,6 +132,16 @@ namespace MacDock
         {
             Snap s = latest; Kind? k;
             if (s != null && target != null && s.Kinds.TryGetValue(target, out k)) { kind = k ?? Kind.File; return k.HasValue; }
+            if (AppInfo.Slow(target))
+            {
+                // Not scanned yet: answer from the cache or the name alone; the scan corrects it.
+                string known = AppInfo.Recall("K", target);
+                if (known == "") { kind = Kind.File; return false; }
+                if (known != null && Enum.TryParse(known, out kind)) return true;
+                string ext = Path.GetExtension(target).ToLowerInvariant();
+                kind = ext == ".exe" || ext == ".lnk" ? Kind.App : ext.Length == 0 ? Kind.Folder : Kind.File;
+                return true;
+            }
             Program.Log("DockScan: untracked target classified on UI " + target);
             return DockForm.TryClassify(target, out kind);
         }
@@ -129,8 +151,11 @@ namespace MacDock
             Snap s = latest; long v;
             if (s != null && target != null && s.Stamps.TryGetValue(target, out v)) return v;
             if (string.IsNullOrEmpty(target) || target.Length < 3 || target[1] != ':') return 0; // FileStamp is 0 for these anyway
+            if (AppInfo.Slow(target)) return RecalledStamp(target);
             return DockForm.FileStamp(target);
         }
+
+        public static long RecalledStamp(string target) { long v; return long.TryParse(AppInfo.Recall("S", target), out v) ? v : 0; }
     }
 
     // Builds dock icons on one background (STA) thread. The UI waits at most a moment for a new icon, then shows a
@@ -162,6 +187,7 @@ namespace MacDock
             return null;
         }
 
+        public static bool Idle { get { lock (queue) return pending.Count == 0; } }
         public static bool IsPending(string key) { lock (queue) return pending.ContainsKey(key); }
 
         static void Loop(Control ui)

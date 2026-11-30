@@ -29,12 +29,16 @@ namespace MacDock
         public string Launch;          // the toast's launch string (a chat id, a protocol link, ...), if it has one
         public string ActivationType;  // the toast's activationType ("protocol" for a link), if it says
         public DateTime Time;
+        public string Image;           // local path of the picture the toast carries, if any
+        public string Logo;            // the appLogoOverride source (a chat app's sender picture), if any
+        public string Attribution;     // the small site line of a web toast ("web.whatsapp.com"), if any
     }
 
     sealed class MediaInfo
     {
         public string Title;
         public string Artist;
+        public string Album;
         public bool Playing;
         public System.Drawing.Bitmap Art;   // SMTC thumbnail, or null
     }
@@ -518,7 +522,7 @@ namespace MacDock
                 if (a.Success) activation = a.Groups[1].Value;
             }
 
-            return new NotificationInfo
+            var info = new NotificationInfo
             {
                 Id = id,
                 App = AppDirectory.NameFor(appId),
@@ -527,8 +531,12 @@ namespace MacDock
                 Body = texts.Count > 1 ? string.Join(" ", texts.Skip(1)) : "",
                 Launch = launch,
                 ActivationType = activation,
-                Time = time
+                Time = time,
+                Image = NotifPhotos.FromPayload(payload)
             };
+            ChatAvatars.FromPayload(payload, info);
+            if (!IsDismissed(info)) ChatAvatars.Fetch(info); // save the picture while the app's file is still there
+            return info;
         }
 
         // Asks Windows to clear its notification list. This call is quick; only the fetch API is slow.
@@ -540,17 +548,20 @@ namespace MacDock
                 object listener = Rt.GetStatic(type, "Current");
                 if (Rt.Call(listener, "GetAccessStatus").ToString() == "Allowed") Rt.Call(listener, "ClearNotifications");
             }
-            catch (Exception ex) { Program.Log(ex); }
+            // 0x80070490 "Element not found": the list is already empty.
+            catch (Exception ex) { if (ex.GetBaseException().HResult != unchecked((int)0x80070490)) Program.Log(ex); }
             lastStamp = DateTime.MinValue; // re-read on the next poll
         }
     }
 
-    static class MediaFeed
+    static partial class MediaFeed
     {
         static object manager;
         static object session;
+        // App id of the current media session (for per-app Island styles).
+        public static string SourceId { get { object s = session; try { return s == null ? null : (string)Rt.Get(s, "SourceAppUserModelId"); } catch { return null; } } }
 
-        public static MediaInfo Poll()
+        static MediaInfo PollNow()
         {
             try
             {
@@ -569,21 +580,45 @@ namespace MacDock
 
                 string artist = (string)Rt.Get(props, "Artist") ?? "";
                 string key = title + "\n" + artist;
-                if (key != artKey) { artKey = key; art = LoadArt(props); }
+                // The old cover stays until the new one is there; a track that has none loses it after a few polls.
+                if (key != artKey) { artKey = key; artPolls = 0; var cover = LoadArt(props); artFresh = cover != null; SetArt(cover ?? art); }
+                else if (++artPolls == 2 || artPolls == 6)
+                {
+                    var cover = LoadArt(props);
+                    if (cover != null) artFresh = true;
+                    SetArt(cover ?? (artPolls == 6 && !artFresh ? null : art)); // thumbnails often arrive after the title
+                }
+                bool playing = Rt.Get(Rt.Call(session, "GetPlaybackInfo"), "PlaybackStatus").ToString() == "Playing";
+                Timeline = ReadTimeline(session, playing);
+                ReadModes(session);
 
                 return new MediaInfo
                 {
                     Title = title,
                     Artist = artist,
+                    Album = AlbumOf(props),
                     Art = art,
-                    Playing = Rt.Get(Rt.Call(session, "GetPlaybackInfo"), "PlaybackStatus").ToString() == "Playing"
+                    Playing = playing
                 };
             }
             catch { manager = null; session = null; return null; }
         }
 
+        static string AlbumOf(object props) { try { return (string)Rt.Get(props, "AlbumTitle") ?? ""; } catch { return ""; } }
+
         static string artKey;
+        static int artPolls;
+        static bool artFresh;
         static System.Drawing.Bitmap art;
+        static readonly List<KeyValuePair<DateTime, System.Drawing.Bitmap>> oldArt = new List<KeyValuePair<DateTime, System.Drawing.Bitmap>>();
+
+        // Replaced covers are disposed 30 s later: the UI may still be drawing the last one.
+        static void SetArt(System.Drawing.Bitmap next)
+        {
+            if (next != art && art != null) oldArt.Add(new KeyValuePair<DateTime, System.Drawing.Bitmap>(DateTime.UtcNow, art));
+            art = next;
+            while (oldArt.Count > 0 && (DateTime.UtcNow - oldArt[0].Key).TotalSeconds > 30) { oldArt[0].Value.Dispose(); oldArt.RemoveAt(0); }
+        }
 
         static System.Drawing.Bitmap LoadArt(object props)
         {

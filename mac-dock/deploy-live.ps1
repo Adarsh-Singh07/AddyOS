@@ -13,7 +13,7 @@ if (-not $Log) {
     if ($virtual) {
         New-Item -ItemType Directory -Force "$PSScriptRoot\scratch" | Out-Null
         $out = "$PSScriptRoot\scratch\deploy.log"; Remove-Item $out -ea 0
-        $cmd = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Log `"$out`""
+        $cmd = "powershell.exe -NoProfile -File `"$PSCommandPath`" -Log `"$out`""
         if ($Source) { $cmd += " -Source `"$((Resolve-Path -LiteralPath $Source).Path)`"" }
         if ($Backup) { $cmd += " -Backup `"$Backup`"" }
         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $PSScriptRoot }
@@ -28,6 +28,9 @@ function Say($m) { if ($Log) { Add-Content -LiteralPath $Log $m } else { $m } }
 try {
     $exe = "$live\MacDock.exe"; $root = Split-Path $PSScriptRoot
     if (-not $Source -and -not (Test-Path $exe)) { throw 'no live install and no -Source' }
+    if ($Source -and (Test-Path $exe) -and (Get-FileHash -LiteralPath $Source).Hash -eq (Get-FileHash -LiteralPath $exe).Hash) {
+        Say 'installed exe is identical: not copied'; Remove-Item -LiteralPath $Source; $Source = ''
+    }
     if ($Source) {
         Copy-Item -LiteralPath $Source "$exe.tmp" -Force
         if ($Backup -and (Test-Path $exe)) { Copy-Item $exe $Backup -Force }
@@ -54,18 +57,19 @@ try {
                 if ((Test-Path "$PSScriptRoot\$f") -and -not (Test-Path "$live\$f")) { Copy-Item "$PSScriptRoot\$f" "$live\$f" }
             }
         }
-        # Guard: starts at logon and every minute, on battery too, no run time limit.
+        # Guard: starts at logon and every 5 minutes (covers crashes and sleep), on battery too, no run time limit.
         $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $triggers = (New-ScheduledTaskTrigger -AtLogOn -User $me), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1))
+        $triggers = (New-ScheduledTaskTrigger -AtLogOn -User $me), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5))
         $off = (Get-ItemProperty 'HKCU:\Software\MacDock' -ea 0).AutostartChoice -eq 0
-        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+        $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         $when = @{}; if (-not $off) { $when.Trigger = $triggers }  # start at login off: restart-only task
         Register-ScheduledTask -TaskName MacDockGuard -Force -Action (New-ScheduledTaskAction -Execute "`"$exe`"" -WorkingDirectory $live) @when -Settings $set -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive) | Out-Null
         # Autostart value (only if present) and GPU preference follow the exe.
         $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
         if ((Get-ItemProperty $run).MacDock) { Set-ItemProperty $run MacDock "`"$exe`"" }
         $gpu = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
-        if (Test-Path $gpu) { Set-ItemProperty $gpu $exe 'GpuPreference=1;' }
+        # Integrated GPU unless a choice is already stored (Settings > General > Graphics processor, or Windows).
+        if ((Test-Path $gpu) -and $null -eq (Get-ItemProperty $gpu -Name $exe -ea SilentlyContinue)) { Set-ItemProperty $gpu $exe 'GpuPreference=1;' }
         $send = 'HKCU:\Software\Classes\Directory\shell\MacDockLocalSend\command'
         if (Test-Path -LiteralPath $send) { Set-ItemProperty -LiteralPath $send '(default)' "`"$exe`" --send `"%1`"" }
         if (Test-Path $gpu) { Remove-ItemProperty $gpu "$PSScriptRoot\MacDock.exe" -ea SilentlyContinue }

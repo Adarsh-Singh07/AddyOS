@@ -1,7 +1,17 @@
-﻿$ErrorActionPreference='Continue'
+$ErrorActionPreference='Continue'
 cd "D:\#AI workflows\Claude work\Windows Apps\MacDock\mac-dock"; $w=$env:WINDIR; $g="$w\Microsoft.NET\assembly\GAC_MSIL"
-Remove-Item MacDock.new.exe -ea 0
-& "$w\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /win32icon:macdock.ico /win32manifest:app.manifest /unsafe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Data.dll /r:Microsoft.VisualBasic.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll "/r:$g\WindowsBase\v4.0_4.0.0.0__31bf3856ad364e35\WindowsBase.dll" "/r:$g\UIAutomationClient\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationClient.dll" "/r:$g\UIAutomationTypes\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationTypes.dll" /resource:localsend.png,localsend.png /out:MacDock.new.exe *.cs | Select-String "error"
-if (Test-Path MacDock.new.exe) { & "$PSScriptRoot/check-icon.ps1" MacDock.new.exe; if ($LASTEXITCODE -ne 0) { Remove-Item MacDock.new.exe; "ABORTED: no icon"; return } }
+# Output keeps the name MacDock.exe so the version resource's OriginalFilename is right.
+$new = "$PSScriptRoot\scratch\out\MacDock.exe"; New-Item -ItemType Directory -Force (Split-Path $new) | Out-Null
+Remove-Item -LiteralPath $new -ea 0
+# Roslyn (VS Build Tools) gives deterministic output: unchanged source = unchanged file hash.
+$csc = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"; $det = '/deterministic+', '/langversion:5'
+if (-not (Test-Path $csc)) { $csc = "$w\Microsoft.NET\Framework64\v4.0.30319\csc.exe"; $det = @() }
+# WinRT metadata for the live blur (Windows.UI.Composition, see LiveBlur.cs).
+$f = "$w\Microsoft.NET\Framework64\v4.0.30319"; $m = "$w\System32\WinMetadata"
+$winrt = "/r:$f\System.Runtime.dll", "/r:$f\System.Runtime.InteropServices.WindowsRuntime.dll", '/r:System.Numerics.dll', "/r:$g\System.Numerics.Vectors\v4.0_4.0.0.0__b03f5f7f11d50a3a\System.Numerics.Vectors.dll", "/r:$m\Windows.Foundation.winmd", "/r:$m\Windows.UI.winmd", "/r:$m\Windows.Graphics.winmd", "/r:$m\Windows.Media.winmd", "/r:$m\Windows.Storage.winmd", "/r:$m\Windows.Devices.winmd"
+& $csc /nologo @det @winrt /target:winexe /optimize+ /win32icon:macdock.ico /win32manifest:app.manifest /unsafe /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Data.dll /r:Microsoft.VisualBasic.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll /r:System.Security.dll /r:System.Xaml.dll "/r:$w\Microsoft.NET\assembly\GAC_64\PresentationCore\v4.0_4.0.0.0__31bf3856ad364e35\PresentationCore.dll" "/r:pf=$g\PresentationFramework\v4.0_4.0.0.0__31bf3856ad364e35\PresentationFramework.dll" "/r:$g\System.Speech\v4.0_4.0.0.0__31bf3856ad364e35\System.Speech.dll" "/r:$g\WindowsBase\v4.0_4.0.0.0__31bf3856ad364e35\WindowsBase.dll" "/r:$g\UIAutomationClient\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationClient.dll" "/r:$g\UIAutomationTypes\v4.0_4.0.0.0__31bf3856ad364e35\UIAutomationTypes.dll" /resource:localsend.png,localsend.png /out:$new *.cs | Select-String "error"
+if (-not (Test-Path -LiteralPath $new)) { "ABORTED: build failed"; return }
+& "$PSScriptRoot\check-icon.ps1" $new; if ($LASTEXITCODE -ne 0) { Remove-Item -LiteralPath $new; "ABORTED: no icon"; return }
+if ($env:MACDOCK_PFX -or $env:MACDOCK_CERT_THUMBPRINT) { try { & "$PSScriptRoot\..\installer\sign.ps1" $new } catch { "ABORTED: $_"; return } }
 # Single install: %LOCALAPPDATA%\MacDock\MacDock.exe (never a bin subfolder, never a copy on D:). Optional arg: backup path for the old exe.
-if (Test-Path MacDock.new.exe) { & "$PSScriptRoot\deploy-live.ps1" -Source "$PSScriptRoot\MacDock.new.exe" -Backup "$($args[0])" }
+& "$PSScriptRoot\deploy-live.ps1" -Source $new -Backup "$($args[0])"

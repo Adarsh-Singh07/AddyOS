@@ -15,7 +15,7 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    sealed class MenuEntry
+    sealed partial class MenuEntry
     {
         public string Text;
         public string Shortcut;
@@ -34,7 +34,7 @@ namespace MacDock
     }
 
     // The frosted dropdown. Never takes focus, so the app underneath keeps receiving the menu's keystrokes.
-    sealed class MenuPopup : Form
+    sealed partial class MenuPopup : Form
     {
         const int ItemHeight = 24, SepHeight = 9, PadY = 6, PadX = 14, Radius = 10;
 
@@ -76,18 +76,24 @@ namespace MacDock
             catch { backdrop = null; }
         }
 
-        // Open: a ~120 ms ease-out fade of the whole window. Dismiss: an ~80 ms fade. Only the window opacity changes
-        // per frame (the bitmap and the blur window stay put), so it costs next to nothing.
-        const double FadeInMs = 120, FadeOutMs = 80;
-        readonly Stopwatch clock = Stopwatch.StartNew();
-        double animStart;
-        bool closing, faded;
+        // Open/close: see PopAnim (switched off, a plain 120/80 ms fade of the window opacity).
+        readonly FrameClock clock = new FrameClock();
+        double animT, closeFrom = 1, shown; // ms of animation played; 0..1 how far open the menu is
+        bool closing, started;
+        Point anchor;
+        readonly int bottomLimit;
+        Rectangle box;                      // where the open menu sits: the window is taller while it slides
+        Surface sliding;
+        PanelPerf perf = PanelPerf.Begin("menu open");
 
         public MenuPopup(List<MenuEntry> entries, Point anchor, int barHeight, Action closed, int blurDivisor = 20, int bottomLimit = int.MaxValue)
         {
             this.entries = entries;
             this.closed = closed;
             this.barHeight = barHeight;
+            this.anchor = anchor;
+            this.bottomLimit = bottomLimit;
+            PopAnim.Touch();
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -95,6 +101,7 @@ namespace MacDock
             StartPosition = FormStartPosition.Manual;
 
             float textW = 0, shortcutW = 0;
+            int extra = (entries.Any(x => x.Icon != null) ? 4 : 0) + (entries.Any(x => x.Sub != null) ? 18 : 0);
             using (var probe = new Bitmap(1, 1))
             using (Graphics g = Graphics.FromImage(probe))
             {
@@ -105,7 +112,7 @@ namespace MacDock
                 }
             }
 
-            int width = Math.Max(210, (int)(PadX * 2 + 18 + textW + (shortcutW > 0 ? 28 + shortcutW : 0)));
+            int width = Math.Max(210, (int)Math.Ceiling(PadX * 2 + 20 + extra + textW + (shortcutW > 0 ? 28 + shortcutW : 0)));
             rows = new Rectangle[entries.Count];
             int y = PadY;
             for (int i = 0; i < entries.Count; i++)
@@ -150,31 +157,58 @@ namespace MacDock
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            CaptureBackdrop();
-            animStart = clock.Elapsed.TotalMilliseconds;
+            box = Bounds;
+            if (!LiveBlur.On) CaptureBackdrop();
             if (vsync == null) vsync = new VsyncDriver(this, AnimateFade);
             Redraw();
-            vsync.Wake(); // fade in at the display's refresh rate
+            vsync.Wake(); // animate at the display's refresh rate
         }
 
         VsyncDriver vsync;
 
-        // Fades the menu out, then closes it. Picking an item still closes at once.
+        // Animates the menu out, then closes it. Picking an item still closes at once.
         void Dismiss()
         {
             if (closing) return;
             closing = true;
-            animStart = clock.Elapsed.TotalMilliseconds;
+            if (child != null) child.Dismiss();
+            perf = PanelPerf.Begin("menu close");
+            closeFrom = shown; animT = 0; started = true;
+            clock.Reset();
             vsync.Wake();
         }
 
-        byte Opacity255()
+        // Hands the drawn menu to Windows, zoomed and slid while it is on its way in or out.
+        void Push()
         {
-            double t = (clock.Elapsed.TotalMilliseconds - animStart) / (closing ? FadeOutMs : FadeInMs);
-            t = Math.Max(0, Math.Min(1, t));
-            if (closing) return (byte)Math.Round(255 * (1 - t));
-            double eased = 1 - Math.Pow(1 - t, 3);
-            return (byte)Math.Round(255 * eased);
+            byte opacity = (byte)Math.Round(255 * shown);
+            var whole = new RectangleF(0.5f, 0.5f, box.Width - 1.5f, box.Height - 1.5f);
+            // One window geometry for the whole animation (the menu plus slide room): moving the window and re-placing the
+            // blur on landing showed as a jump, because the compositor applies the blur's change a frame later.
+            int pad = (int)Math.Ceiling(PopAnim.Slide) + 1;
+            if (sliding == null) sliding = new Surface(box.Width, box.Height + pad);
+            bool up = box.Y + box.Height / 2 < anchor.Y; // flipped above its anchor (dock menus): slides up from below
+            int top = up ? 0 : pad;                      // the open menu's place inside the window
+            bool moving = shown < 0.999 && PopAnim.On;
+            float a = (float)shown, lift = moving ? PopAnim.Slide * (1 - a) : 0, scale = moving ? PopAnim.Scale(a, closing) : 1;
+            float ox = Math.Max(0, Math.Min(box.Width, anchor.X - box.X));
+            if (moving) sliding.ScaleFrom(surface.Bitmap, scale, ox, up ? box.Height : 0, up ? -lift : lift - pad);
+            else
+            {
+                sliding.Clear(new Rectangle(0, 0, sliding.Width, sliding.Height));
+                sliding.Copy(surface, new Point(0, top), new Rectangle(0, top, box.Width, box.Height));
+            }
+            whole.Offset(0, top);
+            LiveBlur.Set(this, new GlassShape(whole, Radius));
+            LiveBlur.Transform(this, scale, ox, up ? box.Height : pad, up ? lift : -lift);
+            sliding.Present(Handle, box.X, box.Y - top, opacity);
+        }
+
+        Point CursorInMenu()
+        {
+            NativeMethods.POINT p;
+            NativeMethods.GetCursorPos(out p);
+            return new Point(p.X - box.X, p.Y - box.Y);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -182,11 +216,12 @@ namespace MacDock
             base.OnMouseUp(e);
             if (e.Button != MouseButtons.Left) return;
 
-            int index = RowAt(e.Location);
+            int index = RowAt(CursorInMenu());
             if (index < 0 || entries[index].Separator || entries[index].Disabled) return;
 
+            if (entries[index].Sub != null) { OpenSubmenu(index); return; }
             Action action = entries[index].Action;
-            Close();
+            Root.Close();
             if (action != null) { try { action(); } catch (Exception ex) { Program.Log("Menu action failed: " + ex); } }
         }
 
@@ -194,6 +229,7 @@ namespace MacDock
         {
             timer.Stop();
             vsync.Dispose();
+            if (child != null) { MenuPopup open = child; child = null; open.Close(); }
             base.OnFormClosed(e);
             MemTrim.Soon(400);
             if (closed != null) closed();
@@ -205,6 +241,7 @@ namespace MacDock
             {
                 timer.Dispose();
                 if (surface != null) surface.Dispose();
+                if (sliding != null) sliding.Dispose();
                 if (backdrop != null) backdrop.Dispose();
             }
             base.Dispose(disposing);
@@ -224,35 +261,47 @@ namespace MacDock
             NativeMethods.GetCursorPos(out p);
             Point screen = new Point(p.X, p.Y);
 
-            int index = Bounds.Contains(screen) ? RowAt(PointToClient(screen)) : -1;
+            bool inChild = child != null && child.Covers(screen);
+            int index = !inChild && box.Contains(screen) ? RowAt(CursorInMenu()) : -1;
             if (index >= 0 && (entries[index].Separator || entries[index].Disabled)) index = -1;
             if (index != hover)
             {
                 hover = index;
                 Redraw();
             }
+            if (inChild) pendingRow = childRow;
+            else if (!closing) TrackSubmenu(index);
+            if (parentMenu != null) return; // the root closes the chain
 
             bool down = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
-            if (down && !wasDown && !Bounds.Contains(screen) && screen.Y >= barHeight) Dismiss();
+            if (down && !wasDown && !Covers(screen) && screen.Y >= barHeight) Dismiss();
             wasDown = down;
             if ((Win32.GetAsyncKeyState(0x1B) & 0x8000) != 0) Dismiss(); // Esc
         }
 
-        // One fade step per display refresh; the driver goes back to sleep once the fade ends.
+        // One animation step per display refresh; the driver goes back to sleep once the menu has landed.
         void AnimateFade()
         {
             if (IsDisposed || !IsHandleCreated) return;
-            byte opacity = Opacity255();
-            if (surface != null) surface.Present(Handle, Left, Top, opacity);
-            if (closing && opacity == 0) { vsync.Sleep(); Close(); return; }
-            if (!closing && opacity == 255) { faded = true; vsync.Sleep(); }
+            double dt = clock.Next();
+            if (started) animT += vsync.Frame(dt) * 1000; else { started = true; animT = vsync.Dt * 1000; } // the first frame is already visible
+            PopAnim.Touch();
+            double length = Motion.Reduced ? 0 : PopAnim.On ? (closing ? PopAnim.CloseMs : PopAnim.OpenMs) : (closing ? 80 : 120);
+            double t = length <= 0 ? 1 : Math.Min(1, animT / length);
+            shown = closing ? closeFrom * (1 - t) : 1 - Math.Pow(1 - t, 3);
+            if (closing && t >= 1) { if (perf != null) { perf.End(vsync.Dt); perf = null; } vsync.Sleep(); Close(); return; }
+            long perfAt = perf == null ? 0 : Stopwatch.GetTimestamp();
+            if (surface != null) Push();
+            if (perf != null && shown > 0.001) perf.Frame(perfAt);
+            if (perf != null && t >= 1 && !closing) { perf.End(vsync.Dt); perf = null; }
+            if (t >= 1) vsync.Sleep();
         }
 
         // Everything the optional readouts show, so the bar repaints when a value or one of their settings changes.
         static string ExtraStatsKey()
         {
             bool d = SetCfg.GetBool("stats-disk", false), n = SetCfg.GetBool("stats-net", false), t = SetCfg.GetBool("stats-temp", false), w = SetCfg.GetBool("stats-weather", false);
-            string ord = (SetCfg.Get("bar-order") ?? "") + "/" + SetCfg.Get("bar-spacing");
+            string ord = (SetCfg.Get("bar-order") ?? "") + "/" + SetCfg.Get("bar-spacing") + "/" + SetCfg.Get("bar-hidden");
             if (!d && !n && !t && !w) return ord;
             return ord + "|" + string.Join(",", d ? SystemInfo.DiskPct.ToString() : "", n ? SystemInfo.Speed(SystemInfo.NetDownBps) + SystemInfo.Speed(SystemInfo.NetUpBps) + SetCfg.Get("stats-net-mode") + SetCfg.GetBool("stats-net-arrows", true) : "", t ? SystemInfo.TempC.ToString() : "", w ? SystemInfo.Weather : "");
         }
@@ -260,7 +309,7 @@ namespace MacDock
         void Redraw()
         {
             if (!IsHandleCreated) return;
-            if (surface == null) surface = new Surface(Width, Height);
+            if (surface == null) surface = new Surface(box.Width, box.Height);
 
             bool light = Theme.Light; // white in light mode, dark grey in dark mode
             Color fill = light ? Color.FromArgb(backdrop != null ? 150 : 255, 250, 250, 253) : Color.FromArgb(backdrop != null ? 150 : 255, 34, 36, 44); // translucent over the blurred snapshot
@@ -275,7 +324,8 @@ namespace MacDock
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Typography.Prepare(g);
 
-                GlassPanel.DrawLaunchpadGlass(g, new Rectangle(0, 0, Width - 1, Height - 1), Radius, backdrop, Point.Empty);
+                GlassPanel.DrawLaunchpadGlass(g, new Rectangle(0, 0, box.Width - 1, box.Height - 1), Radius, backdrop, Point.Empty);
+                if (GlassRim.On) GlassRim.Draw(g, new RectangleF(0.5f, 0.5f, box.Width - 2f, box.Height - 2f), Radius, 1f, false);
 
                 var left = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
                 var right = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap };
@@ -288,14 +338,14 @@ namespace MacDock
                     if (e.Separator)
                     {
                         using (var pen = new Pen(separator))
-                            g.DrawLine(pen, PadX, row.Top + row.Height / 2, Width - PadX, row.Top + row.Height / 2);
+                            g.DrawLine(pen, PadX, row.Top + row.Height / 2, box.Width - PadX, row.Top + row.Height / 2);
                         continue;
                     }
 
-                    bool hot = i == hover;
+                    bool hot = i == hover || (i == childRow && hover < 0);
                     if (hot)
                     {
-                        var hl = new RectangleF(6, row.Top, Width - 12, row.Height);
+                        var hl = new RectangleF(6, row.Top, box.Width - 12, row.Height);
                         using (GraphicsPath hp = Layered.RoundedRect(hl, 5))
                         using (var b = new SolidBrush(highlight))
                             g.FillPath(b, hp);
@@ -307,23 +357,26 @@ namespace MacDock
                     using (var sb = new SolidBrush(sub))
                     {
                         if (e.Checked) g.DrawString("✓", font, mb, new RectangleF(PadX - 4, row.Top, 18, row.Height), left);
-                        g.DrawString(e.Text, font, mb, new RectangleF(PadX + 18, row.Top, Width - PadX * 2 - 18, row.Height), left);
+                        else if (e.Icon != null) MenuGlyphs.Draw(g, e.Icon, PadX + 5, row.Top + row.Height / 2f, 0.78f, main);
+                        int tx = PadX + (e.Icon != null ? 22 : 18);
+                        g.DrawString(e.Text, font, mb, new RectangleF(tx, row.Top, box.Width - PadX - tx, row.Height), left);
+                        if (e.Sub != null) MenuGlyphs.Draw(g, "chevron", box.Width - PadX - 2, row.Top + row.Height / 2f, 0.8f, sub);
                         if (!string.IsNullOrEmpty(e.Shortcut))
-                            g.DrawString(e.Shortcut, font, sb, new RectangleF(PadX, row.Top, Width - PadX * 2, row.Height), right);
+                            g.DrawString(e.Shortcut, font, sb, new RectangleF(PadX, row.Top, box.Width - PadX * 2, row.Height), right);
                         if (e.Dot.HasValue)
                         {
-                            float d = 12, dx = Width - PadX - d + 2, dy = row.Top + (row.Height - d) / 2;
+                            float d = 12, dx = box.Width - PadX - d + 2, dy = row.Top + (row.Height - d) / 2;
                             using (var db = new SolidBrush(e.Dot.Value)) g.FillEllipse(db, dx, dy, d, d);
                             using (var dp = new Pen(Color.FromArgb(70, 128, 128, 128))) g.DrawEllipse(dp, dx, dy, d, d);
                         }
                     }
                 }
             }
-            surface.Present(Handle, Left, Top, faded ? (byte)255 : Opacity255());
+            Push();
         }
     }
 
-    sealed class TopBar : Form
+    sealed partial class TopBar : Form
     {
         public const int BarHeight = 30;
         // Screen space the bar reserves for maximized windows: the bar's height minus @bar-reserve-trim px (0-10), so a window can sit
@@ -337,6 +390,7 @@ namespace MacDock
             public Action Click;
             public Action RightClick;
             public Action DoubleClick;
+            public string Block; // status item id (@bar-order / @bar-hidden)
         }
 
         readonly Timer timer = new Timer();
@@ -385,7 +439,7 @@ namespace MacDock
             SystemInfo.UpdateFast();
             SystemInfo.UpdateNet();
 
-            Panels.Navigate += id => { if (iconRects.ContainsKey(id) || id == "localsend" || id == "nightlight") TogglePanel(id); };
+            Panels.Navigate += id => { if (BarLayout.Names.ContainsKey(id) || Panels.IsSub(id)) TogglePanel(id); };
 
             timer.Interval = 100;
             timer.Tick += (s, e) => Tick();
@@ -395,6 +449,11 @@ namespace MacDock
         // Always (re)opens the panel, e.g. when files arrive from Explorer's right-click menu.
         public void OpenPanel(string id)
         {
+            if (id == "close") { ClosePanel(); CloseMenu(); return; } // test hook: "@panel:close"
+            if (id == "bell") { if (BellClicked != null) BellClicked(); return; } // test hooks: the bell and Search, which toggle
+            if (id == "search") { if (SearchClicked != null) SearchClicked(); return; }
+            if (id == "siri") { IslandForm.OpenSiri(); return; }
+            if (id == "menu") { OpenMenu(0); return; } // test hook: "@panel:menu", the first menu bar menu
             if (panel == null || panelId != id) { TogglePanel(id); return; }
             ClosePanel();
             var t = new Timer { Interval = 450 };
@@ -403,15 +462,17 @@ namespace MacDock
         }
 
         // Opens the panel under its status icon, or closes it if it is already open.
-        void TogglePanel(string id)
+        internal void TogglePanel(string id)
         {
             bool same = panel != null && panelId == id;
+            if (CcEditor.Active && id == "control") { CcEditor.Dismiss(null); return; }
+            if (!GlassPanel.NextInstant) CcEditor.Close();
             ClosePanel();
             CloseMenu();
             if (same) return;
             if (PopupOpening != null) PopupOpening();
 
-            RectangleF r = iconRects.ContainsKey(id) ? iconRects[id] : (id == "localsend" || id == "nightlight") && iconRects.ContainsKey("control") ? iconRects["control"] : new RectangleF(Width - 100, 0, 30, BarHeight);
+            RectangleF r = iconRects.ContainsKey(id) ? iconRects[id] : Panels.IsSub(id) && iconRects.ContainsKey("control") ? iconRects["control"] : new RectangleF(Width - 100, 0, 30, BarHeight);
             panelId = id;
             GlassPanel mine = null;
             mine = Panels.Create(id, new Point(Left + (int)(r.Left + r.Width / 2), Top + BarHeight), BarHeight, () =>
@@ -424,7 +485,7 @@ namespace MacDock
             panel.Show();
         }
 
-        void ClosePanel()
+        internal void ClosePanel()
         {
             GlassPanel old = panel;
             panel = null;
@@ -456,6 +517,18 @@ namespace MacDock
                 var again = new Timer { Interval = 2000 };
                 again.Tick += (s, e) => { again.Stop(); again.Dispose(); ReRegisterScreenSpace(); };
                 again.Start();
+            }
+            // WM_WINDOWPOSCHANGING: a click or a re-assert would lift the bar over the island until the island climbed back
+            // (a 25-70 ms flash). A move to the top goes directly under the island instead.
+            if (m.Msg == 0x46)
+            {
+                int atAfter = IntPtr.Size, atFlags = IntPtr.Size * 2 + 16; // WINDOWPOS.hwndInsertAfter, .flags
+                IntPtr after = Marshal.ReadIntPtr(m.LParam, atAfter);
+                if ((Marshal.ReadInt32(m.LParam, atFlags) & 0x4) == 0 && (after == IntPtr.Zero || after == new IntPtr(-1))) // not NOZORDER; HWND_TOP or HWND_TOPMOST
+                {
+                    IntPtr island = IslandSheet.Ceiling != IntPtr.Zero ? IslandSheet.Ceiling : IslandForm.BarCeiling; // Siri hangs over the bar
+                    if (island != IntPtr.Zero) Marshal.WriteIntPtr(m.LParam, atAfter, island);
+                }
             }
             base.WndProc(ref m);
         }
@@ -571,12 +644,23 @@ namespace MacDock
             }
             if (!Visible) return;
 
+            // While a panel, menu or Search is moving: no polling and no repaint between its frames (they cost 5-15 ms).
+            bool moving = PopAnim.Busy;
+            if (moving)
+            {
+                NativeMethods.POINT m;
+                NativeMethods.GetCursorPos(out m);
+                Point at = PointToClient(new Point(m.X, m.Y));
+                if (popup != null && at.Y >= 0 && at.Y < BarHeight)
+                    for (int i = 0; i < titleRects.Length; i++)
+                        if (i != openMenu && titleRects[i].Contains(at.X, at.Y)) { hoverTitle = i; OpenMenu(i); break; } // sliding between menus stays instant
+                tick--; // the polls due on this tick run on the next quiet one
+                return;
+            }
+
             if (tick % 600 == 0)
             {
-                bool wasLight = Theme.Light;
-                Theme.Refresh();
-                if (wasLight != Theme.Light) WindowTheme.ThemeChanged();
-                if (wasLight != Theme.Light && DockForm.Instance != null) { IconPack.Reset(); MissionControl.ResetIcons(); DockForm.Instance.RefreshIcons(); }
+                ThemeFade.Switch(Theme.Read());
             }
             if (tick % 5 == 0)
             {
@@ -585,11 +669,13 @@ namespace MacDock
                 volumePercent = volume < 0 ? 0 : (int)Math.Round(volume * 100);
             }
             if (tick % 50 == 0) SystemInfo.UpdateNet();
-            if (tick % 50 == 1) PollBluetooth();
+            if (tick % 50 == 1) { PollBluetooth(); PollLinks(); }
+            if (tick % 15 == 0) PollPrivacy();
+            if (tick % 5 == 0) PollWeatherItem();
             if (tick % 5 == 0)
             {
                 bool xd = SetCfg.GetBool("stats-disk", false), xn = SetCfg.GetBool("stats-net", false), xt = SetCfg.GetBool("stats-temp", false);
-                if (xd || xn || xt) SystemInfo.UpdateExtra(xd, xn, xt);
+                if ((xd || xn || xt) && !PopAnim.Busy) SystemInfo.UpdateExtra(xd, xn, xt); // listing the network adapters takes ~40 ms
                 if (SetCfg.GetBool("stats-weather", false)) SystemInfo.UpdateWeather();
             }
             UpdateForeground();
@@ -604,11 +690,12 @@ namespace MacDock
                     if (titleRects[i].Contains(local.X, local.Y)) { hover = i; break; }
             }
             hoverTitle = hover;
+            HoverPrivacy(local);
             if (popup != null && hover >= 0 && hover != openMenu) OpenMenu(hover); // slide between menus like macOS
 
             string key = string.Join("|", DateTime.Now.ToString("ddd d MMM h:mm tt"), appName, hoverTitle, openMenu,
                 SystemInfo.Cpu, SystemInfo.Ram, SetCfg.GetBool("stats-cpu", true), SetCfg.GetBool("stats-ram", true), SystemInfo.BatteryPercent, SystemInfo.Charging, SystemInfo.OnAc,
-                SystemInfo.Net, ExtraStatsKey(), Feed.Unread, volumePercent, TrayIcons.BarOn ? TrayIcons.Cached.Count : -1, TrayIcons.Arrow, TrayIcons.Collapsible, TrayIcons.Collapsed, BtState);
+                SystemInfo.Net, ScreenCapture.RecKey, ExtraStatsKey(), Feed.Unread, volumePercent, TrayIcons.BarOn ? TrayIcons.Cached.Count : -1, TrayIcons.Arrow, TrayIcons.Collapsible, TrayIcons.Collapsed, BtState, StatusKey(), PrivacyText(), weatherKey);
             if (key != lastKey)
             {
                 lastKey = key;
@@ -665,11 +752,12 @@ namespace MacDock
             string name;
             if (appNames.TryGetValue(exe, out name)) return name;
 
-            try { name = FileVersionInfo.GetVersionInfo(exe).FileDescription; } catch { name = null; }
+            name = AppInfo.Description(exe); // null until read in the background
+            bool pending = name == null;
             if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileNameWithoutExtension(exe);
             name = name.Trim();
             if (name.Length > 28) name = name.Substring(0, 27) + "…";
-            appNames[exe] = name;
+            if (!pending) appNames[exe] = name;
             return name;
         }
 
@@ -679,12 +767,12 @@ namespace MacDock
         static string ExtraStatsKey()
         {
             bool d = SetCfg.GetBool("stats-disk", false), n = SetCfg.GetBool("stats-net", false), t = SetCfg.GetBool("stats-temp", false), w = SetCfg.GetBool("stats-weather", false);
-            string ord = (SetCfg.Get("bar-order") ?? "") + "/" + SetCfg.Get("bar-spacing");
+            string ord = (SetCfg.Get("bar-order") ?? "") + "/" + SetCfg.Get("bar-spacing") + "/" + SetCfg.Get("bar-hidden") + "/" + BlurStyle.Native;
             if (!d && !n && !t && !w) return ord;
             return ord + "|" + string.Join(",", d ? SystemInfo.DiskPct.ToString() : "", n ? SystemInfo.Speed(SystemInfo.NetDownBps) + SystemInfo.Speed(SystemInfo.NetUpBps) + SetCfg.Get("stats-net-mode") + SetCfg.GetBool("stats-net-arrows", true) : "", t ? SystemInfo.TempC.ToString() : "", w ? SystemInfo.Weather : "");
         }
 
-        void Redraw()
+        internal void Redraw()
         {
             if (!IsHandleCreated || Width <= 0) return;
             if (surface == null || surface.Width != Width)
@@ -694,14 +782,15 @@ namespace MacDock
             }
 
             hits.Clear();
+            iconRects.Clear(); // a removed item must not keep its old position
             using (Graphics g = surface.Begin())
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Typography.Prepare(g);
                 DrawBar(g);
             }
+            LiveBlur.Set(this, new GlassShape(new RectangleF(0, 0, Width, BarHeight), 0));
             surface.Present(Handle, Left, Top);
-            // (blur companion window removed: the bar is drawn alone)
         }
 
         void DrawBar(Graphics g)
@@ -750,12 +839,17 @@ namespace MacDock
             float clockW = Typography.MeasureTabular(g, clock, regular);
             right -= clockW;
             Typography.DrawTabular(g, clock, regular, white, right, 0, BarHeight - 1);
-            AddHit("clock", right - 6, clockW + 12, () =>
+            float dateW = Typography.MeasureTabular(g, DateTime.Now.ToString("ddd d MMM  "), regular);
+            Action openDate = () =>
             {
+                if (!ClockOpensWindows) { TogglePanel("clock"); return; }
                 // Windows may already have closed the flyout on mouse-down; don't reopen it in that case.
                 if (clockWasOpen || (DateTime.UtcNow - clockClosedAt).TotalMilliseconds < 400) { clockWasOpen = false; return; }
                 WinUtil.Combo(WinUtil.VK_LWIN, (byte)'N');
-            });
+            };
+            AddHit("clock", right - 6, dateW + 6, openDate);
+            // The time has its own click: the world clock (or the calendar, as chosen in Settings).
+            AddHit("worldclock", right + dateW, clockW - dateW + 6, () => { if (ClockCities.TimeOpens == "calendar") openDate(); else TogglePanel("worldclock"); });
             right -= 12;
             };
             blocks["profile"] = () =>
@@ -764,22 +858,8 @@ namespace MacDock
             right -= 18;
             var avatar = new RectangleF(right, 6, 18, 18);
 
-            AccountPic.Start(() => { try { BeginInvoke((MethodInvoker)Redraw); } catch { } });
-            Bitmap pic = AccountPic.Get(Math.Max(18, (int)Math.Round(18 * g.DpiX / 96f)));
-            if (pic != null)
-            {
-                var prevInterp = g.InterpolationMode;
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(pic, avatar);
-                g.InterpolationMode = prevInterp;
-            }
-            else
-            {
-                using (var ab = new SolidBrush(Color.FromArgb(70, 255, 255, 255)))
-                    g.FillEllipse(ab, avatar);
-                ;
-                g.DrawString(Environment.UserName.Substring(0, 1).ToUpperInvariant(), small, white, new RectangleF(avatar.X, avatar.Y, avatar.Width, avatar.Height + 1), centered);
-            }
+            if (!avatarHooked) { avatarHooked = true; Avatars.Changed += () => { try { BeginInvoke((MethodInvoker)Redraw); } catch { } }; }
+            Avatars.Draw(g, avatar);
             AddHit("profile", right - 5, 28, () => TogglePanel("profile"));
             right -= 12;
             };
@@ -816,15 +896,15 @@ namespace MacDock
             };
             blocks["record"] = () =>
             {
-            bool recOn = ScreenCapture.Recording;
-            if (ScreenCapture.BarRec)
+            if (ScreenCapture.Recording) DrawRecordingItem(g, ref right);
+            else if (ScreenCapture.BarRec)
             {
                 right -= 16;
                 using (var pen = new Pen(Color.FromArgb(240, 255, 255, 255), 1.5f))
                 using (var red = new SolidBrush(Color.FromArgb(255, 69, 58)))
                 {
                     g.DrawEllipse(pen, right, 7, 14, 14);
-                    if (recOn) g.FillRectangle(red, right + 4, 11, 6, 6); else g.FillEllipse(red, right + 3.5f, 10.5f, 7, 7);
+                    g.FillEllipse(red, right + 3.5f, 10.5f, 7, 7);
                 }
                 AddHit("screenrecord", right - 6, 26, () => { ClosePanel(); ScreenCapture.ToggleRecord(); });
                 right -= 12;
@@ -837,7 +917,10 @@ namespace MacDock
             DrawControlCenter(g, right, 8);
             AddHit("control", right - 6, 28, () => TogglePanel("control"));
             right -= 12;
+            DrawCcPlus(g, ref right);
             };
+            blocks["privacy"] = () => DrawPrivacy(g, ref right);
+            blocks["ccbar"] = () => DrawCcBar(g, ref right);
             blocks["search"] = () =>
             {
             // Search (opens Spotlight).
@@ -846,76 +929,93 @@ namespace MacDock
             AddHit("search", right - 6, 26, () => { ClosePanel(); if (SearchClicked != null) SearchClicked(); });
             right -= 12;
             };
+            blocks["siri"] = () =>
+            {
+            if (!SetCfg.GetBool("island-siri", true)) return;
+            right -= 15;
+            SiriOrb.Draw(g, right + 7.5f, BarHeight / 2f, 15, 1.3, 0, 255);
+            AddHit("siri", right - 5, 25, () => { ClosePanel(); IslandForm.OpenSiri(); });
+            right -= 12;
+            };
             blocks["battery"] = () =>
             {
             if (SystemInfo.HasBattery)
             {
                 string pct = SystemInfo.BatteryPercent + "%";
-                float pctW = Typography.MeasureTabular(g, pct, small);
-                right -= pctW;
-                Typography.DrawTabular(g, pct, small, dim, right, 0, BarHeight - 1);
-                right -= 30;
-                DrawBattery(g, right, 9);
-                AddHit("battery", right - 6, 30 + pctW + 12, () => TogglePanel("battery"));
+                float edge = right;
+                right -= 26;
+                DrawBattery(g, right);
+                if (BatteryPercentShown) // percentage to the left of the glyph, as on macOS
+                {
+                    right -= 5 + Typography.MeasureTabular(g, pct, small);
+                    Typography.DrawTabular(g, pct, small, white, right, 0, BarHeight - 1);
+                }
+                AddHit("battery", right - 6, edge - right + 12, () => TogglePanel("battery"));
                 right -= 12;
             }
             };
             blocks["wifi"] = () =>
             {
-            right -= 16;
-            DrawNetwork(g, right, 7, dim);
-            AddHit("wifi", right - 6, 28, () => TogglePanel("wifi"));
-            right -= 12;
+            float edge = right;
+            right -= 18;
+            DrawNetwork(g, right);
+            if (vpnOn) { right -= 32; DrawVpn(g, right); }
+            AddHit("wifi", right - 5, edge - right + 10, () => TogglePanel("wifi"));
+            right -= 11;
             };
             blocks["sound"] = () =>
             {
-            right -= 16;
-            DrawVolume(g, right, 8);
-            AddHit("sound", right - 6, 28, () => TogglePanel("sound"));
-            right -= 12;
+            right -= 18;
+            DrawVolume(g, right);
+            AddHit("sound", right - 5, 28, () => TogglePanel("sound"));
+            right -= 11;
             };
             blocks["bluetooth"] = () =>
             {
             right -= 12;
-            DrawBluetooth(g, right, 8);
+            DrawBluetooth(g, right);
             AddHit("bluetooth", right - 6, 24, () => TogglePanel("bluetooth"));
             right -= 18;
+            };
+            blocks["weather"] = () => DrawWeatherItem(g, ref right, white);
+            // CPU, memory etc. are one item; network speed is its own, so it can be moved or removed separately.
+            Action<string, List<string>> readouts = (id, parts) =>
+            {
+            if (parts.Count == 0) return;
+            // Orange above 80%, red above 90% (CPU and RAM), like MyDockFinder's monitoring hints.
+            float total = 0; var ws = new float[parts.Count];
+            var pf = new Font[parts.Count];
+            for (int pi = 0; pi < parts.Count; pi++) { pf[pi] = Typography.FontFor(regular, parts[pi]); ws[pi] = Typography.MeasureTabular(g, parts[pi], pf[pi]); total += ws[pi] + (pi > 0 ? 14 : 0); }
+            right -= total;
+            float sx = right;
+            for (int pi = 0; pi < parts.Count; pi++)
+            {
+                if (pi > 0) sx += 14;
+                int pc = 0; if (parts[pi].StartsWith("CPU ") || parts[pi].StartsWith("RAM ")) int.TryParse(parts[pi].Substring(4).TrimEnd('%'), out pc);
+                if (pc > 80) { using (var hb = new SolidBrush(pc > 90 ? Color.FromArgb(255, 69, 58) : Color.FromArgb(255, 159, 10))) Typography.DrawTabular(g, parts[pi], pf[pi], hb, sx, 0, BarHeight - 1); }
+                else Typography.DrawTabular(g, parts[pi], pf[pi], white, sx, 0, BarHeight - 1);
+                sx += ws[pi];
+            }
+            AddHit(id, right - 6, total + 12, () => Process.Start("taskmgr.exe"));
+            right -= 12;
+            };
+            blocks["netspeed"] = () =>
+            {
+                if (!SetCfg.GetBool("stats-net", false)) return;
+                string nm = SetCfg.Get("stats-net-mode") ?? "both"; bool arrows = SetCfg.GetBool("stats-net-arrows", true);
+                string dn = (arrows ? "↓" : "") + SystemInfo.Speed(SystemInfo.NetDownBps), up = (arrows ? "↑" : "") + SystemInfo.Speed(SystemInfo.NetUpBps);
+                readouts("netspeed", new List<string> { nm == "down" ? dn : nm == "up" ? up : dn + " " + up });
             };
             blocks["stats"] = () =>
             {
             bool showCpu = SetCfg.GetBool("stats-cpu", true), showRam = SetCfg.GetBool("stats-ram", true);
-            var parts = new List<string>(); var pcts = new List<int>();
-            if (showCpu) { parts.Add("CPU " + SystemInfo.Cpu + "%"); pcts.Add(SystemInfo.Cpu); }
-            if (showRam) { parts.Add("RAM " + SystemInfo.Ram + "%"); pcts.Add(SystemInfo.Ram); }
-            if (SetCfg.GetBool("stats-disk", false)) { parts.Add("Disk " + SystemInfo.DiskPct + "%"); pcts.Add(0); }
+            var parts = new List<string>();
+            if (showCpu) parts.Add("CPU " + SystemInfo.Cpu + "%");
+            if (showRam) parts.Add("RAM " + SystemInfo.Ram + "%");
+            if (SetCfg.GetBool("stats-disk", false)) parts.Add("Disk " + SystemInfo.DiskPct + "%");
             if (SetCfg.GetBool("stats-temp", false) && SystemInfo.TempC > 0) parts.Add(SystemInfo.TempC + "°C");
-            if (SetCfg.GetBool("stats-net", false))
-            {
-                string nm = SetCfg.Get("stats-net-mode") ?? "both"; bool arrows = SetCfg.GetBool("stats-net-arrows", true);
-                string dn = (arrows ? "\u2193" : "") + SystemInfo.Speed(SystemInfo.NetDownBps), up = (arrows ? "\u2191" : "") + SystemInfo.Speed(SystemInfo.NetUpBps);
-                parts.Add(nm == "down" ? dn : nm == "up" ? up : dn + " " + up);
-                if (pcts.Count < parts.Count) pcts.Add(0);
-            }
-            if (SetCfg.GetBool("stats-weather", false) && SystemInfo.Weather.Length > 0) { parts.Add(SystemInfo.Weather); pcts.Add(0); }
-            if (parts.Count > 0)
-            {
-                // Orange above 80%, red above 90% (CPU and RAM), like MyDockFinder's monitoring hints.
-                float total = 0; var ws = new float[parts.Count];
-                var pf = new Font[parts.Count];
-                for (int pi = 0; pi < parts.Count; pi++) { pf[pi] = Typography.FontFor(small, parts[pi]); ws[pi] = Typography.MeasureTabular(g, parts[pi], pf[pi]); total += ws[pi] + (pi > 0 ? 14 : 0); }
-                right -= total;
-                float sx = right;
-                for (int pi = 0; pi < parts.Count; pi++)
-                {
-                    if (pi > 0) sx += 14;
-                    int pc = 0; if (parts[pi].StartsWith("CPU ") || parts[pi].StartsWith("RAM ")) int.TryParse(parts[pi].Substring(4).TrimEnd('%'), out pc);
-                    if (pc > 80) { using (var hb = new SolidBrush(pc > 90 ? Color.FromArgb(255, 69, 58) : Color.FromArgb(255, 159, 10))) Typography.DrawTabular(g, parts[pi], pf[pi], hb, sx, 0, BarHeight - 1); }
-                    else Typography.DrawTabular(g, parts[pi], pf[pi], dim, sx, 0, BarHeight - 1);
-                    sx += ws[pi];
-                }
-                AddHit("stats", right - 6, total + 12, () => Process.Start("taskmgr.exe"));
-            }
-            right -= 12;
+            if (SetCfg.GetBool("stats-weather", false) && SystemInfo.Weather.Length > 0) parts.Add(SystemInfo.Weather);
+            readouts("stats", parts);
             };
             blocks["tray"] = () =>
             {
@@ -962,7 +1062,7 @@ namespace MacDock
                     if (w > 0.5f)
                     {
                         var st = g.Save();
-                        g.SetClip(new RectangleF(right - w, 0, w, BarHeight));
+                        g.IntersectClip(new RectangleF(right - w, 0, w, BarHeight));
                         float x0 = right;
                         System.Drawing.Imaging.ImageAttributes fade = null;
                         if (trayAnim < 0.995f)
@@ -991,7 +1091,8 @@ namespace MacDock
                 }            }
             };
             int gapPx; int.TryParse(SetCfg.Get("bar-spacing"), out gapPx); gapPx = Math.Max(0, Math.Min(40, gapPx));
-            foreach (string bid in BarLayout.Order()) { Action blk; if (blocks.TryGetValue(bid, out blk)) { float before = right; blk(); if (right < before) right -= gapPx; } } // extra space only after items that were drawn
+            hiddenItems = BarLayout.Hidden();
+            DrawOrdered(g, blocks, () => right, v => right = v, gapPx);
 
             white.Dispose();
             dim.Dispose();
@@ -1057,31 +1158,6 @@ namespace MacDock
             hits.Add(new Hit { Rect = rect, Click = click });
         }
 
-        static void DrawVolume(Graphics g, float x, float y)
-        {
-            bool muted = Audio.Muted || volumePercent == 0;
-            Color c = Color.FromArgb(240, 255, 255, 255);
-            using (var b = new SolidBrush(c))
-            using (var pen = new Pen(c, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                g.FillPolygon(b, new[] { new PointF(x, y + 5), new PointF(x + 3.5f, y + 5), new PointF(x + 7.5f, y + 1.5f), new PointF(x + 7.5f, y + 12.5f), new PointF(x + 3.5f, y + 9), new PointF(x, y + 9) });
-                if (muted)
-                {
-                    g.DrawLine(pen, x + 10, y + 4.5f, x + 15, y + 9.5f);
-                    g.DrawLine(pen, x + 15, y + 4.5f, x + 10, y + 9.5f);
-                    return;
-                }
-                g.DrawArc(pen, x + 4, y + 3, 8, 8, -50, 100);
-                if (volumePercent > 40) g.DrawArc(pen, x + 2, y + 0.5f, 13, 13, -55, 110);
-            }
-        }
-
-        static void DrawBluetooth(Graphics g, float x, float y)
-        {
-            string glyph = BtState == 0 ? "bluetooth-off" : BtState == 2 ? "bluetooth-connected" : "bluetooth";
-            CcGlyphs.Draw(g, glyph, x + 4, y + 7, 0.74f, Color.FromArgb(240, 255, 255, 255));
-        }
-
         static void DrawControlCenter(Graphics g, float x, float y)
         {
             Color c = Color.FromArgb(240, 255, 255, 255);
@@ -1126,58 +1202,21 @@ namespace MacDock
             }
         }
 
-        void DrawBattery(Graphics g, float x, float y)
-        {
-            Color fillColor = SystemInfo.Charging || SystemInfo.OnAc ? Color.FromArgb(52, 199, 89)
-                : SystemInfo.BatteryPercent <= 10 ? Color.FromArgb(255, 69, 58)
-                : SystemInfo.BatteryPercent < 20 ? Color.FromArgb(255, 159, 10)
-                : Color.FromArgb(240, 255, 255, 255);
-
-            using (var pen = new Pen(Color.FromArgb(200, 255, 255, 255), 1f))
-            using (GraphicsPath body = Layered.RoundedRect(new RectangleF(x, y, 22, 11), 3))
-            using (var fill = new SolidBrush(fillColor))
-            using (var tip = new SolidBrush(Color.FromArgb(200, 255, 255, 255)))
-            {
-                g.DrawPath(pen, body);
-                float w = Math.Max(1.5f, 18f * SystemInfo.BatteryPercent / 100f);
-                using (GraphicsPath inner = Layered.RoundedRect(new RectangleF(x + 2, y + 2, w, 7), 1.5f))
-                    g.FillPath(fill, inner);
-                g.FillRectangle(tip, x + 23, y + 3.5f, 1.8f, 4);
-            }
-        }
-
-        static void DrawNetwork(Graphics g, float x, float y, Brush brush)
-        {
-            Color c = SystemInfo.Net == NetKind.None ? Color.FromArgb(90, 255, 255, 255) : Color.FromArgb(240, 255, 255, 255);
-            using (var pen = new Pen(c, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            using (var dot = new SolidBrush(c))
-            {
-                if (SystemInfo.Net == NetKind.Ethernet)
-                {
-                    g.DrawRectangle(pen, x + 1, y + 2, 12, 8);
-                    g.DrawLine(pen, x + 7, y + 10, x + 7, y + 13);
-                    g.DrawLine(pen, x + 3, y + 13, x + 11, y + 13);
-                    return;
-                }
-                float cx = x + 7, bottom = y + 13;
-                foreach (float r in new[] { 4f, 8f, 12f })
-                    g.DrawArc(pen, cx - r, bottom - r, r * 2, r * 2, 225, 90);
-                g.FillEllipse(dot, cx - 1.5f, bottom - 2.5f, 3, 3);
-            }
-        }
-
         // ---------- clicks ----------
 
+        bool avatarHooked;
         bool clockWasOpen;
+        internal static bool ClockOpensWindows { get { return SetCfg.GetBool("bar-clock-windows", false); } }
         DateTime clockClosedAt = DateTime.MinValue;
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             clockWasOpen = false;
+            PressItem(e);
             if (e.Button != MouseButtons.Left) return;
             RectangleF cr;
-            if (iconRects.TryGetValue("clock", out cr) && cr.Contains(e.X, e.Y))
+            if (ClockOpensWindows && ((iconRects.TryGetValue("clock", out cr) && cr.Contains(e.X, e.Y)) || (ClockCities.TimeOpens == "calendar" && iconRects.TryGetValue("worldclock", out cr) && cr.Contains(e.X, e.Y))))
                 {
                     try
                     {
@@ -1211,11 +1250,14 @@ namespace MacDock
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (ReleaseItem()) return;
             if (e.Button == MouseButtons.Left && (DateTime.UtcNow - dblAt).TotalMilliseconds < 400) return;
             if (e.Button == MouseButtons.Right)
             {
                 foreach (Hit h in hits)
                     if (h.RightClick != null && h.Rect.Contains(e.X, e.Y)) { CloseMenu(); try { h.RightClick(); } catch { } return; }
+                Hit on = hits.FirstOrDefault(h => h.Rect.Contains(e.X, e.Y));
+                OpenIconMenu(on == null ? null : on.Block, e.X);
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
@@ -1295,12 +1337,14 @@ namespace MacDock
                     m.Add(MenuEntry.Item("All Apps", null, () => MissionControl.Toggle(true)));
                     m.Add(MenuEntry.Sep());
                     m.Add(MenuEntry.Item("MacDock Settings...", null, () => SettingsForm.ShowSettings()));
+                    m.Add(MenuEntry.Item("Edit Widgets...", null, () => DeskWidgets.OpenGallery()));
                     m.Add(MenuEntry.Item("Check for Updates...", null, () => Updater.Run()));
                     m.Add(MenuEntry.Item((DockForm.AutoHideOn ? "✓ " : "    ") + "Auto-hide Dock", null, () =>
                     {
                         SetCfg.SetBool("auto-hide-dock", !DockForm.AutoHideOn);
                         if (DockForm.Instance != null) DockForm.Instance.ApplyDockMode();
                     }));
+                    if (BarLayout.Hidden().Count > 0) m.Add(MenuEntry.Item("Restore All Status Bar Icons", null, () => { BarLayout.RestoreAll(); Redraw(); }));
                     m.Add(MenuEntry.Item("System Settings...", null, Open("ms-settings:")));
                     m.Add(MenuEntry.Item("Task Manager...", "Ctrl+Shift+Esc", () => Process.Start("taskmgr.exe")));
                     m.Add(MenuEntry.Sep());
@@ -1426,9 +1470,9 @@ namespace MacDock
     }
 
     // Order of the right-hand menu bar items (Settings > Menu bar): @bar-order in dock.txt.
-    static class BarLayout
+    static partial class BarLayout
     {
-        internal static readonly string[] BarDefaultOrder = { "clock", "profile", "bell", "screenshot", "record", "control", "search", "battery", "wifi", "sound", "bluetooth", "stats", "tray" };
+        internal static readonly string[] BarDefaultOrder = { "privacy", "clock", "profile", "bell", "screenshot", "record", "control", "ccbar", "search", "siri", "battery", "wifi", "sound", "bluetooth", "weather", "netspeed", "stats", "tray" };
 
         // Saved order (@bar-order), with anything missing appended in the default order and unknown ids dropped.
         internal static List<string> Order()
@@ -1438,6 +1482,12 @@ namespace MacDock
             if (!string.IsNullOrWhiteSpace(v))
                 foreach (string id in v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                 { string t = id.Trim(); if (Array.IndexOf(BarDefaultOrder, t) >= 0 && !res.Contains(t)) res.Add(t); }
+            // An order saved before the privacy dots existed gets them at the far right, not the far left.
+            if (!res.Contains("privacy")) res.Insert(0, "privacy");
+            if (!res.Contains("ccbar") && res.Contains("control")) res.Insert(res.IndexOf("control") + 1, "ccbar");
+            if (!res.Contains("weather") && res.Contains("stats")) res.Insert(res.IndexOf("stats"), "weather");
+            if (!res.Contains("netspeed") && res.Contains("stats")) res.Insert(res.IndexOf("stats"), "netspeed"); // it used to be part of the readouts
+            if (!res.Contains("siri") && res.Contains("search")) res.Insert(res.IndexOf("search"), "siri"); // right of Search, as on macOS
             foreach (string id in BarDefaultOrder) if (!res.Contains(id)) res.Add(id);
             return res;
         }

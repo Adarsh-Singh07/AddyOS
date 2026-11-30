@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -21,6 +22,44 @@ namespace MacDock
         static readonly Dictionary<IntPtr, Bitmap> composed = new Dictionary<IntPtr, Bitmap>();
 
         public static bool On { get { return SetCfg.GetBool("minimize-to-dock", true); } }
+
+        // With the genie effect the tile's slot is made before the window flies into it ("expected": the window may not be
+        // minimized yet), its picture stays hidden while the effect draws that window, and tiles stay in the order the
+        // windows were minimized, so none of them changes place when the dock is rebuilt.
+        static readonly Dictionary<IntPtr, int> order = new Dictionary<IntPtr, int>(), expected = new Dictionary<IntPtr, int>(), hidden = new Dictionary<IntPtr, int>();
+        static int next;
+
+        static bool Live(Dictionary<IntPtr, int> until, IntPtr h)
+        {
+            lock (order) { int t; if (!until.TryGetValue(h, out t)) return false; if (unchecked(Environment.TickCount - t) < 0) return true; until.Remove(h); return false; }
+        }
+        public static void Expect(IntPtr h) { lock (order) { if (!order.ContainsKey(h)) order[h] = ++next; expected[h] = Environment.TickCount + 1500; } }
+        public static bool Expected(IntPtr h) { return Live(expected, h); }
+        public static void Hide(IntPtr h) { lock (order) hidden[h] = Environment.TickCount + 2500; } // never for good, whatever happens
+        public static void Unhide(IntPtr h) { lock (order) hidden.Remove(h); }
+        public static bool Hidden(IntPtr h) { return Live(hidden, h); }
+        public static int Order(IntPtr h) { lock (order) { int n; if (!order.TryGetValue(h, out n)) order[h] = n = ++next; return n; } }
+        public static void Forget(IntPtr h) { lock (order) { order.Remove(h); expected.Remove(h); hidden.Remove(h); } }
+        public static void Keep(ICollection<IntPtr> tiles) { lock (order) foreach (IntPtr h in order.Keys.ToList()) if (!tiles.Contains(h)) order.Remove(h); }
+
+        // The picture the effect flew into the tile becomes the tile's picture (premultiplied BGRA, w x h).
+        public static void Use(IntPtr hwnd, IntPtr bits, int w, int h)
+        {
+            try
+            {
+                float s = Math.Min(160f / w, 160f / h);
+                var small = new Bitmap(Math.Max(1, (int)(w * s)), Math.Max(1, (int)(h * s)), PixelFormat.Format32bppPArgb);
+                using (var full = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits))
+                using (Graphics g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(full, 0, 0, small.Width, small.Height); }
+                lock (shots)
+                {
+                    Bitmap old; if (shots.TryGetValue(hwnd, out old)) old.Dispose();
+                    shots[hwnd] = small;
+                    composed.Remove(hwnd);
+                }
+            }
+            catch (Exception ex) { Program.Log(ex); }
+        }
 
         // Called from the minimize hook, before the window is gone. The capture runs on a worker so a hung app can't stall the dock.
         public static void Capture(IntPtr hwnd) { Capture(hwnd, false); }
@@ -124,6 +163,81 @@ namespace MacDock
             lock (shots)
                 foreach (IntPtr h in new List<IntPtr>(shots.Keys))
                     if (!IsWindow(h)) { shots[h].Dispose(); shots.Remove(h); composed.Remove(h); }
+        }
+    }
+
+    sealed partial class DockForm
+    {
+        // Makes sure the window's tile has its slot (dock grown, the other icons gliding aside) with its picture hidden,
+        // and says where the slot's centre ends up on screen. Empty: there is no tile to fly to.
+        internal Point ReserveTile(IntPtr hwnd)
+        {
+            if (!MinimizedDock.On || !ShowDockOn || !Visible || dragItem != null) return Point.Empty;
+            MinimizedDock.Expect(hwnd);
+            MinimizedDock.Hide(hwnd);
+            Item tile = TileOf(hwnd);
+            if (tile == null)
+            {
+                Item owner = items.Find(x => x.Kind == Kind.App && x.Handles.Contains(hwnd));
+                var title = new System.Text.StringBuilder(256); Win32.GetWindowText(hwnd, title, title.Capacity);
+                tile = new Item { Kind = Kind.Minimized, Section = 3, Target = "min|" + hwnd.ToInt64(), Handles = new System.Collections.Generic.List<IntPtr> { hwnd },
+                    Label = title.Length > 0 ? title.ToString() : (owner != null ? owner.Label : "Window") };
+                tile.Icon = MinimizedDock.Tile(hwnd, owner != null ? owner.Icon : null) ?? Logo();
+                var list = new System.Collections.Generic.List<Item>(items); // a copy: the effect's thread reads the old one
+                int at = list.FindLastIndex(x => x.Kind == Kind.Minimized) + 1;
+                if (at == 0) { at = list.FindLastIndex(x => x.Kind == Kind.Trash); if (at < 0) at = list.Count; }
+                list.Insert(at, tile);
+                Reflow(list);
+            }
+            else Redraw();
+            RectangleF r = tile.Rect;
+            return new Point(Left + (int)(r.Left - (float)tile.Shift.Value + r.Width / 2), Top + (int)(r.Top + r.Height / 2));
+        }
+
+        Item TileOf(IntPtr hwnd) { return items.Find(x => x.Kind == Kind.Minimized && x.Handles.Contains(hwnd)); }
+
+        // The effect has landed (or was stopped): the tile shows its picture; a restored window's tile goes.
+        internal void SettleTile(IntPtr hwnd)
+        {
+            MinimizedDock.Unhide(hwnd);
+            Item tile = TileOf(hwnd);
+            if (tile == null) return;
+            if (!NativeMethods.IsIconic(hwnd) && !MinimizedDock.Expected(hwnd))
+            {
+                MinimizedDock.Forget(hwnd);
+                var list = new System.Collections.Generic.List<Item>(items);
+                list.Remove(tile);
+                Reflow(list);
+                return;
+            }
+            Item owner = items.Find(x => x.Kind == Kind.App && x.Handles.Contains(hwnd));
+            tile.Icon = MinimizedDock.Tile(hwnd, owner != null ? owner.Icon : null) ?? tile.Icon;
+            Redraw();
+        }
+
+        internal void HideTile(IntPtr hwnd) { if (TileOf(hwnd) != null) { MinimizedDock.Hide(hwnd); Redraw(); } }
+
+        // The items changed: lay them out again, the ones that stay gliding from where they were.
+        void Reflow(System.Collections.Generic.List<Item> list)
+        {
+            var was = new System.Collections.Generic.Dictionary<Item, float>();
+            foreach (Item it in items) was[it] = Left + it.Rect.Left;
+            items = list;
+            hoverIndex = -1;
+            for (int i = 0; i < items.Count; i++) items[i].SepBefore = i > 0 && (items[i - 1].Section != items[i].Section || (items[i].Entry != null && items[i].Entry.SepBefore));
+            FitCanvas();
+            LayoutItems();
+            bool slid = false;
+            if (!Motion.Reduced)
+                foreach (Item it in items)
+                {
+                    float x;
+                    if (!was.TryGetValue(it, out x)) continue;
+                    float d = x - (Left + it.Rect.Left);
+                    if (Math.Abs(d) > 0.5f) { it.Shift.Value += d; slid = true; }
+                }
+            if (slid) { LayoutItems(); animTimer.Interval = 16; if (!animTimer.Enabled) animTimer.Start(); }
+            Redraw();
         }
     }
 }

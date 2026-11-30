@@ -350,6 +350,36 @@ namespace MacDock
             }
         }
 
+        // Slider drags arrive faster than Core Audio answers: a worker applies only the newest level (and unmutes).
+        static readonly object latestGate = new object();
+        static float latest = -1;
+        public static volatile bool Writing;
+
+        public static void SetLatest(float level)
+        {
+            lock (latestGate)
+            {
+                latest = level;
+                if (Writing) return;
+                Writing = true;
+            }
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                while (true)
+                {
+                    float v;
+                    lock (latestGate)
+                    {
+                        v = latest;
+                        latest = -1;
+                        if (v < 0) { Writing = false; return; }
+                    }
+                    Volume = v;
+                    if (v > 0 && Muted) Muted = false;
+                }
+            });
+        }
+
         public static bool Muted
         {
             get

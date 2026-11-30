@@ -35,6 +35,7 @@ namespace MacDock
         public static int BatteryPercent;
         public static bool OnAc;
         public static bool Charging;
+        public static bool Saver;               // Windows battery saver is on
         public static int BatterySecondsLeft = -1; // -1 when Windows can't estimate it
         public static int Cpu;
         public static int Ram;
@@ -59,6 +60,7 @@ namespace MacDock
                 BatteryPercent = p.BatteryLifePercent <= 100 ? p.BatteryLifePercent : 0;
                 OnAc = p.ACLineStatus == 1;
                 Charging = (p.BatteryFlag & 8) != 0;
+                Saver = p.SystemStatusFlag == 1;
                 BatterySecondsLeft = p.BatteryLifeTime;
             }
 
@@ -123,29 +125,13 @@ namespace MacDock
             return (bps / 1024) + "KB/s";
         }
 
-        static bool weatherBusy;
-        static long weatherAt;
-        // Opt-in: city from the public IP (ipwho.is), conditions from Open-Meteo. Refreshed every 30 minutes on a worker thread.
+        // The menu bar readout: same city, unit and cache as the other weather views.
         public static void UpdateWeather()
         {
-            long now = Environment.TickCount;
-            if (weatherBusy || (weatherAt != 0 && now - weatherAt < 1800000)) return;
-            weatherBusy = true; weatherAt = now;
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                try
-                {
-                    var wc = new System.Net.WebClient { Encoding = System.Text.Encoding.UTF8 };
-                    var js = new System.Web.Script.Serialization.JavaScriptSerializer();
-                    var loc = (Dictionary<string, object>)js.DeserializeObject(wc.DownloadString("https://ipwho.is/?fields=latitude,longitude,city"));
-                    string url = "https://api.open-meteo.com/v1/forecast?current=temperature_2m&latitude=" + Convert.ToString(loc["latitude"], System.Globalization.CultureInfo.InvariantCulture) + "&longitude=" + Convert.ToString(loc["longitude"], System.Globalization.CultureInfo.InvariantCulture);
-                    var w = (Dictionary<string, object>)js.DeserializeObject(wc.DownloadString(url));
-                    var cur = (Dictionary<string, object>)w["current"];
-                    Weather = Math.Round(Convert.ToDouble(cur["temperature_2m"], System.Globalization.CultureInfo.InvariantCulture)) + "°C " + loc["city"];
-                }
-                catch { weatherAt = Environment.TickCount - 1500000; } // retry in ~5 minutes
-                finally { weatherBusy = false; }
-            });
+            if (!NetCfg.Weather) { Weather = NetCfg.Allowed ? "Weather off" : "Internet off"; return; }
+            WeatherFeed.Ensure();
+            var w = WeatherFeed.Current;
+            Weather = w == null ? "" : w.Temp + (WeatherFeed.Fahrenheit ? "°F " : "°C ") + Typography.Safe(w.City);
         }
 
         // Which kind of connection is up. Slower, so called every few seconds.
@@ -222,7 +208,7 @@ namespace MacDock
                     || all.Count != History.Count
                     || (all.Count > 0 && History.Count > 0 && all[0].Id != History[0].Id)
                     || (media == null) != (Media == null)
-                    || (media != null && Media != null && (media.Title != Media.Title || media.Playing != Media.Playing));
+                    || (media != null && Media != null && (media.Title != Media.Title || media.Playing != Media.Playing || media.Art != Media.Art));
 
                 if (ui != null && changed)
                 {

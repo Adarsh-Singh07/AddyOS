@@ -828,7 +828,7 @@ namespace MacDock
                 if (EventWaitHandle.TryOpenExisting("MacDockSendEvent", out wake)) { using (wake) wake.Set(); return; }
                 Mutex running;
                 if (Mutex.TryOpenExisting("MacDockSingleInstance", out running)) { running.Dispose(); return; } // still starting: it reads the queue when ready
-                Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN MacDockGuard") { UseShellExecute = false, CreateNoWindow = true });
+                TaskGuard.Run();
             }
             catch (Exception ex) { Program.Log("localsend wake: " + ex.Message); }
         }

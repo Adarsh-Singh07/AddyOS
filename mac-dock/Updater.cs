@@ -96,22 +96,14 @@ namespace MacDock
 
             ScreenCapture.Toast("Updated to " + tag + " - restarting...");
             Thread.Sleep(1500);
-            // Restart through the MacDockGuard task once this instance has exited.
-            // Only quit if the restart could really be scheduled; otherwise roll back and keep the dock running.
-            bool relaunch = false;
-            try
+            // Only quit if the replacement really started; otherwise roll back and keep the dock running.
+            TaskGuard.Enable(true);
+            if (!Program.Relaunch())
             {
-                using (var en = Process.Start(new ProcessStartInfo("schtasks.exe", "/Change /TN MacDockGuard /ENABLE") { CreateNoWindow = true, UseShellExecute = false })) en.WaitForExit(8000);
-                Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1 >nul & schtasks /Run /TN MacDockGuard || start \"\" \"" + exe + "\" --detached") { CreateNoWindow = true, UseShellExecute = false });
-                relaunch = true;
-            }
-            catch (Exception e) { MacDockProgram_Log(e); }
-            if (!relaunch)
-            {
+                TaskbarControl.Handoff = false;
                 try { File.Delete(staged); File.Move(exe, staged); File.Move(old, exe); } catch (Exception e) { MacDockProgram_Log(e); }
-                throw new Exception("could not schedule restart; update rolled back");
+                throw new Exception("could not restart; update rolled back");
             }
-            TaskbarControl.Handoff = true; // keep the Windows taskbar hidden across the restart
             Program.QuitRequested = true;
             Environment.Exit(0);
         }

@@ -81,7 +81,7 @@ namespace MacDock
             try
             {
                 if (p.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
-                    using (var ic = new Icon(p, 256, 256)) return new Bitmap(ic.ToBitmap());
+                    return Pwa.LoadIco(p);
                 using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var img = Image.FromStream(fs, false, false)) return new Bitmap(img);
             }

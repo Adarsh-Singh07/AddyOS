@@ -15,7 +15,7 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    enum RowKind { Title, Big, Info, Header, Item, Button, Slider, Separator, Tile, Chip, Media, Round }
+    enum RowKind { Title, Big, Info, Header, Item, Button, Slider, Separator, Tile, Chip, Media, Round, Month, Event, Custom }
 
     sealed class PanelRow
     {
@@ -24,7 +24,10 @@ namespace MacDock
         public RowKind Kind;
         public string Text;
         public string Sub;
+        public bool Avatar;              // big row: profile picture before the text
         public bool Checked;
+        public bool Editable;            // big row: the name can be clicked and renamed
+        public Rectangle AvatarRect, NameRect;
         public bool KeepOpen;            // item/button keeps the panel open after a click
         public bool? Toggle;             // non-null = draws a switch at the right edge
         public bool Spin;                // item row: animated spinner at the right edge
@@ -34,6 +37,10 @@ namespace MacDock
         public Action<double> ValueChanged;
         public string Glyph;             // Tile icon: wifi, bluetooth, airplane, airdrop, dark, moon, warm
         public bool Active, Half, WhiteWhenOn, Sun, Card;
+        public int Tall;                 // month, event and custom rows: height before DPI scaling
+        public Action<Graphics, PanelRow, Color, Color> Paint; // custom row: graphics, row, text colour, muted colour
+        public Color Tint;               // event row: its calendar's colour
+        public bool Off;                 // slider the hardware can't change: dimmed, with Sub as the reason
         public double Anim;              // 0..1 eased toward Active, drives the tile colours
 
         public string Key;               // glass layout: identity across rebuilds, so a row glides from its old place
@@ -61,13 +68,14 @@ namespace MacDock
                     case RowKind.Big: return Sc(66);
                     case RowKind.Info: return Sc(24);
                     case RowKind.Header: return Sc(26);
-                    case RowKind.Item: return Sc(38);
+                    case RowKind.Item: return Sc(Glyph != null ? 46 : Half ? 32 : 38);
                     case RowKind.Button: return Sc(32);
                     case RowKind.Slider: return Card ? 64 : 40;
                     case RowKind.Tile: return 64;
                     case RowKind.Chip: return 30;
                     case RowKind.Media: return 138;
                     case RowKind.Round: return 64;
+                    case RowKind.Month: case RowKind.Event: case RowKind.Custom: return Sc(Tall);
                     default: return 12;
                 }
             }
@@ -75,7 +83,7 @@ namespace MacDock
 
         public bool Interactive
         {
-            get { return Click != null || ValueChanged != null || Toggle.HasValue || Kind == RowKind.Media; }
+            get { return Click != null || Editable || ValueChanged != null || Toggle.HasValue || Kind == RowKind.Media; }
         }
 
         public static PanelRow Title(string text, bool? toggle = null, Action<bool> toggled = null)
@@ -102,7 +110,7 @@ namespace MacDock
         }
     }
 
-    sealed class GlassPanel : Form
+    sealed partial class GlassPanel : Form
     {
         const int Gutter = 20, Radius = 18, PadX = 16, PadY = 12;
 
@@ -150,6 +158,17 @@ namespace MacDock
         int ticks;
         bool wasDown, wasEscape;
 
+        // Open/close animation: see PopAnim.
+        bool animStarted;
+        double closeFrom = 1;               // how far open the panel was when closing began
+        List<PanelRow> heldRows;            // fresh rows that arrived mid-animation
+        int animFrames; double animLast, animMaxGap, animMaxDraw;
+
+        internal PanelPerf Perf; internal string PerfName = "panel";
+        internal Action Landed;              // runs once the opening is over: live reads that must not compete with it
+        double animT;                       // ms of animation shown, advanced by whole refreshes so each frame moves evenly
+        bool Opening { get { return PopAnim.On && !instant && !closing && (!animStarted || animT < PopAnim.OpenMs); } }
+
         public GlassPanel(int width, List<PanelRow> rows, Point anchor, int barHeight, Action closed)
         {
             PanelRow.Scale = Math.Max(1f, Dpi.Of(new Rectangle(anchor, new Size(1, 1))));
@@ -164,7 +183,7 @@ namespace MacDock
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
 
-            CaptureBackdrop();
+            openWatch = System.Diagnostics.Stopwatch.StartNew(); if (!LiveBlur.On) CaptureBackdrop(); blurredAt = openWatch.Elapsed.TotalMilliseconds;
             Relayout(true);
 
             vd = new VsyncDriver(this, Step);
@@ -190,6 +209,9 @@ namespace MacDock
             base.OnHandleCreated(e);
             fadeStart = fadeWatch.Elapsed.TotalMilliseconds;
             Compose();
+            // First frame on the next refresh, not on the next 16 ms timer tick.
+            timer.Stop();
+            vd.Wake();
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -206,18 +228,33 @@ namespace MacDock
             if (disposing)
             {
                 timer.Dispose();
+                if (vd != null) vd.Dispose();
                 fade.Dispose();
+                MediaDispose();
                 if (content != null) content.Dispose();
                 if (surface != null) surface.Dispose();
-                if (backdrop != null) backdrop.Dispose();
+                if (backdrop != null) { CcShadow.Forget(backdrop); backdrop.Dispose(); }
             }
             base.Dispose(disposing);
+        }
+
+        // Light/dark switched: the tiles are redrawn in the new colours.
+        public void ThemeChanged()
+        {
+            if (IsDisposed || closing || content == null) return;
+            RenderContent();
+            Compose();
         }
 
         // Replaces the rows (used when async data such as networks arrives).
         public void SetRows(List<PanelRow> newRows)
         {
             if (IsDisposed || closing) return;
+            if (glass && newRows.Count > 0 && newRows[0].Kind == RowKind.Title) { SheetSet(newRows); return; } // a tile's list
+            if (media != null) { heldRows = newRows; return; } // applied once the player has collapsed
+            // Re-rendering the panel mid-animation would drop frames: apply the new rows once it has landed.
+            if (IsHandleCreated && rows.Count > 0 && Opening) { heldRows = newRows; return; }
+            heldRows = null;
             if (glass)
             {
                 var old = new Dictionary<string, RectangleF>();
@@ -250,29 +287,45 @@ namespace MacDock
             Relayout(false);
         }
 
+        // Where the backdrop sits for a panel of this width opening at "anchor".
+        static Rectangle BackdropArea(Point anchor, int panelWidth)
+        {
+            Rectangle area = Screen.FromPoint(anchor).Bounds;
+            int w = panelWidth + Gutter * 2, h = (int)(760 * Math.Max(1f, PanelRow.Scale)) + Gutter * 2; // tall enough for the LocalSend device list
+            int x = Math.Max(area.Left, Math.Min(anchor.X - w / 2, area.Right - w));
+            int y = anchor.Y - Gutter + 6;
+            return new Rectangle(x, y, w, Math.Min(h, area.Bottom - y));
+        }
+
+        static System.Diagnostics.Stopwatch openWatch; static double capturedAt, blurredAt; bool openLogged;
+
+        // Captures and blurs the screen under "rect".
+        static Bitmap CaptureBlur(Rectangle rect)
+        {
+            // Same as MenuPopup: capture a 64 px margin so the blur has real neighbours at the edges, then crop.
+            Rectangle cap = Rectangle.Intersect(Rectangle.Inflate(rect, 64, 64), SystemInformation.VirtualScreen);
+            using (var shot = new Bitmap(cap.Width, cap.Height, PixelFormat.Format32bppPArgb))
+            {
+                using (Graphics g = Graphics.FromImage(shot))
+                    g.CopyFromScreen(cap.Location, Point.Empty, cap.Size);
+                Rectangle keep = new Rectangle(rect.Left - cap.Left, rect.Top - cap.Top, rect.Width, rect.Height);
+                capturedAt = openWatch == null ? 0 : openWatch.Elapsed.TotalMilliseconds;
+                using (Bitmap big = BlurBitmap(shot, 20, GpuSurface.Wanted ? (Rectangle?)keep : null))
+                {
+                    var crop = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppPArgb);
+                    using (Graphics cg = Graphics.FromImage(crop))
+                        cg.DrawImage(big, new Rectangle(0, 0, crop.Width, crop.Height), new Rectangle(rect.Left - cap.Left, rect.Top - cap.Top, crop.Width, crop.Height), GraphicsUnit.Pixel);
+                    return crop;
+                }
+            }
+        }
+
         void CaptureBackdrop()
         {
             try
             {
-                Rectangle area = Screen.FromPoint(anchor).Bounds;
-                int w = panelWidth + Gutter * 2, h = (int)(760 * Math.Max(1f, PanelRow.Scale)) + Gutter * 2; // tall enough for the LocalSend device list
-                int x = Math.Max(area.Left, Math.Min(anchor.X - w / 2, area.Right - w));
-                int y = anchor.Y - Gutter + 6;
-                backdropRect = new Rectangle(x, y, w, Math.Min(h, area.Bottom - y));
-                // Same as MenuPopup: capture a 64 px margin so the blur has real neighbours at the edges, then crop.
-                Rectangle cap = Rectangle.Intersect(Rectangle.Inflate(backdropRect, 64, 64), SystemInformation.VirtualScreen);
-                using (var shot = new Bitmap(cap.Width, cap.Height, PixelFormat.Format32bppPArgb))
-                {
-                    using (Graphics g = Graphics.FromImage(shot))
-                        g.CopyFromScreen(cap.Location, Point.Empty, cap.Size);
-                    using (Bitmap big = BlurBitmap(shot))
-                    {
-                        var crop = new Bitmap(backdropRect.Width, backdropRect.Height, PixelFormat.Format32bppPArgb);
-                        using (Graphics cg = Graphics.FromImage(crop))
-                            cg.DrawImage(big, new Rectangle(0, 0, crop.Width, crop.Height), new Rectangle(backdropRect.Left - cap.Left, backdropRect.Top - cap.Top, crop.Width, crop.Height), GraphicsUnit.Pixel);
-                        backdrop = crop;
-                    }
-                }
+                backdropRect = BackdropArea(anchor, panelWidth);
+                backdrop = CaptureBlur(backdropRect);
             }
             catch { backdrop = null; }
         }
@@ -338,10 +391,16 @@ namespace MacDock
         public void BeginClose()
         {
             if (closing) return;
+            if (nameEditor != null) nameEditor.Finish(true);
+            MediaBeforeClose();
             closing = true;
+            Perf = PanelPerf.Begin(PerfName + " close");
+            PopAnim.Touch();
             goal = 0;
+            closeFrom = Math.Max(0, Math.Min(1, open.Value));
             fadeStart = fadeWatch.Elapsed.TotalMilliseconds;
             clock.Reset();
+            animT = 0;
             if (!vd.Active) { timer.Stop(); vd.Wake(); }
         }
 
@@ -366,7 +425,8 @@ namespace MacDock
                 LayoutFinish();
                 return;
             }
-            int y = PadY;
+            cards.Clear();
+            int y = PadY, top = 0;
             int half = (panelWidth - PadX - TileGap) / 2;
             for (int i = 0; i < rows.Count; i++)
             {
@@ -383,10 +443,19 @@ namespace MacDock
                     y += r.Height + TileGap;
                     continue;
                 }
+                if (r.Kind == RowKind.Separator)
+                {   // a separator ends one card and starts the next
+                    cards.Add(new Rectangle(Gutter, Gutter + top, panelWidth, y + PadY - top));
+                    top = y + PadY + CardGap;
+                    r.Rect = new Rectangle(colX, Gutter + y, panelWidth - PadX, 0);
+                    y = top + PadY;
+                    continue;
+                }
                 r.Rect = new Rectangle(colX, Gutter + y, panelWidth - PadX, r.Height);
                 y += r.Height + (r.Kind == RowKind.Tile || (r.Kind == RowKind.Slider && r.Card) ? TileGap : 0);
             }
             panelHeight = y + PadY;
+            cards.Add(new Rectangle(Gutter, Gutter + top, panelWidth, panelHeight - top));
             LayoutFinish();
         }
 
@@ -420,6 +489,7 @@ namespace MacDock
 
         void GlassBase(Graphics g, Rectangle rc, float radius, bool hot, int boost = 0)
         {
+            glassShapes.Add(new GlassShape(RectangleF.Inflate(rc, -0.5f, -0.5f), radius));
             DrawGlass(g, rc, radius, hot, boost, backdrop, new Point(backdropRect.X - Left, backdropRect.Y - Top));
         }
 
@@ -437,50 +507,58 @@ namespace MacDock
                         tex.TranslateTransform(backdropOrigin.X, backdropOrigin.Y);
                         g.FillPath(tex, pp);
                     }
-                using (var tint = new SolidBrush(backdrop != null ? LaunchpadTint : Color.FromArgb(235, 30, 32, 40))) g.FillPath(tint, pp);
+                using (var tint = new SolidBrush(backdrop != null || LiveBlur.On ? LaunchpadTint : Color.FromArgb(235, 30, 32, 40))) g.FillPath(tint, pp);
                 using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255))) g.DrawPath(rim, pp);
             }
         }
 
-        // Shared glass material (blurred backdrop, tint, sheen, rim); Spotlight uses it too.
-        internal static void DrawGlass(Graphics g, Rectangle rc, float radius, bool hot, int boost, Bitmap backdrop, Point backdropOrigin)
+        // Control Center tile fill, as in macOS: smoked glass in Dark Mode, bright frosted glass in light.
+        internal static Color TileTint(bool blurred, int boost = 0)
         {
-            bool light = Theme.Light;
+            if (Theme.Light) return blurred ? Color.FromArgb(Math.Min(255, 150 + boost), 246, 246, 249) : Color.FromArgb(238, 242, 242, 246);
+            return blurred ? Color.FromArgb(Math.Min(255, 96 + boost), 30, 30, 34) : Color.FromArgb(235, 36, 36, 40);
+        }
+
+        // Shared glass material (blurred backdrop, tint, sheen, rim). "dark": the Edit Controls surfaces, dark in both themes.
+        internal static void DrawGlass(Graphics g, Rectangle rc, float radius, bool hot, int boost, Bitmap backdrop, Point backdropOrigin, bool dark = false)
+        {
             // Inset half a pixel so the rim stays fully inside the tile and edges anti-alias cleanly.
             var rf = new RectangleF(rc.Left + 0.5f, rc.Top + 0.5f, rc.Width - 1, rc.Height - 1);
             using (GraphicsPath path = Layered.RoundedRect(rf, radius))
             {
-                // Shadow only outside the tile (so it never muddies the glass), built from faint widening rings.
-                GraphicsState st = g.Save();
-                g.ExcludeClip(Rectangle.Inflate(rc, -2, -2) == rc ? rc : new Rectangle(rc.Left + (int)(radius * 0.3f), rc.Top + (int)(radius * 0.3f), rc.Width - (int)(radius * 0.6f), rc.Height - (int)(radius * 0.6f)));
-                for (int i = 6; i >= 1; i--)
-                {
-                    RectangleF s = rf; s.Inflate(i * 1.2f, i * 1.2f); s.Offset(0, i * 1.1f);
-                    using (GraphicsPath sp = Layered.RoundedRect(s, radius + i * 1.2f))
-                    using (var sb = new SolidBrush(Color.FromArgb(4, 0, 0, 0)))
-                        g.FillPath(sb, sp);
-                }
-                g.Restore(st);
+                if (GpuSurface.Wanted) CcShadow.Draw(g, rc, radius); else CcShadow.Paint(g, rc, radius);
 
                 // Blurred wallpaper through an anti-aliased texture fill (a clip region would leave jagged edges).
                 if (backdrop != null)
-                    using (var tex = new TextureBrush(backdrop, WrapMode.Clamp))
+                {
+                    if (GpuSurface.Wanted) g.FillPath(CcShadow.Backdrop(backdrop, backdropOrigin), path);
+                    else using (var tex = new TextureBrush(backdrop, WrapMode.Clamp))
                     {
                         tex.TranslateTransform(backdropOrigin.X, backdropOrigin.Y);
                         g.FillPath(tex, path);
                     }
-                using (var tint = new SolidBrush(backdrop != null ? Color.FromArgb(Math.Min(255, LaunchpadTint.A + boost), LaunchpadTint) : Color.FromArgb(235, 30, 32, 40)))
+                }
+                bool blurred = backdrop != null || LiveBlur.On;
+                Color fill = !dark ? TileTint(blurred, boost) : blurred ? Color.FromArgb(Math.Min(255, LaunchpadTint.A + boost), LaunchpadTint) : Color.FromArgb(235, 30, 32, 40);
+                using (var tint = new SolidBrush(fill))
                     g.FillPath(tint, path);
                 if (hot)
                     using (var hl = new SolidBrush(Color.FromArgb(22, 255, 255, 255)))
                         g.FillPath(hl, path);
-                using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f))
+                if (GlassRim.On) GlassRim.Draw(g, rf, radius, PanelRow.Scale, true);
+                else using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f))
                     g.DrawPath(rim, path);
             }
         }
 
         void DrawGlassChip(Graphics g, PanelRow r)
         {
+            if (r.Glyph == "privacy") // camera / microphone / location in use: a pill sized to its content
+            {
+                if (CcPrivacy.Last.Count > 0)
+                    CcPrivacy.Draw(g, CcPrivacy.Last, r.Rect, small, PanelRow.Scale, p => GlassBase(g, Rectangle.Round(p), p.Height / 2f, false));
+                return;
+            }
             GlassBase(g, r.Rect, r.Rect.Height / 2f, false);
             using (var b = new SolidBrush(Theme.Light ? Color.FromArgb(28, 28, 30) : Color.White))
             using (var f = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
@@ -505,28 +583,42 @@ namespace MacDock
             Rectangle rc = r.Rect;
             bool light = Theme.Light;
             double t = Math.Max(0, Math.Min(1, r.Anim));
-            GlassBase(g, rc, rc.Height / 2f, hot);
+            bool card = rc.Height > Sx(CcLayout.Unit + 8); // 2x2: icon at the top, text at the bottom
+            bool narrow = rc.Width < Sx(150);                // 2x1: as in macOS, the icon toggles and the text opens the menu
+            if (!mediaBare) GlassBase(g, rc, card ? Sx(CcLayout.CardRadius) : rc.Height / 2f, hot);
 
             Color fg = light ? Color.FromArgb(28, 28, 30) : Color.White;
-            int icS = Sx(36), pad = Sx(14), tx0 = Sx(58);
-            Rectangle ic = new Rectangle(rc.Left + pad, rc.Top + (rc.Height - icS) / 2, icS, icS);
-            Color iconOff = light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(62, 255, 255, 255);
-            // As in macOS: an active toggle is an accent-coloured circle with a white glyph, an inactive one a grey circle.
-            Color iconFill = Lerp(iconOff, CcGlyphs.Accent(r.Glyph), t);
-            using (var b = new SolidBrush(iconFill)) g.FillEllipse(b, ic);
-            DrawGlyph(g, r.Glyph, ic, Lerp(fg, Color.White, t));
+            int icS = Sx(40), pad = card ? Sx(16) : Sx(12), tx0 = card ? Sx(16) : Sx(58);
+            Rectangle ic = new Rectangle(rc.Left + pad, card ? rc.Top + pad : rc.Top + (rc.Height - icS) / 2, icS, icS);
+            Color iconOff = light ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(40, 255, 255, 255);
+            // As in macOS: an active toggle is a white circle with the glyph in its accent colour, an inactive one a faint circle.
+            // Dark Mode "on" turns the whole pill white instead, with black glyph and text.
+            bool pill = r.WhiteWhenOn;
+            Color ink = Color.FromArgb(28, 28, 30), accent = pill ? ink : CcGlyphs.Accent(r.Glyph);
+            if (pill && t > 0.002 && !mediaBare)
+                using (var white = new SolidBrush(Color.FromArgb((int)(248 * t), Color.White)))
+                using (var shape = Layered.RoundedRect(new RectangleF(rc.Left + 0.5f, rc.Top + 0.5f, rc.Width - 1, rc.Height - 1), card ? Sx(CcLayout.CardRadius) : rc.Height / 2f))
+                    g.FillPath(white, shape);
+            Color iconFill = Lerp(iconOff, pill ? Color.FromArgb(0, 255, 255, 255) : Color.White, t);
+            float press = CcGlyphs.PressScale(r.Key ?? r.Glyph);
+            using (var b = new SolidBrush(iconFill)) g.FillEllipse(b, RectangleF.Inflate(ic, ic.Width * (press - 1) / 2, ic.Height * (press - 1) / 2));
+            DrawGlyph(g, r.Glyph, ic, Lerp(fg, accent, t), press);
+            if (pill) fg = Lerp(fg, ink, t);
 
             var left = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             bool noSub = string.IsNullOrEmpty(r.Sub);
-            int textW = rc.Width - tx0 - Sx(8) - (r.Extra != null ? Sx(22) : 0);
+            int textW = rc.Width - tx0 - Sx(8) - (r.Extra != null && !narrow && !card ? Sx(22) : 0);
             // Titles/subtitles shrink (down to 75%) before they would be cut with an ellipsis; layout scales with DPI.
             int th = Sx(20), sh = Sx(18);
-            int ty = noSub ? rc.Top + (rc.Height - th) / 2 : rc.Top + Sx(12);
+            int ty = card ? rc.Bottom - Sx(noSub ? 36 : 52) : noSub ? rc.Top + (rc.Height - th) / 2 : rc.Top + Sx(12);
             using (var tb = new SolidBrush(fg))
                 DrawFit(g, r.Text, tileTitle, tb, new Rectangle(rc.Left + tx0, ty, textW, th), left);
             using (var sb = new SolidBrush(Color.FromArgb(light ? 150 : 175, fg)))
-                DrawFit(g, r.Sub ?? "", small, sb, new Rectangle(rc.Left + tx0, rc.Top + Sx(32), textW, sh), left);
-            if (r.Extra != null)
+                DrawFit(g, r.Sub ?? "", small, sb, new Rectangle(rc.Left + tx0, card ? rc.Bottom - Sx(32) : rc.Top + Sx(32), textW, sh), left);
+            r.ExtraRect = Rectangle.Empty;
+            if (r.Extra != null && (narrow || card))
+                r.ExtraRect = card ? new Rectangle(rc.Left, ic.Bottom + Sx(8), rc.Width, rc.Bottom - ic.Bottom - Sx(8)) : Rectangle.FromLTRB(ic.Right + Sx(4), rc.Top, rc.Right, rc.Bottom);
+            else if (r.Extra != null)
             {
                 // chevron at the right edge: opens this tile's own panel (networks / devices)
                 r.ExtraRect = new Rectangle(rc.Right - Sx(40), rc.Top, Sx(40), rc.Height);
@@ -539,23 +631,26 @@ namespace MacDock
         void DrawGlassRound(Graphics g, PanelRow r, bool hot)
         {
             Rectangle rc = r.Rect;
-            GlassBase(g, rc, rc.Height / 2f, hot);
+            if (!mediaBare) GlassBase(g, rc, rc.Height / 2f, hot);
             Color fg = Theme.Light ? Color.FromArgb(28, 28, 30) : Color.White;
             float cx = rc.Left + rc.Width / 2f, cy = rc.Top + rc.Height / 2f;
-            CcGlyphs.Draw(g, r.Glyph, cx, cy, PanelRow.Scale * 1.15f, fg);
+            double t = Math.Max(0, Math.Min(1, r.Anim)); // on: a white button with the glyph in its accent colour
+            if (t > 0.002) using (var on = new SolidBrush(Color.FromArgb((int)(245 * t), Color.White))) g.FillEllipse(on, rc);
+            Color accent = r.Glyph == "dark" ? Color.FromArgb(28, 28, 30) : CcGlyphs.Accent(r.Glyph);
+            CcGlyphs.DrawTileIcon(g, r.Glyph, cx, cy, PanelRow.Scale * 1.15f * CcGlyphs.PressScale(r.Key ?? r.Glyph), Lerp(fg, accent, t));
         }
 
         void DrawGlassMedia(Graphics g, PanelRow r, bool hot)
         {
             Rectangle rc = r.Rect;
             bool light = Theme.Light;
-            GlassBase(g, rc, 32, hot);
+            if (!mediaBare) GlassBase(g, rc, Sx(CcLayout.CardRadius), hot);
             Color fg = light ? Color.FromArgb(28, 28, 30) : Color.White;
             MediaInfo m = Feed.Media;
             var left = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             // Artwork placeholder top-left, title in the middle-left, controls along the bottom.
-            FillRound(g, new Rectangle(rc.Left + 18, rc.Top + 16, 44, 44), 10, Color.FromArgb(light ? 40 : 52, light ? 0 : 255, light ? 0 : 255, light ? 0 : 255));
-            if (m != null && m.Art != null)
+            if (!mediaBare) FillRound(g, new Rectangle(rc.Left + 18, rc.Top + 16, 44, 44), 10, Color.FromArgb(light ? 40 : 52, light ? 0 : 255, light ? 0 : 255, light ? 0 : 255));
+            if (!mediaBare && m != null && m.Art != null)
             {
                 var ar = new Rectangle(rc.Left + 18, rc.Top + 16, 44, 44);
                 using (var gp = new System.Drawing.Drawing2D.GraphicsPath())
@@ -595,33 +690,45 @@ namespace MacDock
         {
             Rectangle rc = r.Rect;
             bool light = Theme.Light;
-            GlassBase(g, rc, 32, false);
+            if (!mediaBare) GlassBase(g, rc, Sx(CcLayout.CardRadius), false);
             Color fg = light ? Color.FromArgb(28, 28, 30) : Color.White;
             var lf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
             using (var lb = new SolidBrush(fg))
-                g.DrawString(r.Text ?? "", tileTitle, lb, new Rectangle(rc.Left + 20, rc.Top + 8, rc.Width - 40, 20), lf);
+                g.DrawString(r.Text ?? "", tileTitle, lb, new Rectangle(rc.Left + 20, rc.Top + 8, rc.Width - (r.Off ? 130 : 40), 20), lf);
+            if (r.Off)
+            {
+                using (var nb = new SolidBrush(Color.FromArgb(150, fg)))
+                using (var nf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far })
+                    g.DrawString(r.Sub ?? "", tileTitle, nb, new Rectangle(rc.Right - 110, rc.Top + 8, 90, 20), nf);
+                fg = Color.FromArgb(110, fg);
+            }
 
             Rectangle tr = Track(r);
-            FillRound(g, tr, tr.Height / 2f, light ? Color.FromArgb(50, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255));
-            int filled = (int)Math.Round(tr.Width * Math.Max(0, Math.Min(1, r.Value)));
+            FillRound(g, tr, tr.Height / 2f, light ? Color.FromArgb(34, 0, 0, 0) : Color.FromArgb(56, 255, 255, 255));
+            int filled = r.Off ? 0 : (int)Math.Round(tr.Width * Math.Max(0, Math.Min(1, r.Value)));
             if (filled > 0)
-                FillRound(g, new Rectangle(tr.Left, tr.Top, Math.Max(tr.Height, filled), tr.Height), tr.Height / 2f, Color.White);
+                FillRound(g, new Rectangle(tr.Left, tr.Top, Math.Max(tr.Height, filled), tr.Height), tr.Height / 2f, light ? Color.FromArgb(215, 28, 28, 30) : Color.White);
             // Thin track as in the reference: small icon before it, large icon after it.
             float cy = tr.Top + tr.Height / 2f;
             float gs = PanelRow.Scale * 0.72f;
             CcGlyphs.Draw(g, r.Sun ? "sunmin" : "speaker", (rc.Left + tr.Left) / 2f + 1, cy, gs, fg);
-            CcGlyphs.Draw(g, r.Sun ? "warm" : "speakerwave", tr.Right + 19, cy, gs * 1.1f, fg);
+            CcGlyphs.DrawLevelIcon(g, r.Sun, tr.Right + 19, cy, gs * 1.1f, fg, r.Value);
             if (r.Extra != null)
             {
                 r.ExtraRect = new Rectangle(rc.Right - 14 - 30, (int)cy - 15, 30, 30);
-                using (var eb = new SolidBrush(light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(62, 255, 255, 255)))
+                using (var eb = new SolidBrush(light ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(40, 255, 255, 255)))
                     g.FillEllipse(eb, r.ExtraRect);
-                CcGlyphs.Draw(g, "airplay", r.ExtraRect.Left + 15, r.ExtraRect.Top + 15, 0.75f, fg);
+                CcGlyphs.Draw(g, "airplayaudio", r.ExtraRect.Left + 15, r.ExtraRect.Top + 15, 0.75f, fg);
             }
         }
 
+        readonly List<GlassShape> glassShapes = new List<GlassShape>(); // what the live blur sits behind
+        readonly List<Rectangle> cards = new List<Rectangle>();         // list panels: one glass tile per section
+        const int CardGap = 10, CardRadius = 22;
+
         void RenderGlass()
         {
+            glassShapes.Clear();
             using (Graphics g = Graphics.FromImage(content))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -643,6 +750,19 @@ namespace MacDock
             }
         }
 
+        // SF Symbols "pencil": a slanted body with a pointed tip.
+        static void DrawPencil(Graphics g, float cx, float cy, float s, Color c)
+        {
+            var state = g.Save();
+            g.TranslateTransform(cx, cy); g.ScaleTransform(s, s); g.RotateTransform(45);
+            using (var pen = new Pen(c, 1.4f) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round })
+            {
+                g.DrawPolygon(pen, new[] { new PointF(-2.5f, -7), new PointF(2.5f, -7), new PointF(2.5f, 3.5f), new PointF(0, 7.5f), new PointF(-2.5f, 3.5f) });
+                g.DrawLine(pen, -2.5f, -4, 2.5f, -4);
+            }
+            g.Restore(state);
+        }
+
         static void DrawSafe(Graphics g, string s, Font f, Brush b, Rectangle rc, StringFormat fmt)
         {
             s = Typography.Safe(s);
@@ -658,6 +778,7 @@ namespace MacDock
 
         void RenderContent()
         {
+            if (mediaFlat) return;
             if (content != null) content.Dispose();
             content = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb); // premultiplied = fastest to blit
             if (glass) { RenderGlass(); return; }
@@ -673,34 +794,9 @@ namespace MacDock
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Typography.Prepare(g);
 
-                var panel = new RectangleF(Gutter, Gutter, panelWidth, panelHeight);
-
-                // Soft, short shadow: a few widening, very faint rounded rects.
-                for (int i = 6; i >= 1; i--)
-                {
-                    RectangleF s = panel;
-                    s.Inflate(i * 1.5f, i * 1.5f);
-                    s.Offset(0, i * 0.8f);
-                    using (GraphicsPath sp = Layered.RoundedRect(s, Radius + i * 1.5f))
-                    using (var sb = new SolidBrush(Color.FromArgb(5, 0, 0, 0)))
-                        g.FillPath(sb, sp);
-                }
-
-                // Glass body: tinted fill, a soft sheen that fades from the top, and a thin rim that is brightest
-                // along the top edge. The same recipe is used by the bar and the dock.
-                using (GraphicsPath path = Layered.RoundedRect(panel, Radius))
-                using (var fill = new SolidBrush(backdrop != null ? LaunchpadTint : Color.FromArgb(235, 30, 32, 40))) // Launchpad glass over the blurred desktop snapshot
-                using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f))
-                {
-                    if (backdrop != null)
-                        using (var tex = new TextureBrush(backdrop, WrapMode.Clamp))
-                        {
-                            tex.TranslateTransform(backdropRect.X - Left, backdropRect.Y - Top);
-                            g.FillPath(tex, path);
-                        }
-                    g.FillPath(fill, path);
-                    g.DrawPath(rim, path);
-                }
+                // No panel body: each section is its own glass tile, drawn with Control Center's material and shadow.
+                glassShapes.Clear();
+                foreach (Rectangle card in cards) GlassBase(g, card, Math.Min(CardRadius, card.Height / 2f), false);
 
                 var left = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                 var right = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far, Trimming = StringTrimming.EllipsisCharacter };
@@ -727,8 +823,26 @@ namespace MacDock
                                 break;
 
                             case RowKind.Big:
-                                g.DrawString(r.Text, big, textBrush, new Rectangle(rc.Left + 6, rc.Top, rc.Width - 12, rc.Height * 46 / 66), left);
-                                g.DrawString(r.Sub, small, mutedBrush, new Rectangle(rc.Left + 8, rc.Top + rc.Height * 46 / 66, rc.Width - 16, rc.Height * 20 / 66), left);
+                                int pad = 0;
+                                if (r.Avatar)
+                                {
+                                    int dia = rc.Height * 48 / 66;
+                                    r.AvatarRect = new Rectangle(rc.Left + 6, rc.Top + (rc.Height - dia) / 2, dia, dia);
+                                    Avatars.Draw(g, r.AvatarRect);
+                                    pad = dia + 12;
+                                }
+                                if (r.Editable)
+                                {
+                                    int nameW = TextWidth(g, r.Text, big, rc.Width - pad - Sx(34));
+                                    r.NameRect = new Rectangle(rc.Left + pad, rc.Top + 2, nameW + Sx(34), rc.Height * 46 / 66 - 2);
+                                    if (hot)
+                                    {
+                                        FillRound(g, r.NameRect, 8, hoverFill);
+                                        DrawPencil(g, r.NameRect.Right - Sx(15), r.NameRect.Top + r.NameRect.Height / 2f, PanelRow.Scale, muted);
+                                    }
+                                }
+                                DrawSafe(g, r.Text, big, textBrush, new Rectangle(rc.Left + 6 + pad, rc.Top, rc.Width - 12 - pad, rc.Height * 46 / 66), left);
+                                g.DrawString(r.Sub, small, mutedBrush, new Rectangle(rc.Left + 8 + pad, rc.Top + rc.Height * 46 / 66, rc.Width - 16 - pad, rc.Height * 20 / 66), left);
                                 break;
 
                             case RowKind.Info:
@@ -742,8 +856,8 @@ namespace MacDock
                                 break;
 
                             case RowKind.Item:
-                                if (hot) FillRound(g, rc, 9, hoverFill);
-                                if (r.Checked) g.DrawString("✓", body, textBrush, new Rectangle(rc.Left + 8, rc.Top, 20, rc.Height), left);
+                                if (hot) FillRound(g, rc, rc.Height / 2f, hoverFill);
+                                if (r.Checked) DrawCheck(g, rc.Left + 16, rc.Top + rc.Height / 2f, text);
                                 // The right-hand text takes the width it needs (up to 55%); the name gets the rest.
                                 int subW = TextWidth(g, r.Sub, small, (rc.Width - 30) * 55 / 100);
                                 DrawSafe(g, r.Text, body, textBrush, new Rectangle(rc.Left + 30, rc.Top, rc.Width - 38 - (subW == 0 ? 0 : subW + 8), rc.Height), left);
@@ -752,8 +866,21 @@ namespace MacDock
                                 break;
 
                             case RowKind.Button:
-                                if (hot) FillRound(g, rc, 9, hoverFill);
+                                if (hot) FillRound(g, rc, rc.Height / 2f, hoverFill);
                                 g.DrawString(r.Text, body, textBrush, new Rectangle(rc.Left + 10, rc.Top, rc.Width - 20, rc.Height), left);
+                                break;
+
+                            case RowKind.Month:
+                                DrawMonth(g, r, text, muted);
+                                break;
+
+                            case RowKind.Custom:
+                                r.Paint(g, r, text, muted);
+                                break;
+
+                            case RowKind.Event:
+                                if (hot) FillRound(g, rc, Sx(10), hoverFill);
+                                DrawEvent(g, r, text, muted);
                                 break;
 
                             case RowKind.Slider:
@@ -764,14 +891,19 @@ namespace MacDock
                                 DrawTile(g, r, light);
                                 break;
 
-                            default:
-                                using (var pen = new Pen(light ? Color.FromArgb(34, 0, 0, 0) : Color.FromArgb(40, 255, 255, 255)))
-                                    g.DrawLine(pen, rc.Left + 8, rc.Top + rc.Height / 2, rc.Right - 8, rc.Top + rc.Height / 2);
-                                break;
+                            default: break; // a separator is the gap between two cards
                         }
                     }
                 }
             }
+        }
+
+        // SF Symbols "checkmark": one rounded stroke.
+        static void DrawCheck(Graphics g, float cx, float cy, Color c)
+        {
+            float k = PanelRow.Scale;
+            using (var pen = new Pen(c, 1.8f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                g.DrawLines(pen, new[] { new PointF(cx - 5 * k, cy + 0.5f * k), new PointF(cx - 1.5f * k, cy + 4 * k), new PointF(cx + 5.5f * k, cy - 4 * k) });
         }
 
         static void FillRound(Graphics g, Rectangle r, float radius, Color c)
@@ -825,17 +957,17 @@ namespace MacDock
                 FillRound(g, r.Rect, 24, light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(40, 255, 255, 255));
                 using (var lb = new SolidBrush(light ? Color.FromArgb(255, 28, 28, 30) : Color.FromArgb(255, 245, 245, 250)))
                 using (var lf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
-                    g.DrawString(r.Text ?? "", tileTitle, lb, new Rectangle(r.Rect.Left + 18, r.Rect.Top + 8, r.Rect.Width - 36, 20), lf);
+                    g.DrawString(r.Off ? r.Text + " (" + r.Sub + ")" : r.Text ?? "", tileTitle, lb, new Rectangle(r.Rect.Left + 18, r.Rect.Top + 8, r.Rect.Width - 36, 20), lf);
                 track = new Rectangle(track.Left, r.Rect.Top + 40, track.Width, 6);
                 if (!light) fillColor = Color.White;
             }
             float rad = track.Height / 2f;
             FillRound(g, track, rad, light ? Color.FromArgb(50, 0, 0, 0) : Color.FromArgb(60, 255, 255, 255));
 
-            int filled = (int)Math.Round(track.Width * Math.Max(0, Math.Min(1, r.Value)));
+            int filled = r.Off ? 0 : (int)Math.Round(track.Width * Math.Max(0, Math.Min(1, r.Value)));
             if (filled > 0) FillRound(g, new Rectangle(track.Left, track.Top, Math.Max(track.Height, filled), track.Height), rad, fillColor);
 
-            if (!r.Card)
+            if (!r.Card && !r.Off)
             {
                 int kx = track.Left + filled - 8;
                 using (var shadow = new SolidBrush(Color.FromArgb(50, 0, 0, 0)))
@@ -845,38 +977,61 @@ namespace MacDock
 
             float cy = track.Top + track.Height / 2f;
             Color glyph = light ? Color.FromArgb(120, 60, 60, 67) : Color.FromArgb(170, 235, 235, 245);
-            using (var b = new SolidBrush(glyph))
-            {
-                if (r.Sun)
-                {
-                    // Brightness: small sun on the left, large sun on the right.
-                    g.FillEllipse(b, r.Rect.Left + 10, cy - 3.5f, 7, 7);
-                    g.FillEllipse(b, r.Rect.Right - 26, cy - 8, 16, 16);
-                }
-                else
-                {
-                    var speaker = new[] { new PointF(0, 4), new PointF(3.5f, 4), new PointF(7, 0.5f), new PointF(7, 11.5f), new PointF(3.5f, 8), new PointF(0, 8) };
-                    DrawPolygon(g, b, speaker, r.Rect.Left + 8, cy - 6);
-                    DrawPolygon(g, b, speaker, r.Rect.Right - 25, cy - 7, 1.35f);
-                }
-            }
+            // The same SF Symbols as Control Center: sun.min / sun.max for brightness, speaker / speaker.wave for volume.
+            CcGlyphs.Draw(g, r.Sun ? "sunmin" : "speaker0", r.Rect.Left + 16, cy, 0.7f, glyph);
+            CcGlyphs.DrawLevelIcon(g, r.Sun, r.Rect.Right - 13, cy, 0.64f, glyph, r.Value); // clear of the knob at 100%
         }
 
-        static void DrawPolygon(Graphics g, Brush b, PointF[] pts, float ox, float oy, float scale = 1f)
+        Bitmap onSurface; // content already copied into the surface: a fade frame then only changes the window opacity
+
+        // One line per Control Center opening, so speed can be checked from dock.log.
+        void LogOpen()
         {
-            g.FillPolygon(b, pts.Select(p => new PointF(ox + p.X * scale, oy + p.Y * scale)).ToArray());
+            if (openLogged || !glass || rows.Count == 0 || openWatch == null) return;
+            openLogged = true;
+            Program.Log("CC open: screen capture " + capturedAt.ToString("0") + " ms, blur done " + blurredAt.ToString("0") + " ms, first full frame " + openWatch.Elapsed.TotalMilliseconds.ToString("0") + " ms, GPU rendering " + (GpuSurface.Wanted ? "on" : "off"));
         }
 
         // Draws the cached panel bitmap with the current spring scale/opacity and hands it to Windows.
         void Compose()
         {
             if (!IsHandleCreated || content == null) return;
+            long perfAt = Perf == null ? 0 : Stopwatch.GetTimestamp();
+            ComposeFrame();
+            if (Perf != null && open.Value > 0.001) Perf.Frame(perfAt);
+        }
+
+        void ComposeFrame()
+        {
             if (surface == null) surface = new Surface(Width, Height);
+            if (media != null) { ComposeMedia(); return; }
+            LiveBlur.Set(this, glassShapes); // one shape per tile or card
 
             float p = (float)Math.Max(0, open.Value);
             float alpha = Math.Max(0, Math.Min(1, p)); // menu-style fade: opacity only, no scaling
             float scale = 1f;
             float ox = anchor.X - Left, oy = Gutter;
+
+            if (alpha < 0.999f && PopAnim.On && !(dragRow != null && dragActive))
+            {
+                scale = PopAnim.Scale(alpha, closing);
+                surface.ScaleFrom(content, scale, ox, oy, PopAnim.Slide * (1 - alpha)); // grows out of the status-bar icon
+                onSurface = null;
+                LiveBlur.Transform(this, scale, ox, oy, -PopAnim.Slide * (1 - alpha));
+                surface.Present(Handle, Left, Top, (byte)Math.Round(alpha * 255));
+                if (!closing) LogOpen();
+                return;
+            }
+
+            LiveBlur.Transform(this, 1, 0, 0, 0);
+            if (GpuSurface.Wanted && !(dragRow != null && dragActive))
+            {
+                if (onSurface != content || surface == null) { using (Graphics sg = surface.Begin()) sg.DrawImageUnscaled(content, 0, 0); onSurface = content; }
+                surface.Present(Handle, Left, Top, (byte)Math.Round(alpha * 255));
+                LogOpen();
+                return;
+            }
+            onSurface = null;
 
             var m = new ColorMatrix { Matrix00 = 1, Matrix11 = 1, Matrix22 = 1, Matrix33 = alpha, Matrix44 = 1 };
             fade.SetColorMatrix(m);
@@ -912,6 +1067,7 @@ namespace MacDock
                 }
             }
             surface.Present(Handle, Left, Top);
+            LogOpen();
         }
 
         // ---------- animation + input polling ----------
@@ -921,13 +1077,22 @@ namespace MacDock
             ticks++;
 
             double dt = clock.Next();
-            // Same motion as the menus: a 120 ms ease-out fade in, an 80 ms fade out.
-            double fadeT = Math.Max(0, Math.Min(1, (fadeWatch.Elapsed.TotalMilliseconds - fadeStart) / (closing ? 80 : 120)));
-            open.Value = closing ? 1 - fadeT : 1 - Math.Pow(1 - fadeT, 3);
+            // Animated (the clock starts at the first frame, so a slow first paint doesn't eat the start), a plain 120/80 ms
+            // fade when switched off, or instant with Reduce Motion.
+            bool anim = PopAnim.On;
+            double length = Motion.Reduced || (instant && !closing) ? 0 : anim ? (closing ? PopAnim.CloseMs : PopAnim.OpenMs) : (closing ? 80 : 120);
+            if (animStarted || closing) animT += vd.Frame(dt) * 1000; // the first opening frame is time 0
+            if (!animStarted) { if (!closing) animT = vd.Dt * 1000; /* the first frame is already visible */ animStarted = true; if (anim && !closing) fadeStart = animLast = fadeWatch.Elapsed.TotalMilliseconds; }
+            double now = fadeWatch.Elapsed.TotalMilliseconds;
+            double fadeT = length <= 0 ? 1 : Math.Max(0, Math.Min(1, (anim ? animT : now - fadeStart) / length));
+            double was = open.Value;
+            open.Value = closing ? (1 - fadeT) * (anim ? closeFrom : 1) : 1 - Math.Pow(1 - fadeT, 3);
             bool settled = fadeT >= 1;
+            if (!settled) PopAnim.Touch();
 
             if (closing && open.Value < 0.04)
             {
+                if (Perf != null) { Perf.End(vd.Dt); Perf = null; }
                 Close();
                 return;
             }
@@ -935,8 +1100,25 @@ namespace MacDock
             bool tilesMoved = StepTiles(dt);
             tilesMoved |= StepLayout(dt);
             if (tilesMoved) RenderContent();
-            if (!settled || dragging != null || tilesMoved) Compose(); // nothing to redraw while the panel just sits there
-            if (settled && dragging == null && !tilesMoved) { if (vd.Active) vd.Sleep(); timer.Interval = 15; if (!timer.Enabled) timer.Start(); }
+            bool playerMoved = StepMedia(dt);
+            // "was": the landing frame is drawn too. Nothing is redrawn while the panel just sits there.
+            if (!settled || open.Value != was || dragging != null || tilesMoved) Compose();
+            if (Perf != null && settled && !closing) { Perf.End(vd.Dt); Perf = null; }
+            if (animLast > 0 && !closing)
+            {
+                // One line per animated opening, so smoothness can be checked from dock.log.
+                if (animFrames++ > 0) animMaxGap = Math.Max(animMaxGap, now - animLast);
+                animMaxDraw = Math.Max(animMaxDraw, fadeWatch.Elapsed.TotalMilliseconds - now);
+                animLast = now;
+                if (settled)
+                {
+                    Program.Log((glass ? "CC" : "Panel") + " anim: " + animFrames + " frames in " + (now - fadeStart).ToString("0") + " ms, longest gap " + animMaxGap.ToString("0.0") + " ms, slowest frame " + animMaxDraw.ToString("0.0") + " ms, refresh " + (vd.Dt * 1000).ToString("0.0") + " ms");
+                    animLast = 0;
+                }
+            }
+            if (settled && Landed != null && !closing) { Action read = Landed; Landed = null; read(); }
+            if (settled && heldRows != null && !closing) SetRows(heldRows);
+            if (settled && dragging == null && !tilesMoved && !playerMoved) { if (vd.Active) vd.Sleep(); timer.Interval = 15; if (!timer.Enabled) timer.Start(); }
             else if (!vd.Active) { timer.Stop(); vd.Wake(); } // moving: one step per refresh of this monitor
 
             if (settled && !closing && rows.Any(r => r.Spin) && spinShown != SpinFrame) { spinShown = SpinFrame; RenderContent(); Compose(); }
@@ -967,12 +1149,14 @@ namespace MacDock
         }
 
         // Eases each tile's colour toward its on/off state. Returns true while any tile is still moving.
+        bool iconsMoving; // one more redraw after the last animated frame
         bool StepTiles(double dt)
         {
-            bool moved = false;
+            bool icons = CcGlyphs.IconsMoving, moved = icons || iconsMoving;
+            iconsMoving = icons;
             foreach (PanelRow r in rows)
             {
-                if (r.Kind != RowKind.Tile) continue;
+                if (r.Kind != RowKind.Tile && r.Kind != RowKind.Round) continue;
                 double target = r.Active ? 1 : 0;
                 if (Math.Abs(target - r.Anim) < 0.002) { r.Anim = target; continue; }
                 r.Anim += (target - r.Anim) * (1 - Math.Exp(-dt * 14)); // about a quarter second
@@ -1009,8 +1193,9 @@ namespace MacDock
             Color subOn = r.WhiteWhenOn ? (light ? Color.FromArgb(200, 255, 255, 255) : Color.FromArgb(170, 28, 28, 30)) : subOff;
 
             Color iconFill = Lerp(iconOff, iconOn, t);
-            using (var b = new SolidBrush(iconFill)) g.FillEllipse(b, ic);
-            DrawGlyph(g, r.Glyph, ic, Lerp(glyphOff, Color.White, t));
+            float press = CcGlyphs.PressScale(r.Key ?? r.Glyph);
+            using (var b = new SolidBrush(iconFill)) g.FillEllipse(b, RectangleF.Inflate(ic, ic.Width * (press - 1) / 2, ic.Height * (press - 1) / 2));
+            DrawGlyph(g, r.Glyph, ic, Lerp(glyphOff, Color.White, t), press);
 
             var left = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             using (var tb = new SolidBrush(Lerp(textOff, textOn, t)))
@@ -1019,9 +1204,9 @@ namespace MacDock
                 g.DrawString(r.Sub ?? "", small, sb, new Rectangle(rc.Left + 58, rc.Top + 32, rc.Width - 66, 18), left);
         }
 
-        static void DrawGlyph(Graphics g, string glyph, Rectangle ic, Color c)
+        static void DrawGlyph(Graphics g, string glyph, Rectangle ic, Color c, float press)
         {
-            CcGlyphs.Draw(g, glyph, ic.Left + ic.Width / 2f, ic.Top + ic.Height / 2f, ic.Width / 36f, c);
+            CcGlyphs.DrawTileIcon(g, glyph, ic.Left + ic.Width / 2f, ic.Top + ic.Height / 2f, ic.Width / 36f * press, c);
         }
 
         void PollInput()
@@ -1031,7 +1216,13 @@ namespace MacDock
             var screen = new Point(p.X, p.Y);
 
             bool escape = (Win32.GetAsyncKeyState(0x1B) & 0x8000) != 0;
-            if (escape && !wasEscape) BeginClose();
+            if (media != null && !closing)
+            {
+                wasEscape = escape; wasDown = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
+                MediaPoll(screen, wasDown, escape);
+                return;
+            }
+            if (escape && !wasEscape && nameEditor == null) BeginClose();
             wasEscape = escape;
 
             bool down = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
@@ -1039,7 +1230,7 @@ namespace MacDock
             wasDown = down;
 
             if (dragging != null) return;
-            if (!closing && unchecked(Environment.TickCount - syncedAt) >= 200)
+            if (!closing && !Opening && unchecked(Environment.TickCount - syncedAt) >= 200)
             {
                 syncedAt = Environment.TickCount;
                 bool changed = false;
@@ -1047,7 +1238,7 @@ namespace MacDock
                 if (changed) { RenderContent(); Compose(); }
             }
             int index = -1;
-            if (Bounds.Contains(screen) && open.Value > 0.9)
+            if (Bounds.Contains(screen) && open.Value > 0.9 && !Opening)
             {
                 Point local = PointToClient(screen);
                 for (int i = 0; i < rows.Count; i++)
@@ -1076,9 +1267,16 @@ namespace MacDock
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            if (media != null) { MediaMouseDown(e.Location); return; }
+            for (int i = rows.Count - 1; i >= 0; i--) // press-in on the tile under the mouse
+                if (rows[i].Rect.Contains(e.Location))
+                {
+                    if (rows[i].Kind == RowKind.Tile || rows[i].Kind == RowKind.Round) { CcGlyphs.Press(rows[i].Key ?? rows[i].Glyph); RenderContent(); Compose(); }
+                    break;
+                }
             foreach (PanelRow r in rows)
             {
-                if (r.Kind == RowKind.Slider && r.Rect.Contains(e.Location) && !(r.Extra != null && r.ExtraRect.Contains(e.Location)))
+                if (r.Kind == RowKind.Slider && !r.Off && r.Rect.Contains(e.Location) && !(r.Extra != null && r.ExtraRect.Contains(e.Location)) && !CardOpens(r, e.Location))
                 {
                     dragging = r;
                     Capture = true;
@@ -1132,6 +1330,8 @@ namespace MacDock
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            CcGlyphs.Release();
+            if (media != null) { if (e.Button == MouseButtons.Left) MediaMouseUp(e.Location); return; }
             if (resizeRow != null)
             {
                 PanelRow rr = resizeRow;
@@ -1160,14 +1360,18 @@ namespace MacDock
                 Capture = false;
                 return;
             }
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button != MouseButtons.Left && !(glass && e.Button == MouseButtons.Right)) return;
 
             for (int ri = rows.Count - 1; ri >= 0; ri--) // topmost first: edit-mode buttons sit over their tile
             {
                 PanelRow r = rows[ri];
+                if (glass && !CcEditor.Active && SheetOpens(r, e.Location, e.Button == MouseButtons.Right)) { ExpandSheet(r); return; }
+                if (e.Button != MouseButtons.Left) continue;
+                if (CardOpens(r, e.Location)) { ExpandMedia(r); return; }
                 if (r.Extra != null && r.ExtraRect.Contains(e.Location)) { BeginClose(); r.Extra(); return; }
                 foreach (var h in r.Hits)
                     if (h.Key.Contains(e.Location)) { h.Value(); RenderContent(); Compose(); return; }
+                if (r.Kind == RowKind.Media && r.DragId == null && r.Rect.Contains(e.Location)) { ExpandMedia(r); return; }
                 if (r.Toggle.HasValue && r.ToggleRect.Contains(e.Location))
                 {
                     r.Toggle = !r.Toggle.Value;
@@ -1176,12 +1380,14 @@ namespace MacDock
                     Compose();
                     return;
                 }
+                if (r.Editable && r.Rect.Contains(e.Location)) { ClickProfile(r, e.Location); return; }
                 if (r.Click != null && r.Rect.Contains(e.Location))
                 {
                     Action click = r.Click;
                     if (r.KeepOpen)
                     {
                         click();
+                        if (r.Kind == RowKind.Tile || r.Kind == RowKind.Round) CcGlyphs.Animate(r.Glyph, r.Active);
                         RenderContent();
                         Compose();
                     }
@@ -1197,7 +1403,7 @@ namespace MacDock
     }
 
     // Builds the content for each status icon and fills in slow data (networks, devices) in the background.
-    static class Panels
+    static partial class Panels
     {
         const int Width = 330;
         static int Sx(int v) { return (int)Math.Round(v * PanelRow.Scale); }
@@ -1218,6 +1424,8 @@ namespace MacDock
         public static GlassPanel Create(string id, Point anchor, int barHeight, Action closed)
         {
             PanelRow.Scale = Math.Max(1f, Dpi.Of(new Rectangle(anchor, new Size(1, 1))));
+            PanelPerf perf = PanelPerf.Begin(id + " open");
+            PopAnim.Touch(); // from the click on, slow housekeeping waits
             List<PanelRow> rows;
             switch (id)
             {
@@ -1227,26 +1435,89 @@ namespace MacDock
                 case "battery": rows = BatteryRows(); break;
                 case "control": rows = new List<PanelRow>(); break;
                 case "localsend": rows = new List<PanelRow> { PanelRow.Title("LocalSend"), PanelRow.Info("Status", "Looking for devices...") }; break;
+                case "cast": rows = new List<PanelRow> { PanelRow.Title("Screen Mirroring"), PanelRow.Info("Status", "Looking for displays...") }; break;
                 case "nightlight": rows = NightLightRows(); break;
+                case "accessibility": rows = AccessibilityRows(); break;
+                case "hearing": rows = HearingRows(); break;
+                case "clock": case "worldclock": case "weather": rows = new List<PanelRow>(); break;
                 default: rows = ProfileRows(); break;
             }
 
-            var panel = new GlassPanel(id == "control" ? Sx(Width) : Width, rows, anchor, barHeight, closed);
+            var panel = new GlassPanel(id == "control" ? Sx(CcLayout.Width) : id == "weather" ? Sx(Width) : Width, rows, anchor, barHeight, closed);
             if (id == "control") panel.EnableGlass();
+            panel.Perf = perf; panel.PerfName = id;
 
-            if (id == "wifi") { Background(panel, () => WifiRows(panel)); Background(panel, () => WifiRows(panel, true)); } // cached list at once, fresh scan after
-            else if (id == "bluetooth") Background(panel, () => BluetoothRows(panel));
-            else if (id == "nightlight" && NightLight.NeedsRead) Background(panel, () => { NightLight.ReadActual(); return NightLightRows(); });
-            else if (id == "sound") Background(panel, () => SoundDeviceRows(panel));
-            else if (id == "control")
+            // Remembered values go in before the window shows, so its first frame is the full panel at its final size; the
+            // live pass (scans, WMI, radios) then waits until the opening has landed.
+            bool full = false;
+            if (id == "clock") { panel.SetRows(panel.CalendarRows()); panel.Landed = panel.CalendarLoad; } // events are read once the opening has landed
+            if (id == "worldclock") { panel.SetRows(panel.ClockRows()); full = true; if (ClockCities.TimeOpens == "both") panel.Landed = panel.CalendarLoad; }
+            try
             {
-                ccEdit = false;
-                // Cached values paint the panel at once; the live pass (Wi-Fi scan, WMI, radios) then replaces them.
-                if (ccWarm) Background(panel, () => ControlRows(panel, true));
-                Background(panel, () => ControlRows(panel));
+                if (id == "weather") { WeatherFeed.Ensure(); panel.SetRows(panel.WeatherRows()); full = true; }
+                List<PanelRow> cached = CachedRows(id, panel);
+                if (cached != null) { panel.SetRows(cached); full = true; }
             }
-            else if (id == "localsend") Background(panel, () => LocalSendRows(panel));
+            catch (Exception ex) { Program.Log(ex); }
+            Action live = null;
+            if (id == "wifi") live = () => { Background(panel, () => WifiRows(panel)); Background(panel, () => WifiRows(panel, true)); }; // cached list at once, fresh scan after
+            else if (id == "bluetooth") live = () => Background(panel, () => BluetoothRows(panel));
+            else if (id == "nightlight" && NightLight.NeedsRead) { full = true; live = () => Background(panel, () => { NightLight.ReadActual(); return NightLightRows(); }); }
+            else if (id == "sound") live = () => Background(panel, () => SoundDeviceRows(panel));
+            else if (id == "control") live = () => Background(panel, () => ControlRows(panel));
+            else if (id == "localsend") live = () => Background(panel, () => LocalSendRows(panel));
+            else if (id == "cast") live = () => { Background(panel, () => CastRows(panel)); Task.Run(() => CastScan(panel, 25)); };
+            if (live != null) { if (full) panel.Landed = live; else live(); }
             return panel;
+        }
+
+        // What was last read for a panel (null: nothing yet).
+        static List<PanelRow> CachedRows(string id, GlassPanel panel)
+        {
+            if (id == "control") return ccWarm ? ControlRows(panel, true) : null;
+            if (id == "wifi") return wifiSeen != null ? WifiRows(panel, false, true) : null;
+            if (id == "bluetooth") return btSeen != null ? BluetoothRows(panel, true) : null;
+            if (id == "sound") return soundSeen != null ? SoundRows(panel, soundSeen.Item1, soundSeen.Item2) : null;
+            if (id == "localsend") return LocalSend.Node != null ? LocalSendRows(panel, true) : null;
+            if (id == "cast") return castSeen != null ? CastRows(panel, true) : null;
+            return null;
+        }
+
+        static volatile Tuple<bool?, List<WifiNetwork>> wifiSeen;
+        static volatile Tuple<bool?, List<BtDevice>, List<string>> btSeen;
+        static volatile Tuple<List<KeyValuePair<string, string>>, string> soundSeen;
+
+        // Builds each panel once without showing it, one at a time after startup: code, fonts and glyphs are then ready for
+        // the first real opening. Nothing is kept.
+        public static void PrewarmPanels(Func<Point> anchor, int barHeight)
+        {
+            string[] ids = { "control", "wifi", "bluetooth", "sound", "battery", "profile", "localsend", "nightlight", "cast", "clock", "worldclock", "weather" };
+            int next = 0;
+            var t = new System.Windows.Forms.Timer { Interval = 8000 };
+            t.Tick += (s, e) =>
+            {
+                t.Interval = 900;
+                if (PopAnim.Busy) return;
+                string id = ids[next++];
+                if (next >= ids.Length) { t.Stop(); t.Dispose(); }
+                try
+                {
+                    Point at = anchor();
+                    PanelRow.Scale = Math.Max(1f, Dpi.Of(new Rectangle(at, new Size(1, 1))));
+                    List<PanelRow> rows = id == "battery" ? BatteryRows() : id == "profile" ? ProfileRows() : id == "nightlight" ? NightLightRows() : new List<PanelRow>();
+                    using (var panel = new GlassPanel(id == "control" ? Sx(CcLayout.Width) : id == "weather" ? Sx(Width) : Width, rows, at, barHeight, null))
+                    {
+                        if (id == "control") panel.EnableGlass();
+                        List<PanelRow> cached = CachedRows(id, panel);
+                        if (id == "clock") cached = panel.CalendarRows();
+                        if (id == "worldclock") cached = panel.ClockRows();
+                        if (id == "weather") cached = panel.WeatherRows();
+                        if (cached != null) panel.SetRows(cached);
+                    }
+                }
+                catch (Exception ex) { Program.Log(ex); }
+            };
+            t.Start();
         }
 
         static void Background(GlassPanel panel, Func<List<PanelRow>> build)
@@ -1261,6 +1532,92 @@ namespace MacDock
                 }
                 catch { }
             });
+        }
+
+        // True for panels that are opened from another panel rather than from their own status icon.
+        public static bool IsSub(string id) { return id == "localsend" || id == "nightlight" || id == "cast" || id == "accessibility" || id == "hearing" || id == "worldclock"; }
+
+
+        static volatile Tuple<string, int> castSeen; // connected wireless display (or null), display topology
+
+        static readonly KeyValuePair<string, int>[] CastModes =
+        {
+            new KeyValuePair<string, int>("Duplicate", Mirror.Clone), new KeyValuePair<string, int>("Extend", Mirror.Extend),
+            new KeyValuePair<string, int>("Second screen only", Mirror.External), new KeyValuePair<string, int>("PC screen only", Mirror.Internal)
+        };
+
+        // Screen Mirroring: the connected display, the wireless displays in range, and the display mode (Duplicate / Extend / ...).
+        static List<PanelRow> CastRows(GlassPanel panel, bool cached = false)
+        {
+            string linked; int mode;
+            if (cached && castSeen != null) { linked = castSeen.Item1; mode = castSeen.Item2; }
+            else { linked = Mirror.ConnectedName(); mode = Mirror.Mode(); castSeen = Tuple.Create(linked, mode); }
+
+            var rows = new List<PanelRow>();
+            rows.Add(PanelRow.Title("Screen Mirroring"));
+            if (linked != null)
+            {
+                PanelRow cur = PanelRow.Item(linked, "Disconnect", true, null);
+                cur.KeepOpen = true;
+                cur.Click = () =>
+                {
+                    cur.Sub = "Disconnecting...";
+                    Task.Run(() => { Mirror.Disconnect(); System.Threading.Thread.Sleep(900); Background(panel, () => CastRows(panel)); });
+                };
+                rows.Add(cur);
+            }
+            rows.Add(PanelRow.Separator());
+            rows.Add(PanelRow.Header("Displays"));
+            List<MirrorDevice> found = Mirror.Devices();
+            foreach (MirrorDevice dev in found.Take(8))
+            {
+                bool on = dev.Name == linked;
+                rows.Add(PanelRow.Item(dev.Name, on ? "Connected" : "Connect", on, Mirror.OpenConnect));
+            }
+            if (found.Count == 0)
+            {
+                if (Mirror.Scanning)
+                {
+                    PanelRow looking = PanelRow.Item("Looking for displays...", null, false, null);
+                    looking.Spin = true;
+                    rows.Add(looking);
+                }
+                else rows.Add(PanelRow.Info("No displays found", "Turn on the display and its wireless mode"));
+            }
+            rows.Add(PanelRow.Separator());
+            rows.Add(PanelRow.Header("Display mode"));
+            foreach (KeyValuePair<string, int> m in CastModes)
+            {
+                int topology = m.Value;
+                PanelRow item = PanelRow.Item(m.Key, null, mode == topology, null);
+                item.KeepOpen = true;
+                item.Click = () => Task.Run(() => { Mirror.SetMode(topology); System.Threading.Thread.Sleep(700); Background(panel, () => CastRows(panel)); });
+                rows.Add(item);
+            }
+            rows.Add(PanelRow.Separator());
+            rows.Add(PanelRow.Button("Connect to a wireless display...", Mirror.OpenConnect));
+            rows.Add(PanelRow.Button("Display Settings...", Open("ms-settings:display")));
+            return rows;
+        }
+
+        // Watches for wireless displays while the panel is open: refreshes the list as they appear, stops with the panel or after `seconds`.
+        static void CastScan(GlassPanel panel, int seconds)
+        {
+            int scan = Mirror.Start(), seen = -1;
+            var watch = Stopwatch.StartNew();
+            while (!panel.IsDisposed && Mirror.Current(scan) && watch.Elapsed.TotalSeconds < seconds)
+            {
+                if (seen != Mirror.Version) { seen = Mirror.Version; Background(panel, () => CastRows(panel, true)); }
+                System.Threading.Thread.Sleep(500);
+            }
+            Mirror.Stop(scan);
+            if (!panel.IsDisposed) Background(panel, () => CastRows(panel));
+        }
+
+        static PanelRow CastTile()
+        {
+            string linked = castSeen != null ? castSeen.Item1 : null;
+            return PanelRow.Tile("Mirroring", linked ?? "", "mirror", linked != null, true, Go("cast"));
         }
 
         // Quick pass (multicast, ~1 s) shows the list straight away; the subnet scan then runs behind it and refreshes the list.
@@ -1315,10 +1672,12 @@ namespace MacDock
             return rows;
         }
 
-        static List<PanelRow> WifiRows(GlassPanel panel, bool rescan = false)
+        static List<PanelRow> WifiRows(GlassPanel panel, bool rescan = false, bool cached = false)
         {
-            bool? radio = DeviceFeed.RadioOn("WiFi");
-            List<WifiNetwork> networks = radio == false ? new List<WifiNetwork>() : Wifi.Scan(rescan);
+            Tuple<bool?, List<WifiNetwork>> seen = cached ? wifiSeen : null;
+            bool? radio = seen != null ? seen.Item1 : DeviceFeed.RadioOn("WiFi");
+            List<WifiNetwork> networks = seen != null ? seen.Item2 : radio == false ? new List<WifiNetwork>() : Wifi.Scan(rescan);
+            wifiSeen = Tuple.Create(radio, networks);
             WifiNetwork current = networks.FirstOrDefault(n => n.Connected);
 
             var rows = new List<PanelRow>();
@@ -1387,11 +1746,13 @@ namespace MacDock
             });
         }
 
-        static List<PanelRow> BluetoothRows(GlassPanel panel)
+        static List<PanelRow> BluetoothRows(GlassPanel panel, bool cached = false)
         {
-            bool? radio = DeviceFeed.RadioOn("Bluetooth");
-            List<BtDevice> devices = radio == true ? BtClassic.Paired() : new List<BtDevice>();
-            List<string> le = radio == true ? DeviceFeed.ConnectedBluetooth() : new List<string>();
+            Tuple<bool?, List<BtDevice>, List<string>> seen = cached ? btSeen : null;
+            bool? radio = seen != null ? seen.Item1 : DeviceFeed.RadioOn("Bluetooth");
+            List<BtDevice> devices = seen != null ? seen.Item2 : radio == true ? BtClassic.Paired() : new List<BtDevice>();
+            List<string> le = seen != null ? seen.Item3 : radio == true ? DeviceFeed.ConnectedBluetooth() : new List<string>();
+            btSeen = Tuple.Create(radio, devices, le);
 
             if (radio.HasValue) TopBar.BtState = radio == false ? 0 : devices.Any(x => x.Connected) || le.Count > 0 ? 2 : 1;
 
@@ -1498,6 +1859,7 @@ namespace MacDock
             var task = Task.Run(() => { string d; var l = Audio.Outputs(out d); return Tuple.Create(l, d); });
             bool done = false;
             try { done = task.Wait(4000); } catch { }
+            if (done) soundSeen = task.Result;
             return done ? SoundRows(panel, task.Result.Item1, task.Result.Item2)
                         : SoundRows(panel, new List<KeyValuePair<string, string>>(), null);
         }
@@ -1577,17 +1939,7 @@ namespace MacDock
             SystemInfo.UpdateFast();
             var rows = new List<PanelRow>();
             int saverLvl = SetSys.BatterySaverLevel();
-            if (SystemInfo.HasBattery && saverLvl >= 0)
-            {
-                bool saverOn = SetSys.BatterySaverOn() || saverLvl >= 100;
-                rows.Add(PanelRow.Title("Battery", saverOn, on => Task.Run(() =>
-                {
-                    if (on) { int cur = SetSys.BatterySaverLevel(); if (cur >= 0 && cur < 100) prevSaverLevel = cur; SetSys.SetBatterySaverLevel(100); }
-                    else SetSys.SetBatterySaverLevel(prevSaverLevel);
-                })));
-                rows.Add(PanelRow.Info("Battery Saver", SetSys.BatterySaverOn() ? "On" : saverLvl >= 100 ? "Armed (on when unplugged)" : "Off"));
-            }
-            else rows.Add(PanelRow.Title("Battery"));
+            rows.Add(PanelRow.Title("Battery"));
 
             if (!SystemInfo.HasBattery)
             {
@@ -1596,286 +1948,24 @@ namespace MacDock
             }
             else
             {
-                string status = SystemInfo.Charging ? "Charging" : SystemInfo.OnAc ? "Plugged in, not charging" : "On battery";
+                string status = SystemInfo.Charging ? "Charging" : !SystemInfo.OnAc ? "On battery" : SystemInfo.BatteryPercent >= 100 ? "Fully charged" : "Not charging";
                 rows.Add(PanelRow.Big(SystemInfo.BatteryPercent + "%", status));
-                rows.Add(PanelRow.Info("Power source", SystemInfo.OnAc ? "AC power" : "Battery"));
+                rows.Add(PanelRow.Info("Power Source", SystemInfo.OnAc ? "Power Adapter" : "Battery"));
                 if (!SystemInfo.OnAc) rows.Add(PanelRow.Info("Time remaining", FormatTime(SystemInfo.BatterySecondsLeft)));
+                else if (SystemInfo.Charging) rows.Add(PanelRow.Info("Time to full", FormatTime(BatteryTimes.SecondsToFull())));
+                if (saverLvl >= 0)
+                {
+                    rows.Add(PanelRow.Separator());
+                    rows.Add(PanelRow.Title("Low Power Mode", SetSys.BatterySaverOn() || saverLvl >= 100, on => Task.Run(() =>
+                    {
+                        if (on) { int cur = SetSys.BatterySaverLevel(); if (cur >= 0 && cur < 100) prevSaverLevel = cur; SetSys.SetBatterySaverLevel(100); }
+                        else SetSys.SetBatterySaverLevel(prevSaverLevel);
+                    })));
+                    if (saverLvl >= 100 && !SetSys.BatterySaverOn()) rows.Add(PanelRow.Info("Starts", "when unplugged"));
+                }
             }
             rows.Add(PanelRow.Separator());
             rows.Add(PanelRow.Button("Battery Settings...", Open("ms-settings:batterysaver")));
-            return rows;
-        }
-
-        // Control Center: tiles are picked from a catalog (see CcCatalog) and saved as "@cctiles" in dock.txt. "Edit Controls"
-        // switches the panel to edit mode: tap a tile to remove it, tap a "+" chip to add one. Wi-Fi, Bluetooth, Dark Mode,
-        // Mute, Night Light, Battery saver, Airplane and Do Not Disturb are set in code; Stage/Mirroring/Widgets/Project use
-        // the Windows shortcuts and Lock calls LockWorkStation.
-        sealed class CcTile
-        {
-            public string Id, Name;
-            public bool Tall;                       // spans two rows (Now Playing)
-            public Func<CcState, PanelRow[]> Build; // one tile, or two round buttons sharing a cell
-        }
-
-        sealed class CcState { public bool? Wifi, Bluetooth; public string Ssid; public bool Edit; }
-
-        static readonly string[] CcDefault = { "wifi", "now", "bluetooth", "localsend", "stage", "focus", "widgets", "nightlight", "project", "saver", "airplane", "shot", "rec", "dark" };
-
-        static readonly List<CcTile> CcCatalog = BuildCcCatalog();
-
-        static List<CcTile> BuildCcCatalog()
-        {
-            Func<string, string, Action, PanelRow> round = (glyph, name, click) => new PanelRow { Kind = RowKind.Round, Glyph = glyph, Text = name, Click = click };
-            var l = new List<CcTile>();
-            l.Add(new CcTile { Id = "wifi", Name = "Wi-Fi", Build = s =>
-            {
-                PanelRow w = RadioTile("Wi-Fi", "WiFi", s.Wifi, "wifi", "ms-settings:network-wifi");
-                if (s.Wifi == true && !string.IsNullOrWhiteSpace(s.Ssid)) w.Sub = s.Ssid.Trim();
-                w.Extra = Go("wifi");
-                return new[] { w };
-            } });
-            l.Add(new CcTile { Id = "now", Name = "Now Playing", Tall = true, Build = s => new[] { new PanelRow { Kind = RowKind.Media, Text = "Now Playing" } } });
-            l.Add(new CcTile { Id = "bluetooth", Name = "Bluetooth", Build = s => { PanelRow b = RadioTile("Bluetooth", "Bluetooth", s.Bluetooth, "bluetooth", "ms-settings:bluetooth"); b.Extra = Go("bluetooth"); return new[] { b }; } });
-            l.Add(new CcTile { Id = "localsend", Name = "LocalSend", Build = s => new[] { PanelRow.Tile("LocalSend", "", "localsend", false, false, Go("localsend")) } });
-            l.Add(new CcTile { Id = "stage", Name = "Stage + Mirroring", Build = s => new[] {
-                round("stage", "Stage", () => WinUtil.Combo(WinUtil.VK_LWIN, 0x09)),
-                round("mirror", "Mirroring", () => WinUtil.Combo(WinUtil.VK_LWIN, (byte)'K')) } });
-            l.Add(new CcTile { Id = "focus", Name = "Do Not Disturb", Build = s => new[] { DndTile() } });
-            l.Add(new CcTile { Id = "widgets", Name = "Widgets + Sidebar", Build = s => new[] {
-                round("grid", "Widgets", () => WinUtil.Combo(WinUtil.VK_LWIN, (byte)'A')),
-                round("sidebar", "Sidebar", () => WinUtil.Combo(WinUtil.VK_LWIN, (byte)'W')) } });
-            l.Add(new CcTile { Id = "nightlight", Name = "Night Light", Build = s => new[] { NightLightTile() } });
-            l.Add(new CcTile { Id = "project", Name = "Project", Build = s => new[] { PanelRow.Tile("Project", "", "project", false, false, () => WinUtil.Combo(WinUtil.VK_LWIN, (byte)'P')) } });
-            l.Add(new CcTile { Id = "saver", Name = "Battery Saver", Build = s => new[] { BatterySaverTile() } });
-            l.Add(new CcTile { Id = "airplane", Name = "Airplane", Build = s => new[] { AirplaneTile(s.Wifi, s.Bluetooth) } });
-            l.Add(new CcTile { Id = "shot", Name = "Screenshot", Build = s => new[] { CaptureTile(false) } });
-            l.Add(new CcTile { Id = "rec", Name = "Screen Record", Build = s => new[] { CaptureTile(true) } });
-            l.Add(new CcTile { Id = "dark", Name = "Dark Mode", Build = s => new[] { DarkModeTile() } });
-            l.Add(new CcTile { Id = "mute", Name = "Mute", Build = s => new[] { MuteTile() } });
-            l.Add(new CcTile { Id = "lock", Name = "Lock Screen", Build = s => new[] { PanelRow.Tile("Lock Screen", "", "lock", false, false, () => { try { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); } catch { } }) } });
-            return l;
-        }
-
-        static List<string> CcLoad()
-        {
-            string v = SetCfg.Get("cctiles");
-            if (v == null) return new List<string>(CcDefault);
-            var ids = new List<string>();
-            foreach (string p in v.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
-                if (CcCatalog.Any(c => c.Id == p) && !ids.Contains(p)) ids.Add(p);
-            return ids;
-        }
-
-        static void CcSave(List<string> ids)
-        {
-            SetCfg.Set("cctiles", string.Join(",", ids.ToArray()), true);
-        }
-
-        // Adds/removes a tile and keeps the Screenshot / Screen Record Settings toggles in step with it.
-        public static void CcSetMember(string id, bool member)
-        {
-            var cur = CcLoad();
-            if (member) { if (!cur.Contains(id)) cur.Add(id); } else cur.Remove(id);
-            CcSave(cur);
-            if (id == "shot") ScreenCapture.TileShot = member;
-            else if (id == "rec") ScreenCapture.TileRec = member;
-        }
-
-        // Per-tile size flags: bit0 = wide, bit1 = tall. Persisted as "id:n,id:n" in the "ccsizes" setting.
-        static Dictionary<string, int> ccSize = CcLoadSizes();
-
-        static Dictionary<string, int> CcLoadSizes()
-        {
-            var d = new Dictionary<string, int>();
-            string v = SetCfg.Get("ccsizes");
-            if (v == null) return d;
-            foreach (string p in v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string[] kv = p.Split(':');
-                int n;
-                if (kv.Length == 2 && int.TryParse(kv[1], out n) && n > 0 && n < 4) d[kv[0]] = n;
-            }
-            return d;
-        }
-
-        static void CcCycleSize(string id)
-        {
-            CcTile t = CcCatalog.First(c => c.Id == id);
-            int cur = ccSize.ContainsKey(id) ? ccSize[id] : 0;
-            int next = t.Tall ? (cur & 1) ^ 1 : (cur + 1) & 3;
-            if (next == 0) ccSize.Remove(id); else ccSize[id] = next;
-            SetCfg.Set("ccsizes", string.Join(",", ccSize.Select(k => k.Key + ":" + k.Value).ToArray()), true);
-        }
-
-        static int ccResizeBase;
-        // Drag-resize: past ~40px right/down the tile grows, past ~40px left/up it shrinks. Returns true when the size changed.
-        static bool CcDragSize(string id, int dx, int dy, bool fin)
-        {
-            int cur = ccSize.ContainsKey(id) ? ccSize[id] : 0;
-            if (dx == 0 && dy == 0 && !fin) { ccResizeBase = cur; return false; }
-            CcTile t = CcCatalog.First(c => c.Id == id);
-            int b = ccResizeBase, n = b;
-            if (dx > 40) n |= 1; else if (dx < -40) n &= ~1;
-            if (!t.Tall) { if (dy > 40) n |= 2; else if (dy < -40) n &= ~2; }
-            else n &= 1;
-            if (n == cur) return false;
-            if (n == 0) ccSize.Remove(id); else ccSize[id] = n;
-            SetCfg.Set("ccsizes", string.Join(",", ccSize.Select(k => k.Key + ":" + k.Value).ToArray()), true);
-            return true;
-        }
-
-        // Moves the dragged tile into the slot of the tile it was dropped on.
-        static void CcReorder(string id, string target)
-        {
-            var cur = CcLoad();
-            int i = cur.IndexOf(id), j = cur.IndexOf(target);
-            if (i < 0 || j < 0 || i == j) return;
-            cur.RemoveAt(i);
-            cur.Insert(j, id);
-            CcSave(cur);
-        }
-
-        static bool ccEdit;
-
-        // Custom tile names: persisted as "id=name|id=name" in the "ccnames" setting.
-        static Dictionary<string, string> ccNames = CcLoadNames();
-        static Dictionary<string, string> CcLoadNames()
-        {
-            var d = new Dictionary<string, string>();
-            string v = SetCfg.Get("ccnames");
-            if (v == null) return d;
-            foreach (string p in v.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                int i = p.IndexOf('=');
-                if (i > 0 && i < p.Length - 1) d[p.Substring(0, i)] = p.Substring(i + 1);
-            }
-            return d;
-        }
-        static void CcRename(string id)
-        {
-            CcTile t = CcCatalog.First(c => c.Id == id);
-            string cur = ccNames.ContainsKey(id) ? ccNames[id] : t.Name;
-            string n = Microsoft.VisualBasic.Interaction.InputBox("Tile name (leave empty to reset):", "Rename tile", cur);
-            if (n == null) return;
-            n = n.Replace("|", " ").Replace("=", " ").Replace("\r", " ").Replace("\n", " ").Trim();
-            if (n.Length == 0 || n == t.Name) ccNames.Remove(id); else ccNames[id] = n;
-            SetCfg.Set("ccnames", string.Join("|", ccNames.Select(k => k.Key + "=" + k.Value).ToArray()), true);
-        }
-
-        static volatile bool ccWarm;
-        static bool? ccWifi, ccBt;
-        static string ccSsid;
-        static int ccBright = -1;
-
-        // Called once at startup (background): loads WinRT/WMI/Wi-Fi so the first click on Control Center is instant.
-        public static void WarmControlCenter()
-        {
-            Task.Run(() => { try { ControlRows(null); } catch { } });
-        }
-
-        static List<PanelRow> ControlRows(GlassPanel panel, bool quick = false)
-        {
-            bool edit = ccEdit;
-            List<string> ids = CcLoad();
-            var st = new CcState { Edit = edit };
-            int brightness;
-            if (quick)
-            {
-                st.Wifi = ccWifi; st.Bluetooth = ccBt; st.Ssid = ccSsid; brightness = ccBright;
-            }
-            else
-            {
-                if (ids.Contains("wifi") || ids.Contains("airplane")) st.Wifi = DeviceFeed.RadioOn("WiFi");
-                if (ids.Contains("bluetooth") || ids.Contains("airplane")) st.Bluetooth = DeviceFeed.RadioOn("Bluetooth");
-                if (!edit && st.Wifi == true && ids.Contains("wifi"))
-                    try { WifiNetwork cur = Wifi.Scan().FirstOrDefault(n => n.Connected); if (cur != null) st.Ssid = cur.Name; } catch { }
-                brightness = Brightness.Get();
-                ccWifi = st.Wifi; ccBt = st.Bluetooth; ccSsid = st.Ssid; ccBright = brightness; ccWarm = true;
-            }
-            float volume = Audio.Volume;
-
-            int W = Sx(330), Col = Sx(160), Gap = Sx(10), Row = Sx(64);
-            int xr = W - Col;
-            var rows = new List<PanelRow>();
-            Action refresh = () => { if (panel != null) Background(panel, () => ControlRows(panel)); };
-
-            int yl = 0, yr = 0;
-            foreach (string id in ids)
-            {
-                CcTile t = CcCatalog.First(c => c.Id == id);
-                if (id == "shot" && !ScreenCapture.TileShot && !edit) continue;
-                if (id == "rec" && !ScreenCapture.TileRec && !edit) continue;
-                int size = ccSize.ContainsKey(id) ? ccSize[id] : 0;
-                bool wide = (size & 1) != 0, tall = t.Tall || (size & 2) != 0;
-                bool left = yl <= yr;
-                int x0 = wide ? 0 : (left ? 0 : xr), y0 = wide ? Math.Max(yl, yr) : (left ? yl : yr);
-                int h = tall ? Row * 2 + Gap : Row;
-                int cellW = wide ? W : Col;
-                PanelRow[] cells = t.Build(st);
-                string removeId = id;
-                for (int i = 0; i < cells.Length; i++)
-                {
-                    PanelRow c = cells[i];
-                    int cx = x0, cw = cellW;
-                    if (cells.Length == 2) { cw = Row; cx = x0 + (i == 0 ? 0 : cellW - Row); }
-                    c.Key = id + "#" + i;
-                    if (cells.Length == 1 && ccNames.ContainsKey(id) && c.Kind != RowKind.Media) c.Text = ccNames[id];
-                    if (edit)
-                    {
-                        if (c.Kind == RowKind.Tile) { c.Sub = ""; c.Active = false; c.Anim = 0; }
-                        c.Click = null; c.Extra = null; c.Toggle = null;
-                        c.DragId = id;
-                        c.Drop = to => { CcReorder(removeId, to); refresh(); };
-                    }
-                    rows.Add(PanelRow.At(c, cx, y0, cw, h));
-                }
-                if (edit)
-                {
-                    string sizeLabel = t.Tall ? ((size & 1) != 0 ? "W" : "T") : new[] { "S", "W", "T", "L" }[size & 3];
-                    rows.Add(PanelRow.At(new PanelRow { Kind = RowKind.Chip, Key = id + "!x", Text = "×", KeepOpen = true,
-                        Click = () => { CcSetMember(removeId, false); refresh(); } }, x0 + 6, y0 + 6, 26, 22));
-                    if (cells.Length == 1 && t.Id != "now")
-                        rows.Add(PanelRow.At(new PanelRow { Kind = RowKind.Chip, Key = id + "!r", Text = "✎", KeepOpen = true,
-                            Click = () => { CcRename(removeId); refresh(); } }, x0 + 36, y0 + 6, 26, 22));
-                    rows.Add(PanelRow.At(new PanelRow { Kind = RowKind.Chip, Key = id + "!s", Text = sizeLabel, KeepOpen = true,
-                        Click = () => { CcCycleSize(removeId); refresh(); } }, x0 + cellW - 32, y0 + 6, 26, 22));
-                    // Grip in the bottom-right corner: drag right/left for wide/narrow, down/up for tall/short.
-                    rows.Add(PanelRow.At(new PanelRow { Kind = RowKind.Chip, Key = id + "!g", Text = "◢", KeepOpen = true,
-                        Resize = (dx, dy, fin) => { if (CcDragSize(removeId, dx, dy, fin)) refresh(); } }, x0 + cellW - 30, y0 + h - 28, 24, 22));
-                }
-                if (wide) { yl = yr = y0 + h + Gap; }
-                else if (left) yl += h + Gap; else yr += h + Gap;
-            }
-            int y5 = Math.Max(yl, yr);
-            if (brightness >= 0)
-            {
-                PanelRow sun = PanelRow.Slider(brightness / 100.0, v => Brightness.SetLatest((int)Math.Round(v * 100)));
-                sun.Sun = true; sun.Card = true; sun.Text = "Display";
-                rows.Add(PanelRow.At(sun, 0, y5, W, Row));
-                y5 += Row + Gap;
-            }
-            if (volume >= 0)
-            {
-                PanelRow sound = VolumeSlider(volume);
-                sound.Card = true; sound.Text = "Sound";
-                sound.Extra = Open("ms-settings:sound");
-                rows.Add(PanelRow.At(sound, 0, y5, W, Row));
-                y5 += Row + Gap;
-            }
-            if (edit)
-            {
-                var hidden = CcCatalog.Where(c => !ids.Contains(c.Id)).ToList();
-                for (int i = 0; i < hidden.Count; i++)
-                {
-                    string addId = hidden[i].Id;
-                    rows.Add(PanelRow.At(new PanelRow { Kind = RowKind.Chip, Text = "+ " + hidden[i].Name, KeepOpen = true,
-                        Click = () => { CcSetMember(addId, true); refresh(); } },
-                        (i % 2) * xr, y5 + (i / 2) * 38, Col, 30));
-                }
-                y5 += ((hidden.Count + 1) / 2) * 38;
-            }
-            rows.Add(PanelRow.At(new PanelRow { Kind = RowKind.Chip, Text = edit ? "Done" : "Edit Controls", KeepOpen = true,
-                Click = () => { ccEdit = !ccEdit; refresh(); } }, 103, y5, 124, 30));
             return rows;
         }
 
@@ -1892,14 +1982,14 @@ namespace MacDock
         static PanelRow DndTile()
         {
             bool on = DoNotDisturb.IsOn();
-            PanelRow tile = PanelRow.Tile("Focus", on ? "On" : "Off", "moon", on, true, null);
+            PanelRow tile = PanelRow.Tile(on ? CcFocus.ModeName : "Focus", on ? "On" : "Off", "moon", on, true, null);
             tile.KeepOpen = true;
             tile.Click = () =>
             {
                 tile.Active = !tile.Active;
                 tile.Sub = tile.Active ? "On" : "Off";
                 bool want = tile.Active;
-                Task.Run(() => DoNotDisturb.Set(want));
+                Task.Run(() => { CcFocus.Set(null, null); DoNotDisturb.Set(want); });
             };
             return tile;
         }
@@ -1992,15 +2082,7 @@ namespace MacDock
         {
             if (!record) return PanelRow.Tile("Screenshot", "Capture screen", "shot", false, false, () => ScreenCapture.Screenshot());
             bool on = ScreenCapture.Recording;
-            PanelRow tile = PanelRow.Tile("Record", on ? "Recording" : "Start", "rec", on, true, null);
-            tile.KeepOpen = true;
-            tile.Click = () =>
-            {
-                tile.Active = !tile.Active;
-                tile.Sub = tile.Active ? "Recording" : "Start";
-                ScreenCapture.ToggleRecord();
-            };
-            return tile;
+            return PanelRow.Tile("Record", on ? "Stop " + ScreenCapture.RecClock : "Screen", "rec", on, false, () => ScreenCapture.ToggleRecord());
         }
 
         static PanelRow DarkModeTile()
@@ -2026,7 +2108,10 @@ namespace MacDock
             catch { }
 
             var rows = new List<PanelRow>();
-            rows.Add(PanelRow.Big(Environment.UserName, Environment.UserDomainName + "\\" + Environment.UserName));
+            var card = PanelRow.Big(ProfileName.Current(), Environment.UserDomainName + "\\" + Environment.UserName);
+            card.Avatar = true;
+            card.Editable = true;
+            rows.Add(card);
             rows.Add(PanelRow.Info("Computer", Environment.MachineName));
             rows.Add(PanelRow.Info("Account type", role));
             rows.Add(PanelRow.Separator());

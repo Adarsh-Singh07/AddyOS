@@ -35,7 +35,10 @@ namespace MacDock
         static string PathFor(string key, string target)
         {
             string stamp = BaseStamp() + "|ic" + IconChoice.Version + IconChoice.GlobalOriginal + "|" + key;
-            try { if (!string.IsNullOrEmpty(target) && File.Exists(target)) stamp += "|" + File.GetLastWriteTimeUtc(target).Ticks; } catch { }
+            // A slow drive: the last known file time, so a cached icon shows without touching that drive.
+            long known = AppInfo.Slow(target) ? DockScan.RecalledStamp(target) : 0;
+            if (known == 0) known = DockForm.FileStamp(target);
+            if (known != 0) stamp += "|" + known;
             using (var sha = SHA1.Create())
             {
                 byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(stamp));

@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    static class IslandCfg
+    static partial class IslandCfg
     {
         public static int Int(string key, int def, int min, int max)
         {
@@ -20,6 +20,15 @@ namespace MacDock
             if (!int.TryParse(SetCfg.Get(key), out n)) n = def;
             return Math.Max(min, Math.Min(max, n));
         }
+        // User size of the whole island (Settings > Dynamic Island). Everything is laid out unscaled and drawn through this factor.
+        public const int MinSize = 80, MaxSize = 150;
+        static int size;
+        public static int Size
+        {
+            get { if (size == 0) size = Int("island-size", 100, MinSize, MaxSize); return size; }
+            set { size = Math.Max(MinSize, Math.Min(MaxSize, value)); SetCfg.Set("island-size", size.ToString(), false); IslandForm.RefreshSize(); }
+        }
+        public const int CardHeight = 96;        // every stack card, design units (times the DPI factor)
         public static int FocusMin { get { return Int("island-pomo-focus", 25, 1, 180); } }
         public static int BreakMin { get { return Int("island-pomo-break", 5, 1, 60); } }
         public static int WaterGoal { get { return Int("island-water-goal", 8, 1, 30); } }
@@ -31,6 +40,13 @@ namespace MacDock
         public static bool PrivacyOn { get { return SetCfg.GetBool("island-privacy", true); } }
         public static bool BrightOn { get { return SetCfg.GetBool("island-brightness", true); } }
         public static bool VolumeOn { get { return SetCfg.GetBool("island-volume", true); } }
+        public static bool DndPopOn { get { return SetCfg.GetBool("island-dndpop", true); } }
+        public static bool PowerPopOn { get { return SetCfg.GetBool("island-power", true); } }
+        public static bool LowBatteryOn { get { return SetCfg.GetBool("island-lowbattery", true); } }
+        public static bool CopyPopOn { get { return SetCfg.GetBool("island-copypop", true); } }
+        public static bool CopyProgressOn { get { return SetCfg.GetBool("island-copyprogress", true); } }
+        public static bool TimerOn { get { return SetCfg.GetBool("island-timer", true); } }
+        public static bool PomodoroOn { get { return SetCfg.GetBool("island-pomodoro", true); } }
 
         public static int WaterCount()
         {
@@ -107,9 +123,10 @@ namespace MacDock
     {
         [DllImport("user32.dll")] static extern short GetKeyState(int vk);
 
-        // ---------- background poller: mic/camera use (registry) and panel brightness (WMI, slow so off the UI thread) ----------
+        // ---------- background poller: mic/camera use and Do Not Disturb (registry) ----------
         volatile bool micOn, camOn;
-        volatile int bright = -2;
+        volatile int dnd = -1;      // Do Not Disturb: -1 unknown, 0 off, 1 on
+        int lastDnd = -1;
         bool pollStarted;
 
         static bool CapInUse(string cap)
@@ -144,18 +161,6 @@ namespace MacDock
         void StartPoller()
         {
             pollStarted = true;
-            // Brightness is event driven (no polling, so no hitches while the island animates).
-            try
-            {
-                bright = Brightness.Get();
-                var watcher = new System.Management.ManagementEventWatcher(new System.Management.ManagementScope(@"root\WMI"), new System.Management.WqlEventQuery("SELECT * FROM WmiMonitorBrightnessEvent"));
-                watcher.EventArrived += delegate (object so, System.Management.EventArrivedEventArgs ea)
-                {
-                    try { bright = Convert.ToInt32(ea.NewEvent["Brightness"]); } catch { }
-                };
-                watcher.Start();
-            }
-            catch { }
             var t = new System.Threading.Thread(delegate ()
             {
                 int tick = 0;
@@ -163,13 +168,14 @@ namespace MacDock
                 {
                     try
                     {
-                        if (tick % 4 == 0 && !animating)
+                        if (tick % 4 == 0 && !moving)
                         {
                             if (IslandCfg.PrivacyOn) { micOn = CapInUse("microphone"); camOn = CapInUse("webcam"); }
                             else { micOn = false; camOn = false; }
                         }
                     }
                     catch { }
+                    dnd = DoNotDisturb.IsOn() ? 1 : 0; // one registry read, never throws
                     tick++;
                     System.Threading.Thread.Sleep(400);
                 }
@@ -180,23 +186,108 @@ namespace MacDock
         }
 
         bool PrivacyActive { get { return micOn || camOn; } }
-        int lastBright = -2;
 
         // ---------- generic toast ----------
         string toastText, toastSub, toastGlyph;
         Color toastColor = Color.White;
-        int toastKind;          // 0 none, 1 volume, 2 key, 3 water, 4 stand, 5 timer
+        int toastKind;          // 0 none, 1 volume, 2 key, 3 water, 4 stand, 5 timer, 6 brightness, 7 focus / do not disturb
         double toastBar = -1;   // 0..1, or -1 for no bar
         Action toastClick;
 
         void ShowToast(string text, string sub, Color color, int kind, double bar, double seconds, string glyph, Action click)
         {
             if (!Enabled || mode == Mode.Panel || mode == Mode.Notif) return;
+            if (!IslandRules.Allows(kind >= 3 && kind <= 5 ? "reminder" : kind == 8 ? "activity" : kind <= 7 || kind == ToastDisplays ? "system" : "device")) return;
+            StartToastAnim(text, kind, bar, glyph);
             toastText = text; toastSub = sub; toastColor = color; toastKind = kind; toastBar = bar; toastGlyph = glyph; toastClick = click;
             mode = Mode.Toast;
             until = DateTime.Now.AddSeconds(seconds);
             Wake();
             Redraw(); // show the new value now, not at the next slow repaint
+        }
+
+        // ---------- icon animation (runs on the island's vsync frames, only while a pop-up is up and moving) ----------
+        Spring aPop = new Spring(1), aLevel = new Spring(0), aIcon = new Spring(0);
+        double aIconTo;         // speaker wave count, mute slash or caps/num fill
+        double toastAge;        // seconds since this pop-up's icon started moving
+        bool toastMoving;
+        const double ReminderAnim = 2.4;
+
+        void StartToastAnim(string text, int kind, double bar, string glyph)
+        {
+            bool key = kind == 2, on = key && glyph.EndsWith(".fill");
+            bool muted = kind == 1 && text == "Muted";
+            bool fresh = kind == 7 || mode != Mode.Toast || toastKind != kind || (key && toastGlyph.Split('.')[0] != glyph.Split('.')[0])
+                || (kind == 1 && muted != (toastText == "Muted"));
+            double level = Math.Max(0, bar);
+            aIconTo = key ? (on ? 1 : 0) : muted || kind == 7 ? 1 : kind == 1 ? (level <= 0.001 ? 0 : level < 1 / 3.0 ? 1 : level < 2 / 3.0 ? 2 : 3) : 0;
+            if (fresh)
+            {
+                aPop.Snap(0.55);
+                aIcon.Snap(key ? 1 - aIconTo : 0);
+                aLevel.Snap(kind == 1 ? level * 0.7 : kind == 6 ? level * 0.4 : 0);
+                toastAge = 0;
+            }
+            else if (key) { aPop.Snap(0.7); toastAge = 0; }
+            else if (kind >= 3 && kind <= 5) toastAge = 0;
+            toastMoving = true;
+        }
+
+        // True while the icon is still moving (and for the one frame that draws its resting state).
+        bool StepToast(double dt)
+        {
+            if (mode != Mode.Toast || !toastMoving) return false;
+            toastAge += dt;
+            double level = Math.Max(0, toastBar);
+            aPop.Step(1, 24, 0.5, dt);
+            aLevel.Step(level, 22, 1.0, dt);
+            aIcon.Step(aIconTo, 18, 0.9, dt);
+            bool barsDone = toastKind != ToastDisplays || StepDisplayBars(dt);
+            bool looping = toastKind >= 3 && toastKind <= 5 && toastAge < ReminderAnim;
+            if (!looping && barsDone && aPop.IsSettled(1, 0.004) && aLevel.IsSettled(level, 0.003) && aIcon.IsSettled(aIconTo, 0.01))
+            {
+                aPop.Snap(1); aLevel.Snap(level); aIcon.Snap(aIconTo);
+                toastMoving = false;
+            }
+            return true;
+        }
+
+        void DrawToastIcon(Graphics g, float cx, float cy, Color c)
+        {
+            float scale = 0.95f * (float)Math.Max(0.1, aPop.Value);
+            double t = Math.Min(toastAge, ReminderAnim), fade = 1 - t / ReminderAnim; // 1 -> 0, so reminders come to rest
+            switch (toastKind)
+            {
+                case 1:
+                    CcGlyphs.DrawAnimated(g, toastText == "Muted" ? "mute" : "speaker", cx, cy, scale, c, aIcon.Value);
+                    break;
+                case 2:
+                    CcGlyphs.DrawAnimated(g, toastGlyph.Split('.')[0], cx, cy, scale, c, aIcon.Value);
+                    break;
+                case 3: // drop: bounces
+                case 4: // figure: bounces
+                    float hop = (float)(6 * fade * Math.Abs(Math.Sin(t * Math.PI * 2)));
+                    CcGlyphs.DrawAnimated(g, toastKind == 3 ? "drop" : "stand", cx, cy + 2 * (float)fade - hop, scale, c, 0);
+                    break;
+                case ToastLenovo:
+                    LenovoGlyph(g, toastGlyph, cx, cy, scale, c);
+                    break;
+                case ToastAction: // drop action result
+                    CcGlyphs.Draw(g, toastGlyph, cx, cy, scale, c);
+                    break;
+                case ToastRing: DrawBatteryRing(g, cx - 16, cy - 16, 32, ringPct, false, false, toastGlyph, c.A); break;
+                case 7: // moon swings into place
+                    CcGlyphs.DrawAnimated(g, "moon", cx, cy, scale, c, aIcon.Value);
+                    break;
+                case 6:
+                    CcGlyphs.DrawAnimated(g, "sun", cx, cy, scale, c, aLevel.Value);
+                    break;
+                default: // timer: hand turns once, with a soft pulse
+                    double turn = Math.Min(1, t / 1.2);
+                    turn = 1 - Math.Pow(1 - turn, 3);
+                    CcGlyphs.DrawAnimated(g, "timer", cx, cy, scale * (float)(1 + 0.12 * fade * Math.Sin(t * Math.PI * 2.5)), c, turn);
+                    break;
+            }
         }
 
         // ---------- Pomodoro ----------
@@ -213,6 +304,7 @@ namespace MacDock
 
         void PomoBegin(PomoState st)
         {
+            if (!IslandCfg.PomodoroOn) return;
             pomo = st;
             pomoPaused = false;
             pomoTotal = (st == PomoState.Focus ? IslandCfg.FocusMin : IslandCfg.BreakMin) * 60.0;
@@ -222,8 +314,9 @@ namespace MacDock
 
         void PomoStart()
         {
+            if (!IslandCfg.PomodoroOn) return;
             PomoBegin(PomoState.Focus);
-            ShowToast("Focus", IslandCfg.FocusMin + " min", Color.FromArgb(255, 69, 58), 5, -1, 2.5, null, null);
+            ShowToast("Focus", IslandCfg.FocusMin + " min", Color.FromArgb(125, 122, 255), 7, -1, 2.5, null, null);
         }
 
         void PomoTogglePause()
@@ -235,7 +328,7 @@ namespace MacDock
 
         void PomoSkip()
         {
-            if (pomo == PomoState.Focus) { PomoBegin(PomoState.Break); ShowToast("Break", IslandCfg.BreakMin + " min", Color.FromArgb(52, 199, 89), 5, -1, 2.5, null, null); }
+            if (pomo == PomoState.Focus) { PomoBegin(PomoState.Break); ShowToast("Break", IslandCfg.BreakMin + " min", Color.FromArgb(48, 209, 88), 5, -1, 2.5, null, null); }
             else pomo = PomoState.Off;
         }
 
@@ -250,15 +343,14 @@ namespace MacDock
         {
             DateTime now = DateTime.Now;
             if (!pollStarted) StartPoller();
-            int b = bright;
-            if (b >= 0)
+            CheckHub();
+            CheckBrightness();
+
+            int d = dnd;
+            if (d >= 0 && d != lastDnd)
             {
-                if (lastBright == -2) lastBright = b;
-                else if (Math.Abs(b - lastBright) >= 2)
-                {
-                    lastBright = b;
-                    if (IslandCfg.BrightOn) ShowToast("Brightness", b + "%", Color.White, 6, b / 100.0, 1.6, null, null);
-                }
+                if (lastDnd >= 0 && IslandCfg.DndPopOn) ShowToast("Do Not Disturb", d == 1 ? "On" : "Off", d == 1 ? Color.FromArgb(125, 122, 255) : Color.White, 7, -1, 1.8, null, null);
+                lastDnd = d;
             }
 
             // Volume HUD (polled ~7x/s) and lock keys.
@@ -269,8 +361,8 @@ namespace MacDock
                 if (!capsInit) { capsInit = true; lastCaps = caps; lastNum = num; }
                 else if (IslandCfg.LocksOn)
                 {
-                    if (caps != lastCaps) ShowToast("Caps Lock", caps ? "On" : "Off", caps ? Color.FromArgb(255, 214, 10) : Color.White, 2, -1, 1.8, "A", null);
-                    else if (num != lastNum) ShowToast("Num Lock", num ? "On" : "Off", num ? Color.FromArgb(255, 214, 10) : Color.White, 2, -1, 1.8, "1", null);
+                    if (caps != lastCaps) ShowToast("Caps Lock", caps ? "On" : "Off", caps ? Color.FromArgb(255, 214, 10) : Color.White, 2, -1, 1.8, caps ? "capslock.fill" : "capslock", null);
+                    else if (num != lastNum) ShowToast("Num Lock", num ? "On" : "Off", num ? Color.FromArgb(255, 214, 10) : Color.White, 2, -1, 1.8, num ? "number.fill" : "number", null);
                 }
                 lastCaps = caps; lastNum = num;
 
@@ -291,13 +383,14 @@ namespace MacDock
             if ((now - lastExtras).TotalMilliseconds < 1000) return;
             lastExtras = now;
 
+            if (PomoActive && !IslandCfg.PomodoroOn) PomoStop();
             if (PomoActive && !pomoPaused && now >= pomoEnd)
             {
                 try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
                 if (pomo == PomoState.Focus)
                 {
                     PomoBegin(PomoState.Break);
-                    ShowToast("Focus done", "Break " + IslandCfg.BreakMin + " min", Color.FromArgb(52, 199, 89), 5, -1, 4, null, null);
+                    ShowToast("Focus done", "Break " + IslandCfg.BreakMin + " min", Color.FromArgb(48, 209, 88), 5, -1, 4, null, null);
                 }
                 else
                 {
@@ -334,7 +427,8 @@ namespace MacDock
 
         void DrawPrivacy(Graphics g, RectangleF pill)
         {
-            float pulse = 0.65f + 0.35f * (float)Math.Sin(Environment.TickCount / 250.0);
+            if (micOn || camOn) loopDrawn = true;
+            float pulse = 0.65f + 0.35f * (float)Math.Sin(IslandTime.Now / 0.25);
             float cx = pill.Left + pill.Width / 2f, cy = pill.Top + pill.Height / 2f, r = 3.2f;
             bool both = micOn && camOn;
             if (micOn)
@@ -348,95 +442,13 @@ namespace MacDock
         void DrawPomoRing(Graphics g, RectangleF pill)
         {
             double frac = pomoTotal <= 0 ? 0 : Math.Max(0, Math.Min(1, PomoRemain / pomoTotal));
-            Color c = pomo == PomoState.Focus ? Color.FromArgb(255, 69, 58) : Color.FromArgb(52, 199, 89);
+            Color c = pomo == PomoState.Focus ? Color.FromArgb(255, 69, 58) : Color.FromArgb(48, 209, 88);
             var r = new RectangleF(pill.Left + 3, pill.Top + 3, pill.Width - 6, pill.Height - 6);
             using (var track = new Pen(Color.FromArgb(50, 255, 255, 255), 2f))
             using (var pen = new Pen(pomoPaused ? Color.FromArgb(150, 255, 255, 255) : c, 2f))
             {
                 g.DrawEllipse(track, r);
                 if (frac > 0.002) g.DrawArc(pen, r, -90, (float)(360 * frac));
-            }
-        }
-
-        void DrawToast(Graphics g, RectangleF pill, Brush white, Brush gray, int alpha)
-        {
-            var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            var fmtR = new StringFormat(fmt) { Alignment = StringAlignment.Far };
-            float ix = pill.Left + 18, cy = pill.Top + pill.Height / 2f;
-            Color c = A(toastColor, alpha);
-            Bitmap appIcon = (toastKind == 1 || toastKind == 6) ? null : AppIconBmp(); // volume/brightness: glyph only, no MacDock icon
-            bool onlyIcon = appIcon != null && !(toastKind == 1 || toastKind == 2 || toastKind == 6);
-            if (appIcon != null)
-            {
-                var ia = new ImageAttributes();
-                ia.SetColorMatrix(new ColorMatrix { Matrix33 = alpha / 255f });
-                g.DrawImage(appIcon, new Rectangle((int)ix, (int)(cy - 14), 28, 28), 0, 0, appIcon.Width, appIcon.Height, GraphicsUnit.Pixel, ia);
-                ix += 36;
-            }
-            if (!onlyIcon)
-            using (var pen = new Pen(c, 1.6f))
-            using (var br = new SolidBrush(c))
-            {
-                pen.StartCap = pen.EndCap = LineCap.Round;
-                switch (toastKind)
-                {
-                    case 1: // speaker
-                        g.FillPolygon(br, new[] { new PointF(ix, cy - 3), new PointF(ix + 5, cy - 3), new PointF(ix + 10, cy - 8), new PointF(ix + 10, cy + 8), new PointF(ix + 5, cy + 3), new PointF(ix, cy + 3) });
-                        if (toastBar > 0.01) g.DrawArc(pen, ix + 8, cy - 5, 8, 10, -60, 120);
-                        if (toastBar > 0.5) g.DrawArc(pen, ix + 8, cy - 9, 14, 18, -60, 120);
-                        break;
-                    case 2: // key cap with glyph
-                        using (var path = Layered.RoundedRect(new RectangleF(ix, cy - 9, 20, 18), 5))
-                            g.DrawPath(pen, path);
-                        g.DrawString(toastGlyph ?? "", nameFont, br, new RectangleF(ix, cy - 9, 20, 19), new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
-                        break;
-                    case 3: // drop
-                        g.FillPolygon(br, new[] { new PointF(ix + 8, cy - 10), new PointF(ix + 15, cy + 1), new PointF(ix + 1, cy + 1) });
-                        g.FillEllipse(br, ix + 1, cy - 4, 14, 14);
-                        break;
-                    case 4: // person stretching
-                        g.FillEllipse(br, ix + 6, cy - 10, 7, 7);
-                        g.DrawLine(pen, ix + 9.5f, cy - 3, ix + 9.5f, cy + 4);
-                        g.DrawLine(pen, ix + 9.5f, cy + 4, ix + 4, cy + 10);
-                        g.DrawLine(pen, ix + 9.5f, cy + 4, ix + 15, cy + 10);
-                        g.DrawLine(pen, ix + 2, cy - 7, ix + 9.5f, cy - 1);
-                        g.DrawLine(pen, ix + 17, cy - 7, ix + 9.5f, cy - 1);
-                        break;
-                    case 6: // sun
-                        g.FillEllipse(br, ix + 5, cy - 5, 10, 10);
-                        for (int i = 0; i < 8; i++)
-                        {
-                            double an = i * Math.PI / 4;
-                            g.DrawLine(pen, ix + 10 + (float)Math.Cos(an) * 7, cy + (float)Math.Sin(an) * 7, ix + 10 + (float)Math.Cos(an) * 10, cy + (float)Math.Sin(an) * 10);
-                        }
-                        break;
-                    default: // timer
-                        g.DrawEllipse(pen, ix, cy - 9, 18, 18);
-                        g.DrawLine(pen, ix + 9, cy, ix + 9, cy - 5);
-                        g.DrawLine(pen, ix + 9, cy, ix + 13, cy + 2);
-                        break;
-                }
-            }
-            float tx = onlyIcon ? ix + 2 : ix + 32;
-            if (toastBar >= 0)
-            {
-                g.DrawString(toastText ?? "", boldFont, white, new RectangleF(tx, pill.Top, 84, pill.Height), fmt);
-                var track = new RectangleF(tx + 84, cy - 3, pill.Right - 22 - (tx + 84), 6);
-                using (var tb = new SolidBrush(A(Color.FromArgb(60, 255, 255, 255), alpha)))
-                using (var path = Layered.RoundedRect(track, 3))
-                    g.FillPath(tb, path);
-                if (toastBar > 0.01)
-                {
-                    var fillR = new RectangleF(track.Left, track.Top, (float)(track.Width * Math.Min(1.0, toastBar)), track.Height);
-                    using (var fb = new SolidBrush(A(Color.White, alpha)))
-                    using (var path = Layered.RoundedRect(fillR, 3))
-                        g.FillPath(fb, path);
-                }
-            }
-            else
-            {
-                g.DrawString(toastText ?? "", boldFont, white, new RectangleF(tx, pill.Top, pill.Width - (tx - pill.Left) - 20, pill.Height), fmt);
-                g.DrawString(toastSub ?? "", bodyFont, gray, new RectangleF(tx, pill.Top, pill.Width - (tx - pill.Left) - 20, pill.Height), fmtR);
             }
         }
 
@@ -450,25 +462,36 @@ namespace MacDock
             hits.Add(new Hit { Rect = r, Click = click });
             bool hot = r.Contains(PointToClient(Cursor.Position));
             using (var path = Layered.RoundedRect(r, (int)(h / 2)))
-            using (var fb = new SolidBrush(A(Color.FromArgb(hot ? 90 : 56, 255, 255, 255), alpha)))
+            using (var fb = new SolidBrush(A(ButtonFill(text, hot), alpha)))
                 g.FillPath(fb, path);
-            using (var wb = new SolidBrush(A(Color.White, alpha)))
-                g.DrawString(text, nameFont, wb, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            using (var wb = new SolidBrush(A(ButtonInk(text), alpha)))
+                ButtonLabel(g, text, nameFont, wb, r);
+        }
+
+        // iOS tinted buttons: green to start, red to stop, neutral otherwise.
+        static Color ButtonInk(string text)
+        {
+            return text == "Start" || text == "Resume" ? Color.FromArgb(48, 209, 88) : text == "Stop" ? Color.FromArgb(255, 69, 58) : Color.White;
+        }
+
+        static Color ButtonFill(string text, bool hot)
+        {
+            return Color.FromArgb(hot ? 90 : 52, ButtonInk(text));
         }
 
         void DrawFocus(Graphics g, RectangleF pill, float y, Brush white, Brush gray, int alpha)
         {
             int rh = FocusRowH;
-            var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            float rt = pill.Right - 18, tw = 190 * Ds;
+            float rt = FocusRight(pill);
             float bw = 54 * Ds, gap = 6;
 
             // Pomodoro
-            float top = pill.Top + y, cy = top + rh / 2f;
+            float top = pill.Top + y - (IslandCfg.PomodoroOn ? 0 : rh), cy = top + rh / 2f; // row hidden: water moves up
+            if (IslandCfg.PomodoroOn)
+            {
             string t1 = !PomoActive ? "Pomodoro" : (pomo == PomoState.Focus ? "Focus  " : "Break  ") + Clock(PomoRemain);
             string t2 = !PomoActive ? IslandCfg.FocusMin + " min focus, " + IslandCfg.BreakMin + " min break" : (pomoPaused ? "Paused" : "Running");
-            g.DrawString(t1, boldFont, white, new RectangleF(pill.Left + 22, top, tw, rh / 2f + 4), new StringFormat(fmt) { LineAlignment = StringAlignment.Far });
-            g.DrawString(t2, nameFont, gray, new RectangleF(pill.Left + 22, top + rh / 2f + 4, tw, rh / 2f - 4), new StringFormat(fmt) { LineAlignment = StringAlignment.Near });
+            FocusRowText(g, pill, top, "target", Color.FromArgb(255, 55, 95), t1, t2, !PomoActive ? rt - bw : rt - 3 * bw - 2 * gap, white, gray, alpha);
             if (!PomoActive) DrawBtn(g, pill, rt, cy, bw, "Start", alpha, PomoStart);
             else
             {
@@ -476,22 +499,22 @@ namespace MacDock
                 DrawBtn(g, pill, rt - bw - gap, cy, bw, "Skip", alpha, PomoSkip);
                 DrawBtn(g, pill, rt - 2 * (bw + gap), cy, bw, pomoPaused ? "Resume" : "Pause", alpha, PomoTogglePause);
             }
+            }
 
             // Water
             top += rh; cy = top + rh / 2f;
             int n = IslandCfg.WaterCount(), goal = IslandCfg.WaterGoal;
-            g.DrawString("Water  " + n + " / " + goal, boldFont, white, new RectangleF(pill.Left + 22, top, tw, rh / 2f + 4), new StringFormat(fmt) { LineAlignment = StringAlignment.Far });
-            g.DrawString(IslandCfg.WaterOn ? "Reminds every " + IslandCfg.WaterEvery + " min" : "Reminders off", nameFont, gray, new RectangleF(pill.Left + 22, top + rh / 2f + 4, tw, rh / 2f - 4), new StringFormat(fmt) { LineAlignment = StringAlignment.Near });
+            FocusRowText(g, pill, top, "drop", Color.FromArgb(10, 132, 255), "Water  " + n + " / " + goal, IslandCfg.WaterOn ? "Reminds every " + IslandCfg.WaterEvery + " min" : "Reminders off", rt - bw - gap - 30 * Ds, white, gray, alpha);
             DrawBtn(g, pill, rt, cy, bw, "+ Glass", alpha, delegate { IslandCfg.SetWaterCount(IslandCfg.WaterCount() + 1); nextWater = DateTime.Now.AddMinutes(IslandCfg.WaterEvery); });
             DrawBtn(g, pill, rt - bw - gap, cy, 30 * Ds, "-", alpha, delegate { IslandCfg.SetWaterCount(IslandCfg.WaterCount() - 1); });
 
             // Stand-up
             top += rh; cy = top + rh / 2f;
             double mins = Math.Max(0, (nextStand - DateTime.Now).TotalMinutes);
-            g.DrawString("Stand up", boldFont, white, new RectangleF(pill.Left + 22, top, tw, rh / 2f + 4), new StringFormat(fmt) { LineAlignment = StringAlignment.Far });
             string s2 = !IslandCfg.StandOn ? "Reminders off" : (pomo == PomoState.Focus ? "After this focus session" : "Next in " + (int)Math.Ceiling(mins) + " min");
-            g.DrawString(s2, nameFont, gray, new RectangleF(pill.Left + 22, top + rh / 2f + 4, tw, rh / 2f - 4), new StringFormat(fmt) { LineAlignment = StringAlignment.Near });
+            FocusRowText(g, pill, top, "stand", Color.FromArgb(255, 159, 10), "Stand up", s2, rt - bw, white, gray, alpha);
             DrawBtn(g, pill, rt, cy, bw, "Done", alpha, delegate { nextStand = DateTime.Now.AddMinutes(IslandCfg.StandEvery); });
+            DrawDndRow(g, pill, top + rh, white, gray, alpha);
         }
     }
 }

@@ -213,7 +213,7 @@ namespace MacDock
         {
             float s = Math.Max(1f, Dpi.Of(Screen.FromPoint(Cursor.Position).WorkingArea));
             Func<int, int> px = v => (int)Math.Round(v * s);
-            Font = Typography.SystemFont("Segoe UI", 10f);
+            Font = Typography.Text(10f);
             AutoScaleMode = AutoScaleMode.None;
             Text = "Wi-Fi";
             FormBorderStyle = FormBorderStyle.FixedDialog;

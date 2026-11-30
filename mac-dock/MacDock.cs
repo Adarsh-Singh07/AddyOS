@@ -32,13 +32,14 @@ namespace MacDock
 
         [DllImport("user32.dll")] static extern void DisableProcessWindowsGhosting();
 
-        static void Relaunch()
+        // Starts the replacement instance directly (no cmd.exe / schtasks chain). "--wait" lets this one exit first.
+        internal static bool Relaunch()
         {
-            // Parent the new process to explorer.exe so it is outside the caller's process tree / job object.
-            // Via the MacDockGuard task (real path, outside any job); never explorer.exe with a path (packaged-shell popups). Without the task (start at login off) the exe is started directly.
             TaskbarControl.Handoff = true;
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c timeout /t 3 /nobreak >nul & schtasks /Run /TN MacDockGuard || start \"\" \"" + Application.ExecutablePath + "\" --detached") { UseShellExecute = false, CreateNoWindow = true }); }
-            catch (Exception ex) { Program.Log(ex); }
+            string exe = Application.ExecutablePath;
+            if (SpawnDetached(exe, "--wait")) return true;
+            try { Process.Start(new ProcessStartInfo(exe, "--wait --detached") { UseShellExecute = false }); return true; }
+            catch (Exception ex) { Program.Log(ex); return false; }
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -76,13 +77,13 @@ namespace MacDock
         static extern bool CreateProcessW(string app, string cmd, IntPtr pa, IntPtr ta, bool inh, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCINFO pi);
 
         // CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW-free; fails harmlessly if the job forbids breakaway.
-        static bool SpawnDetached(string exe)
+        static bool SpawnDetached(string exe, string extra = "")
         {
             try
             {
                 var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
                 PROCINFO pi;
-                if (!CreateProcessW(null, "\"" + exe + "\" --detached", IntPtr.Zero, IntPtr.Zero, false, 0x01000000 | 0x200 | 0x8, IntPtr.Zero, Path.GetDirectoryName(exe), ref si, out pi)) return false;
+                if (!CreateProcessW(null, "\"" + exe + "\" --detached " + extra, IntPtr.Zero, IntPtr.Zero, false, 0x01000000 | 0x200 | 0x8, IntPtr.Zero, Path.GetDirectoryName(exe), ref si, out pi)) return false;
                 CloseHandle(pi.hP); CloseHandle(pi.hT);
                 return true;
             }
@@ -103,6 +104,14 @@ namespace MacDock
         [STAThread]
         static void Main(string[] args)
         {
+            // A throwaway renderer started by PdfPages: nothing else of the dock runs in it.
+            if (args.Length == 3 && args[0] == PdfPages.Arg) { PdfPages.Child(args[1], args[2]); return; }
+            if (args.Length >= 1 && args[0] == Saver.Arg) { Environment.ExitCode = Saver.Child(args); return; } // screensaver: its own process
+
+            // Before any window exists, test modes included: errors go to the log, never to the .NET "Unhandled exception" dialog.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => Log(e.Exception);
+
             // Safety net: "MacDock.exe /restore" brings the Windows taskbar back if the dock was killed while it was hidden.
             if (args.Any(a => a.Equals("/restore", StringComparison.OrdinalIgnoreCase)))
             {
@@ -113,8 +122,14 @@ namespace MacDock
             int test = Array.FindIndex(args, a => a.Equals("/wt-selftest", StringComparison.OrdinalIgnoreCase));
             if (test >= 0 && test + 1 < args.Length) { Environment.ExitCode = WindowThemeTest.Run(args[test + 1]); return; }
 
+            if (args.Length == 2 && args[0].Equals("--weather-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = WeatherShot.Run(args[1]); return; }
+            if (args.Length == 2 && args[0].Equals("--screentime-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = ScreenTimeShot.Run(args[1]); return; }
+            if (args.Length == 2 && args[0].Equals("--quicknote-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = QuickNoteShot.Run(args[1]); return; }
             if (args.Length >= 5 && args[0].Equals("--tour-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = OnboardingForm.Shot(args.Skip(1).ToArray()); return; }
+            if (args.Length == 6 && args[0].Equals("--whatsnew-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = WhatsNewForm.Shot(args.Skip(1).ToArray()); return; }
             { int sb = Array.FindIndex(args, a => a.Equals("--scroll-bench", StringComparison.OrdinalIgnoreCase)); if (sb >= 0 && sb + 1 < args.Length) { Environment.ExitCode = SettingsForm.ScrollBench(args[sb + 1]); return; } }
+
+            { int ib = Array.FindIndex(args, a => a.Equals("--island-bench", StringComparison.OrdinalIgnoreCase)); if (ib >= 0 && ib + 1 < args.Length) { Environment.ExitCode = IslandForm.Bench(args[ib + 1]); return; } }
 
             // "MacDock.exe --send <file>" (Explorer right-click verb): queue the file for the LocalSend panel in the running dock.
             if (args.Length >= 2 && args[0].Equals("--send", StringComparison.OrdinalIgnoreCase)) { LocalSend.QueueSend(args.Skip(1).ToArray()); return; }
@@ -145,14 +160,10 @@ namespace MacDock
                     string self = Application.ExecutablePath;
                     if (File.Exists(self))
                     {
+                        // Prefer the guard task when it starts this exe (real path, outside any job); else break away from the job.
+                        string task = TaskGuard.Xml();
+                        if (task != null && task.IndexOf(System.Security.SecurityElement.Escape(self), StringComparison.OrdinalIgnoreCase) >= 0 && TaskGuard.Run() && DetachedUp()) { Log("DETACH ok via MacDockGuard task"); return; }
                         if (SpawnDetached(self) && DetachedUp()) { Log("DETACH ok via CreateProcess breakaway"); return; }
-                        try
-                        {
-                            // No explorer.exe launch here: from a packaged (Claude) context the per-user AppData path is virtualised, and explorer shows "path does not exist" popups. Ask the existing MacDockGuard task (real path, outside any job) instead.
-                            Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN MacDockGuard") { UseShellExecute = false, CreateNoWindow = true });
-                            if (DetachedUp()) { Log("DETACH ok via MacDockGuard task"); return; }
-                        }
-                        catch (Exception ex) { Program.Log(ex); }
                         Log("DETACH failed; running in place");
                     }
                 }
@@ -164,16 +175,17 @@ namespace MacDock
                 if (!created) return;
                 try { DisableProcessWindowsGhosting(); } catch { } // a busy UI thread must never get a "Not responding" ghost that Windows (or a click) can end
                 Application.EnableVisualStyles();
-                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-                Application.ThreadException += (s, e) => Log(e.Exception);
                 Log("START pid=" + Process.GetCurrentProcess().Id + " parent=" + ParentName() + " args=" + string.Join(" ", args));
-                AppDomain.CurrentDomain.ProcessExit += (s, e) => { Log("EXIT (ProcessExit) QuitRequested=" + QuitRequested + " " + Environment.StackTrace); TaskbarControl.Restore(); };
+                AppDomain.CurrentDomain.ProcessExit += (s, e) => { Log("EXIT (ProcessExit) QuitRequested=" + QuitRequested + " " + Environment.StackTrace); RunHealth.CleanExit(); StageManager.RestoreOnExit(); TaskbarControl.Restore(); };
+                RunHealth.Start();
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log("UNHANDLED (terminating=" + e.IsTerminating + ") " + e.ExceptionObject);
                 System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => Log("UNOBSERVED " + e.Exception);
                 Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => Log("SessionEnding reason=" + e.Reason);
 System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { var sw = Stopwatch.StartNew(); var df = Control.DefaultFont; Log("DefaultFont warmed in " + sw.ElapsedMilliseconds + " ms"); } catch (Exception ex) { Log(ex); } }); Program.T("main-enter"); Theme.Refresh(); Program.T("theme");
                 Motion.Refresh();
+                Wallpapers.Sync();
 try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { } // stay responsive while builds load the PC
+            System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.AboveNormal; // the UI thread draws every animation frame: a busy PC or our own background work must not delay one
             // The MacDockGuard task starts the dock with low disk (1) and memory (2) priority, and every app launched from it inherits both: restore normal.
             try { IntPtr me = Process.GetCurrentProcess().Handle; int io = 2, page = 5; int a = NtSetInformationProcess(me, 33, ref io, 4), b = NtSetInformationProcess(me, 39, ref page, 4); Log("io/page priority normal: " + a + "/" + b); } catch (Exception ex) { Log(ex); }
             // Keep up to 150 MB resident (hard minimum, soft maximum) so builds cannot page the dock out to disk.
@@ -202,18 +214,8 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                 bar.SearchClicked += spotlight.Toggle;
                 HotkeyHook.Install(spotlight.Toggle, null);
 
-                // Four- or five-finger swipes on a precision touchpad ("@gestures off" in dock.txt disables this).
-                TouchpadGestures touchpad = null;
-                try
-                {
-                    string config = AppPaths.Config;
-                    bool gesturesOff = File.Exists(config) && File.ReadAllLines(config).Any(l => l.Trim().ToLowerInvariant().Replace(" ", "").StartsWith("@gestures") && l.ToLowerInvariant().Contains("off"));
-                    if (!gesturesOff)
-                    {
-                        touchpad = new TouchpadGestures();
-                        touchpad.SwipeDown += MissionControl.Dismiss;
-                    }
-                }
+                // macOS-style touchpad gestures (Settings > Touchpad Gestures), read on their own thread.
+                try { GestureActions.Start(dock, island.TogglePanel, () => bar.TogglePanel("control")); }
                 catch (Exception ex) { Program.Log(ex); }
 
                 // Windows can drop topmost state and move windows around across sleep, unlock and display changes.
@@ -247,7 +249,9 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     T("pre-bar"); bar.Show(); T("bar-shown");
                     island.Show(); if (!IslandForm.Enabled) island.ApplyEnabled(); // handle must exist so it can be re-shown live; ApplyEnabled hides it once the handle exists
                     T("island-shown"); Feed.Start(); T("feed-started");
+                    Displays.Start(); // monitor list is read in the background and re-read on display changes
                     Panels.WarmControlCenter();
+                    Panels.PrewarmPanels(() => { Rectangle sc = TopBar.BarScreen().Bounds; return new Point(sc.Right - 180, sc.Top + TopBar.BarHeight); }, TopBar.BarHeight);
                     var watchdog = new Timer { Interval = 2000 };
                     watchdog.Tick += (s, e) =>
                     {
@@ -256,9 +260,11 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                             if (dock.IsDisposed) return;
                             Fullscreen.Update();
                             if (Fullscreen.Active) return; // a fullscreen app owns the display: leave dock, bar and island hidden
+                            if (IslandEntry.IsOpen || IslandSheet.IsOpen || ScreenCapture.Selecting) return; // re-raising would flash over the typing box or the screenshot picker
                             if (!dock.Visible) { dock.Show(); dock.Reassert(); }
-                            else DockForm.KeepOnTop(dock);
+                            else if (!PopAnim.Busy) DockForm.KeepOnTop(dock);
                             if (!bar.Visible) bar.Show();
+                            if (PopAnim.Busy) return; // re-ordering windows mid-animation delays a frame; the next tick does it
                             DockForm.KeepOnTop(bar);
                             if (IslandForm.Enabled) { if (!island.Visible) island.Show(); DockForm.KeepOnTop(island); }
                         }
@@ -270,10 +276,13 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     // TextBox (Settings search) would pay that on the UI thread and freeze the bar, so resolve it once in the background.
                     // (DefaultFont warm-up now starts at main-enter so it overlaps startup work, esp. cold after wake/boot)
                     MissionControl.PrewarmSoon(4000);
+                    StageManager.Start();
+                    DeskWidgets.Start();
+                    SettingsForm.PrewarmSoon(9000);
                     { var obT = new Timer { Interval = 2500 }; obT.Tick += (s4, e4) => { obT.Stop(); obT.Dispose(); OnboardingForm.ShowIfFirstRun(); }; obT.Start(); } // first-run tour, after the dock is up
                     foreach (int ms in new[] { 1500, 3000, 4500, 6000, 8000, 10000, 13000, 16000, 20000, 25000, 30000 }) { var st = new Timer { Interval = ms }; st.Tick += (s2, e2) => { ((Timer)s2).Stop(); MemTrim.Now(true); }; st.Start(); startupTrims.Add(st); }
                     AppDomain.CurrentDomain.UnhandledException += (s, e) => { if (!QuitRequested) Relaunch(); };
- T("run-loop"); Application.Run(dock);
+ T("run-loop"); RecHotkey.Apply(); Application.Run(dock);
                 }
                 catch (Exception ex) { Program.Log(ex); }
                 finally
@@ -281,7 +290,6 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     Microsoft.Win32.SystemEvents.PowerModeChanged -= onPower;
                     Microsoft.Win32.SystemEvents.SessionSwitch -= onSession;
                     Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= onDisplay;
-                    if (touchpad != null) touchpad.Dispose();
                     HotkeyHook.Uninstall();
                     bar.Dispose();
                     island.Dispose();
@@ -306,9 +314,33 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool K32GetProcessMemoryInfo(IntPtr process, out MemCounters c, uint cb);
         static uint PageFaults() { MemCounters m; return K32GetProcessMemoryInfo((IntPtr)(-1), out m, (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(MemCounters))) ? m.PageFaultCount : 0; }
         static uint faults0;
+        // Managed stack of the stuck UI thread. Suspending is the only way to read it on .NET Framework; the caller resumes
+        // the thread after 1 s in case the walk blocks on something the suspended thread holds.
+#pragma warning disable 618
+        internal static void DumpUiStack(System.Threading.Thread uiThread)
+        {
+            var done = new System.Threading.ManualResetEventSlim(false);
+            var walker = new System.Threading.Thread(() =>
+            {
+                string text = null;
+                try
+                {
+                    uiThread.Suspend();
+                    try { text = new StackTrace(uiThread, false).ToString(); }
+                    finally { try { uiThread.Resume(); } catch { } }
+                }
+                catch (Exception ex) { text = "unavailable: " + ex.Message; }
+                done.Set();
+                if (text != null) Log("UI STALL stack:" + Environment.NewLine + text);
+            });
+            walker.IsBackground = true; walker.Start();
+            if (!done.Wait(1000)) try { uiThread.Resume(); } catch { }
+        }
+#pragma warning restore 618
         internal static void StartStallWatch(Form ui)
         {
             int uiId = (int)GetCurrentThreadId(); Dictionary<int, double> cpu0 = null;
+            var uiThread = System.Threading.Thread.CurrentThread; long lastDump = 0, dumpedStall = -1;
             var t = new System.Threading.Thread(() =>
             {
                 long lastPong = Environment.TickCount, lastLoop = Environment.TickCount; bool logged = false; long stallStart = 0;
@@ -327,6 +359,8 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                         if (sent - pong > 1200)
                         {
                             if (!logged) { logged = true; stallStart = pong; cpu0 = ThreadCpu(); seen.Clear(); faults0 = PageFaults(); Log("UI STALL begin (no response for " + (sent - pong) + " ms) last mark=" + Mark + "; DockScan running " + DockScan.RunningMs + " ms"); }
+                            // Once per stall past 2 s, at most every 10 s.
+                            if (sent - pong > 2000 && dumpedStall != stallStart && (lastDump == 0 || sent - lastDump > 10000)) { dumpedStall = stallStart; lastDump = sent; DumpUiStack(uiThread); }
                             string mk = Mark ?? ""; int c; seen.TryGetValue(mk, out c); seen[mk] = c + 1;
                             // Frozen for a full minute: restart cleanly instead of leaving a dead dock and bar on screen.
                             if (sent - pong > 60000 && !QuitRequested) { Log("UI HUNG 60 s at mark=" + mk + ": restarting via MacDockGuard"); Relaunch(); try { TaskbarControl.Restore(); } catch { } Process.GetCurrentProcess().Kill(); } if (c == 0 && seen.Count > 1) Log("UI STALL still stuck, now at mark=" + mk);
@@ -338,6 +372,30 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                 }
             });
             t.IsBackground = true; t.Name = "StallWatch"; t.Priority = System.Threading.ThreadPriority.AboveNormal; t.Start();
+
+            // Watchdog: any UI-thread operation over 200 ms is logged with its breadcrumb; past 500 ms also its stack (at most once a minute).
+            var w = new System.Threading.Thread(() =>
+            {
+                var answered = new System.Threading.ManualResetEventSlim(false); int dumpedAt = 0; bool dumped = false;
+                while (true)
+                {
+                    System.Threading.Thread.Sleep(150);
+                    try
+                    {
+                        if (ui.IsDisposed) return;
+                        if (!ui.IsHandleCreated) continue;
+                        answered.Reset(); var sw = Stopwatch.StartNew();
+                        ui.BeginInvoke((Action)(() => answered.Set()));
+                        if (answered.Wait(200)) continue;
+                        string mark = Mark;
+                        if (!answered.Wait(300) && (!dumped || unchecked(Environment.TickCount - dumpedAt) > 60000)) { dumped = true; dumpedAt = Environment.TickCount; DumpUiStack(uiThread); }
+                        answered.Wait(60000);
+                        if (sw.ElapsedMilliseconds < 55000) Log("UI SLOW " + sw.ElapsedMilliseconds + " ms mark=" + mark);
+                    }
+                    catch { }
+                }
+            });
+            w.IsBackground = true; w.Name = "UiWatchdog"; w.Start();
         }
 
         internal static volatile string Mark = ""; // breadcrumb: where the UI thread last announced itself; the stall detector prints it
@@ -357,6 +415,48 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                 File.AppendAllText(Path.Combine(dir, "dock.log"), DateTime.Now + " " + ex + Environment.NewLine);
             }
             catch { }
+        }
+    }
+
+    // Leaves evidence when the dock dies without logging: a marker that only a clean exit removes, and memory readings.
+    static class RunHealth
+    {
+        [StructLayout(LayoutKind.Sequential)] struct MemoryStatus { public uint Len, Load; public ulong TotalPhys, AvailPhys, TotalPage, AvailPage, TotalVirtual, AvailVirtual, AvailExtended; }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryStatus m);
+        static readonly string Flag = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"MacDock\running.flag");
+        static System.Threading.Timer timer; // held so it is not collected
+        static DateTime warned = DateTime.MinValue;
+
+        public static void Start()
+        {
+            try
+            {
+                if (File.Exists(Flag)) Program.Log("PREVIOUS RUN ENDED WITHOUT CLEAN EXIT (pid " + File.ReadAllText(Flag).Trim() + ")");
+                Directory.CreateDirectory(Path.GetDirectoryName(Flag));
+                File.WriteAllText(Flag, Process.GetCurrentProcess().Id.ToString());
+            }
+            catch (Exception ex) { Program.Log(ex); }
+            try { Check(true); timer = new System.Threading.Timer(_ => Check(false), null, 60000, 60000); } catch (Exception ex) { Program.Log(ex); }
+        }
+
+        public static void CleanExit() { try { File.Delete(Flag); } catch { } }
+
+        static void Check(bool startup)
+        {
+            try
+            {
+                var m = new MemoryStatus(); m.Len = (uint)Marshal.SizeOf(typeof(MemoryStatus));
+                if (!GlobalMemoryStatusEx(ref m)) return;
+                bool low = m.AvailPage < m.TotalPage / 10 || m.AvailPage < (1UL << 30);
+                bool warn = low && (DateTime.UtcNow - warned).TotalMinutes >= 5;
+                if (!startup && !warn) return;
+                using (var p = Process.GetCurrentProcess())
+                {
+                    if (startup) Program.Log("MEM commit avail " + (m.AvailPage >> 20) + " of " + (m.TotalPage >> 20) + " MB, phys avail " + (m.AvailPhys >> 20) + " MB, load " + m.Load + "%, private " + (p.PrivateMemorySize64 >> 20) + " MB, working set " + (p.WorkingSet64 >> 20) + " MB");
+                    if (warn) { warned = DateTime.UtcNow; Program.Log("MEM PRESSURE commit avail " + (m.AvailPage >> 20) + " MB, phys avail " + (m.AvailPhys >> 20) + " MB, private " + (p.PrivateMemorySize64 >> 20) + " MB"); }
+                }
+            }
+            catch (Exception ex) { Program.Log(ex); }
         }
     }
 
@@ -570,7 +670,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         [DllImport("shell32.dll")] public static extern int SHGetImageList(int listType, ref Guid iid, out IImageList list);
     }
 
-    enum Kind { App, Folder, File, Url, Start, Mission, Launchpad, Trash, Split, Minimized }
+    enum Kind { App, Folder, File, Url, Start, Mission, Launchpad, Trash, Split, Minimized, Widget, AppFolder }
 
     // One line of dock.txt.
     sealed class Entry
@@ -592,12 +692,13 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         public Entry Entry;     // null for running apps that are not pinned
         public int Section;     // 0 pinned apps, 1 running-only apps, 2 right-hand section
         public bool SepBefore;
+        public bool Div;        // user divider before it, as shown (moves while rearranging)
         public Bitmap Icon;
         // Icon pre-scaled to whole pixel sizes, so a frame blits 1:1 instead of re-filtering the 96px source.
         public readonly Dictionary<int, Bitmap> Scaled = new Dictionary<int, Bitmap>();
         public Bitmap ScaledFrom;
         public List<IntPtr> Handles = new List<IntPtr>();
-        public List<Item> Members; // Split: the app items in the group
+        public List<Item> Members; // Split: the app items in the group; AppFolder: its apps
         public Spring ScaleSpring = new Spring(1);
         public double Goal = 1;
         public double BounceHeight, BounceVelocity;      // launch bounce: a ball bouncing on the dock
@@ -613,7 +714,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         public string Key { get { return Kind + "|" + Target; } }
     }
 
-    sealed class DockForm : Form
+    sealed partial class DockForm : Form
     {
         static int BaseSize = 48;       // icon size at rest (px); see docksize.txt
         static double MaxScale = 1.75;  // magnification under the cursor; 1 = off
@@ -673,7 +774,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             "# Use \"Label | target\" to give an item a custom name. A line with --- starts the right-hand section.",
             "# @hide-taskbar on   hides the Windows taskbar while the dock runs (use off to keep it).",
             "@hide-taskbar on",
-            "# @font = Inter   sets the typeface (default: Inter, then Segoe UI Variable). SF Pro isn't licensed for Windows.",
+            "# @font = Family  sets the typeface (Settings > Appearance > Font). Default: SF Pro if you installed it, else Inter.",
             "",
             "[start]",
             "%windir%\\explorer.exe",
@@ -696,6 +797,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         Item dropHot;                            // item highlighted as a valid drop target
         Form preview; // window thumbnails shown while hovering an app with several windows
         DateTime hoverSince = DateTime.UtcNow;
+        string hoverMute; // an app that was just clicked shows no hover preview until the pointer leaves it
         Point speedPt; DateTime speedAt = DateTime.UtcNow; bool cursorSlow = true;
         readonly bool tFields0 = TF0(); static bool TF0() { Program.T("fields-before-font"); return true; }
         Font labelFont = Typography.Text(9.5f, Weight.Medium);
@@ -779,6 +881,13 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             uint pid;
             NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
             string exe = ProcessPath(pid);
+            Item own = MinimizedDock.On ? items.Find(x => x.Kind == Kind.Minimized && x.Handles.Contains(hwnd)) : null; // its tile first
+            if (own != null)
+            {
+                RectangleF t = own.Rect;
+                center = new Point(Left + (int)(t.Left - (float)own.Shift.Value + t.Width / 2), Top + (int)(t.Top + t.Height / 2));
+                return true;
+            }
             foreach (Item it in items)
             {
                 if (it.Handles.Contains(hwnd) || (exe != null && string.Equals(it.Target, exe, StringComparison.OrdinalIgnoreCase)))
@@ -903,13 +1012,14 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         public DockForm()
         {
             Program.T("ctor-enter"); Instance = this;
+            AppInfo.Changed = () => { try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)RebuildSoon); } catch { } };
             LoadSize(); Program.T("loadsize");
             ReadDockSwitches(); Program.T("switches");
             Genie.Install(); Program.T("genie"); // the minimize / restore effect watches for windows being minimized and restored
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
-            AllowDrop = true;
+            SafeDrop.Attach(this);
             StartPosition = FormStartPosition.Manual;
 
             // Polls the cursor; idles at 50 ms and speeds up to ~60 fps only while animating.
@@ -918,17 +1028,20 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             vsync = new VsyncDriver(this, Step); Program.T("vsync");
 
             refreshTimer.Interval = 2000;
-            refreshTimer.Tick += (s, e) => { MinimizedDock.Track(); RebuildItems(); };
+            refreshTimer.Tick += (s, e) => { MinimizedDock.Track(); if (PopAnim.Busy) RebuildSoon(); else RebuildItems(); }; // never mid-animation: it takes ~40 ms
+            { var wtick = new Timer { Interval = 1000 }; wtick.Tick += (s, e) => { try { if (Widgets.AnyOn && Widgets.Tick(items)) Redraw(); } catch (Exception ex) { Program.Log(ex); } }; wtick.Start(); } // live widget tiles
             { var warm = new Timer { Interval = 4000 }; warm.Tick += (s, e) => { warm.Stop(); warm.Dispose(); Item fo = items.FirstOrDefault(x => x.Kind == Kind.Folder); if (fo != null) DownloadsFan.Warm(Environment.ExpandEnvironmentVariables(fo.Target)); }; warm.Start(); } // first folder click opens without a cold start
+            CaptureCleanup.Start(); // auto delete of old captures
+            Saver.Start(); // screensaver idle check
             // Test hook: a line in mac-dock\scratch\click.trigger names a dock item (part of its target); the dock clicks it, like the user would.
-            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
+            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
 
             Program.T("ctor-a"); LoadConfig(); Program.T("ctor-config");
             ApplyTaskbarSetting(); Program.T("ctor-taskbar");
             IconWorker.Build = BuildIcon; IconWorker.WebFallback = IsWebFallback; IconWorker.Ready = IconReady;
-            DockScan.Want(entries.Select(x => x.Target)); DockScan.ScanNow(configPath); Program.T("ctor-scan");
+            DockScan.Want(entries.Select(x => x.Target).Concat(FolderTargets())); DockScan.ScanNow(configPath); Program.T("ctor-scan");
             RebuildItems(); Program.T("ctor-rebuild");
-            DockScan.Start(this, () => RebuildItems()); // later scans run in the background and rebuild only when something changed
+            DockScan.Start(this, () => { if (PopAnim.Busy) RebuildSoon(); else RebuildItems(); }); // later scans run in the background and rebuild only when something changed
             animTimer.Start();
             refreshTimer.Start();
         }
@@ -988,11 +1101,9 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         // Windows colour mode or the animation-effects switch changed: re-read both and repaint everything that is open.
         void OnSystemSettingChanged()
         {
-            bool wasLight = Theme.Light;
-Theme.Refresh();
             Motion.Refresh();
-            if (wasLight != Theme.Light)
-                foreach (Form f in Application.OpenForms) try { f.Invalidate(true); } catch { }
+            ThemeFade.Switch(Theme.Read()); // redraws everything when light/dark changed
+            Wallpapers.Sync();
             Redraw();
         }
 
@@ -1037,9 +1148,8 @@ Theme.Refresh();
             if (Math.Abs(s - Sc) < 0.001f) return;
             Sc = s;
             if (FitIconSource()) { if (IsHandleCreated) BeginInvoke(new Action(RefreshIcons)); else RefreshIcons(); }
-            Font old = labelFont;
-            labelFont = Typography.Text(9.5f * Sc, Weight.Medium);
-            if (old != null) old.Dispose();
+            
+            labelFont = Typography.Text(9.5f * Sc, Weight.Medium); // shared cached font: never disposed
             if (dockReserved) UpdateReservation();
         }
 
@@ -1051,7 +1161,7 @@ Theme.Refresh();
                 return;
             }
             if (m.Msg == 0x0312) { int id = m.WParam.ToInt32(); if (id == HK_TOGGLE) { if (kbIndex >= 0) KbExit(); else KbEnter(); } else KbKey(id); return; }
-            if (dockReserved && m.Msg == (int)Win32.RegisterWindowMessage("MacDockDockBar") && IsHandleCreated) { BeginInvoke(new Action(UpdateReservation)); }
+            if (dockReserved && m.Msg == (int)Win32.RegisterWindowMessage("MacDockDockBar") && IsHandleCreated) { BeginInvoke(new Action(() => PopAnim.WhenStill(UpdateReservation))); } // Search covering the screen sends this mid-animation
             if (m.Msg == 0x001A) { BeginInvoke(new Action(OnSystemSettingChanged)); }
             if (m.Msg == (int)TaskbarCreatedMsg && IsHandleCreated) { BeginInvoke(new Action(OnExplorerRestarted)); }
             base.WndProc(ref m);
@@ -1100,7 +1210,6 @@ Theme.Refresh();
             RegisterToggleKey();
             UpdateReservation();
             Redraw();
-            BeginInvoke(new Action(Genie.Warm)); // build the genie overlay now, so the first minimize isn't slow
         }
 
         // ---------- drawing ----------
@@ -1120,11 +1229,10 @@ Theme.Refresh();
             {
                 DrawDock(g);
             }
+            // The live blur is the pill's exact shape, including its slide out of sight.
+            RectangleF glass = pillRect; glass.Offset(0, (float)(hideSpring.Value * HideDistance));
+            LiveBlur.Set(this, new GlassShape(RectangleF.Inflate(glass, -0.5f, -0.5f), PillRadius));
             surface.Present(Handle, Left, Top);
-
-            // The blur follows the pill (including its slide out of sight) just below this window.
-            float lift = (float)(hideSpring.Value * HideDistance);
-            // (blur companion window removed: the glass pill is drawn alone)
         }
 
         void DrawDock(Graphics g)
@@ -1164,7 +1272,7 @@ Theme.Refresh();
                     }
 
                     if (it == dragItem) continue; // drawn last, lifted above the others
-                    if (it == dropHot) // file drag resting here: it will take the drop
+                    if (it == dropHot || it == combineHot) // file drag resting here: it will take the drop
                     {
                         RectangleF hr = RectangleF.Inflate(it.Rect, Px(5), Px(5));
                         using (GraphicsPath hp = RoundedRect(hr, Px(Tokens.RadiusMd)))
@@ -1183,6 +1291,7 @@ Theme.Refresh();
                     RectangleF r = dragItem.Rect;
                     using (var shadow = new SolidBrush(Color.FromArgb(60, 0, 0, 0)))
                         g.FillEllipse(shadow, r.Left + Px(6), pillRect.Bottom - PadY - Px(2), r.Width - Px(12), Px(8));
+                    if (combineHot != null) r = new RectangleF(r.Left + r.Width * 0.15f, r.Top, r.Width * 0.7f, r.Height * 0.7f); // shows the target underneath
                     DrawIcon(g, dragItem, r);
                 }
             }
@@ -1229,6 +1338,7 @@ Theme.Refresh();
 
         void DrawIcon(Graphics g, Item it, RectangleF r)
         {
+            if (it.Kind == Kind.Minimized && it.Handles.Count > 0 && MinimizedDock.Hidden(it.Handles[0])) return; // its window is flying
             int sz = (int)Math.Round(Math.Min(r.Width, r.Height));
             if (it.Icon == null || sz < 4 || sz > 200) { if (it.Icon != null) g.DrawImage(it.Icon, r); return; }
             if (it.ScaledFrom != it.Icon) { it.Scaled.Clear(); it.ScaledFrom = it.Icon; }
@@ -1291,7 +1401,7 @@ Theme.Refresh();
             {
                 // Stay while the cursor is over the pill (or the dock is being used), release when it leaves.
                 bool over = onDockScreen && p.X >= Left && p.X < Left + Width && p.Y >= Top + pillRect.Top - 8;
-                if (over || atEdge || dragItem != null || pressItem != null || popup != null) leftSince = DateTime.MaxValue;
+                if (over || atEdge || dragItem != null || pressItem != null || popup != null || preview is AppFolderPopup || PinnedPreview) leftSince = DateTime.MaxValue;
                 else if (leftSince == DateTime.MaxValue) leftSince = DateTime.Now;
                 else if ((DateTime.Now - leftSince).TotalMilliseconds >= 400) { revealed = false; leftSince = DateTime.MaxValue; } // short grace before sliding away
             }
@@ -1344,10 +1454,12 @@ Theme.Refresh();
                     else if ((DateTime.Now - pressTime).TotalMilliseconds >= HoldMs) BeginDrag(pressItem);
                 }
             }
+            if (dragItem != null && (Control.MouseButtons & MouseButtons.Left) == 0) EndDrag(); // the release never reached the dock
             if (dragItem != null)
             {
                 dragX = local.X;
                 ContinueDrag();
+                UpdateCombine();
             }
 
             int n = items.Count;
@@ -1433,7 +1545,7 @@ Theme.Refresh();
             }
             bool hoverChanged = hover != hoverIndex;
             hoverIndex = hover;
-            if (hoverChanged) { hoverSince = DateTime.UtcNow; if (hover >= 0 && hover < items.Count && items[hover].Kind == Kind.Folder) DownloadsFan.Prefetch(Environment.ExpandEnvironmentVariables(items[hover].Target)); }
+            if (hoverChanged) { hoverMute = null; hoverSince = DateTime.UtcNow; if (hover >= 0 && hover < items.Count && items[hover].Kind == Kind.Folder) DownloadsFan.Prefetch(Environment.ExpandEnvironmentVariables(items[hover].Target)); }
             // Moving straight from one icon to the next swaps the popup at once (no dwell, no gap); the old one closes
             // in the same tick the new one opens, so nothing flashes in between.
             if (dropIndex >= 0 && dropIndex < items.Count && popup == null && dragItem == null)
@@ -1445,13 +1557,20 @@ Theme.Refresh();
                     ShowPreview(di);
             }
             else if (dropIndex >= 0) { }
-            else if (hover >= 0 && preview != null && (previewItem == null || previewItem.Key != items[hover].Key) && !(preview is DownloadsFan && ((DownloadsFan)preview).Pinned) && popup == null && dragItem == null)
+            else if (hover >= 0 && preview != null && (previewItem == null || previewItem.Key != items[hover].Key) && !(preview is DownloadsFan && ((DownloadsFan)preview).Pinned) && !(preview is AppFolderPopup) && !PinnedPreview && popup == null && dragItem == null)
             {
-                preview.Close();
-                if (HoverOpens(items[hover])) ShowPreview(items[hover]);
+                var old = preview as WindowPreview;
+                if (old == null) { preview.Close(); if (HoverOpens(items[hover])) ShowPreview(items[hover]); }
+                else
+                {
+                    // Windows: the card moves straight to the next app, or fades out over an icon with nothing to show.
+                    preview = null;
+                    if (HoverOpens(items[hover])) ShowPreview(items[hover], old);
+                    if (!(preview is WindowPreview) && !old.IsDisposed) old.Dismiss();
+                }
             }
-            else if (hover >= 0 && preview == null && popup == null && dragItem == null &&
-                     ((DateTime.UtcNow - hoverSince).TotalMilliseconds > (items[hover].Kind == Kind.Folder ? 120 : 350) || (DateTime.UtcNow - lastPreviewClose).TotalMilliseconds < 120) && cursorSlow)
+            else if (hover >= 0 && preview == null && popup == null && dragItem == null && pressItem == null &&
+                     ((DateTime.UtcNow - hoverSince).TotalMilliseconds > (items[hover].Kind == Kind.Folder ? 120 : SystemInformation.MouseHoverTime) || (DateTime.UtcNow - lastPreviewClose).TotalMilliseconds < 120) && cursorSlow && items[hover].Key != hoverMute)
                 { if (HoverOpens(items[hover])) ShowPreview(items[hover]); else hoverSince = DateTime.MaxValue; }
             LayoutItems();
 
@@ -1591,6 +1710,16 @@ Theme.Refresh();
 
         void BeginDrag(Item item)
         {
+            if (preview != null) preview.Close(); // no card or fan left floating over a rearrange
+            tailDiv = false;
+            dragHome = item.Section;
+            dragNew = item.Entry == null;
+            if (dragNew) // a stand-in pin, written to dock.txt only if the icon is dropped among the pins
+            {
+                string line = item.Kind == Kind.Widget ? "[widget:" + item.Target.Substring(7) + "]" : item.Kind == Kind.Trash ? RecycleBin.Target : item.Target;
+                item.Entry = new Entry { Section = item.Section, Target = line, Raw = line };
+            }
+            NoteLocked();
             dragItem = item;
             pressItem = null;
             hoverIndex = -1;
@@ -1598,38 +1727,104 @@ Theme.Refresh();
             animTimer.Interval = 16;
         }
 
-        // Swaps the dragged icon with a neighbour in its own section once the cursor passes that neighbour's centre.
+        // Moves the dragged icon past neighbours in its own section. A user divider is a step of its own: the icon
+        // crosses it first, so it can be dropped on either side of the line.
         void ContinueDrag()
         {
-            int k = items.IndexOf(dragItem);
-            if (k < 0) return;
+            for (int guard = 0; guard < 200; guard++)
+            {
+                int k = items.IndexOf(dragItem);
+                if (k < 0) return;
+                Item d = dragItem;
+                Item l = k > 0 && items[k - 1].Section == d.Section ? items[k - 1] : null;
+                Item r = k < items.Count - 1 && items[k + 1].Section == d.Section ? items[k + 1] : null;
+                float half = (Gap + GroupGap) / 2f;
+                // The icon to trade places with: locked ones are stepped over.
+                Item lu = items.Take(k).LastOrDefault(x => x.Section == d.Section && !lockedAt.ContainsKey(x));
+                Item ru = items.Skip(k + 1).FirstOrDefault(x => x.Section == d.Section && !lockedAt.ContainsKey(x));
 
-            while (k > 0 && items[k - 1].Section == dragItem.Section && dragX < items[k - 1].Rect.Left + items[k - 1].Rect.Width / 2)
-            {
-                MoveItem(k, k - 1);
-                k--;
-            }
-            while (k < items.Count - 1 && items[k + 1].Section == dragItem.Section && dragX > items[k + 1].Rect.Left + items[k + 1].Rect.Width / 2)
-            {
-                MoveItem(k, k + 1);
-                k++;
+                if (l != null && d.Div && dragX < SlotLeft(l) + l.Rect.Width + half)
+                    Rearrange(() => { d.Div = false; if (r != null) r.Div = true; else tailDiv = true; });
+                else if (lu != null && !d.Div && dragX < SwapEdge(lu, true))
+                    Rearrange(() => { tailDiv = false; d.Div = lu.Div; lu.Div = false; int i = items.IndexOf(lu); items[k] = lu; items[i] = d; });
+                else if (r != null && r.Div && dragX > SlotLeft(r) - half)
+                    Rearrange(() => { d.Div = true; r.Div = false; });
+                else if (r == null && l != null && tailDiv && dragX > SlotLeft(l) + l.Rect.Width + Gap + GroupGap + d.Rect.Width / 2)
+                    Rearrange(() => { d.Div = true; tailDiv = false; });
+                else if (ru != null && !r.Div && dragX > SwapEdge(ru, false))
+                    Rearrange(() => { ru.Div = d.Div; d.Div = false; int i = items.IndexOf(ru); items[k] = ru; items[i] = d; });
+                else if (!CrossSides(d, lu, ru)) return;
             }
         }
 
-        void MoveItem(int from, int to)
+        bool tailDiv; // the dragged icon crossed the divider in front of the last slot of its section
+        int dragHome; bool dragNew; // the group the dragged icon came from; whether it had no line in dock.txt yet
+
+        // Left to right on screen: pinned apps, running apps, right-hand side, widgets, minimized windows and Trash.
+        static int Rank(int section) { return section == 4 ? 3 : section == 3 ? 4 : section; }
+
+        // The icon is at the end of its group: move it on to the next one. Pins live in the pinned apps (0) or the
+        // right-hand side (2); a running app, widget or Trash can also go back to the group it came from.
+        bool CrossSides(Item d, Item l, Item r)
+        {
+            if (r == null)
+            {
+                int to = d.Section == 0 ? (dragHome == 1 ? 1 : 2) : d.Section == 1 ? 2 : d.Section == 2 && Rank(dragHome) > 2 ? dragHome : -1;
+                if (to >= 0 && TryCross(d, to, true)) return true;
+            }
+            if (l == null)
+            {
+                int to = d.Section == 2 ? (dragHome == 1 ? 1 : 0) : d.Section == 1 ? 0 : d.Section == dragHome && Rank(dragHome) > 2 ? 2 : -1;
+                if (to >= 0 && TryCross(d, to, false)) return true;
+            }
+            return false;
+        }
+
+        bool TryCross(Item d, int to, bool right)
+        {
+            Func<Item, bool> before = x => right ? Rank(x.Section) < Rank(to) : Rank(x.Section) <= Rank(to);
+            int k = items.Take(items.IndexOf(d)).Count(x => !lockedAt.ContainsKey(x)); // locked icons don't count
+            List<Item> others = items.Where(x => x != d && !lockedAt.ContainsKey(x)).ToList();
+            int at = others.Count(before); // where it lands
+            int skipped = right ? at - k : k - at; // icons of another group in between, e.g. the running apps
+            float edge;
+            if (skipped > 0)
+            {
+                Item a = others[right ? k : at], z = others[right ? at - 1 : k - 1];
+                edge = (SlotLeft(a) + SlotLeft(z) + z.Rect.Width) / 2f; // the cursor only has to pass their middle
+            }
+            else if (right)
+            {
+                if (at < others.Count) edge = SlotLeft(others[at]);
+                else if (k > 0) edge = SlotLeft(others[k - 1]) + 2 * others[k - 1].Rect.Width + Gap + GroupGap;
+                else return false;
+            }
+            else
+            {
+                if (k == 0) return false;
+                edge = SlotLeft(others[k - 1]) + others[k - 1].Rect.Width;
+            }
+            if (right ? dragX <= edge : dragX >= edge) return false;
+            Rearrange(() => { items.Remove(d); d.Section = to; d.Div = tailDiv = false; items.Insert(items.Count(before), d); });
+            return true;
+        }
+        // Position without the glide offset, so an icon that is still sliding can't flip the order back and forth.
+        float SlotLeft(Item it) { return it.Rect.Left - (float)it.Shift.Value; }
+
+        void Rearrange(Action change)
         {
             var before = new Dictionary<Item, float>();
             foreach (Item it in items) before[it] = it.Rect.Left;
 
-            Item moved = items[from];
-            items.RemoveAt(from);
-            items.Insert(to, moved);
-            for (int i = 0; i < items.Count; i++) items[i].SepBefore = i > 0 && (items[i - 1].Section != items[i].Section || (items[i].Entry != null && items[i].Entry.SepBefore));
+            change();
+            PinLocked();
+            for (int i = 0; i < items.Count; i++) items[i].SepBefore = i > 0 && (items[i - 1].Section != items[i].Section || items[i].Div);
             LayoutItems();
 
             // Neighbours keep their on-screen position for a moment and then glide into their new slot.
             foreach (Item it in items)
                 if (it != dragItem) it.Shift.Value += before[it] - it.Rect.Left;
+            LayoutItems(); // Rect must include the new offsets, or SlotLeft is off by a slot until the next frame
         }
 
         void EndDrag()
@@ -1637,30 +1832,28 @@ Theme.Refresh();
             Item moved = dragItem;
             dragItem = null;
             pressItem = null;
+            Item into = combineHot;
+            combineHot = combineCandidate = null;
             if (moved == null) return;
+            if (into != null && moved.Entry != null && into.Entry != null) { Combine(moved, into); animTimer.Interval = 16; return; }
 
             float releasedAt = moved.Rect.Left;
 
             // Dropping a pinned icon on the Recycle Bin removes it from the dock.
             Item bin = items.FirstOrDefault(i => i.Kind == Kind.Trash);
-            if (bin != null && moved != bin && moved.Entry != null && moved.Kind != Kind.Trash
+            if (bin != null && moved != bin && !dragNew && moved.Entry != null && moved.Kind != Kind.Trash
                 && dragX >= bin.Rect.Left && dragX <= bin.Rect.Right)
             {
-                RemovePin(moved.Entry.Raw);
+                if (moved.Kind == Kind.AppFolder) DeleteFolder(moved.Entry.Raw); // its apps return to the dock
+                else RemovePin(moved.Entry.Raw);
                 LoadConfig();
                 RebuildItems();
                 animTimer.Interval = 16;
                 return;
             }
 
-            // The icon that now follows it in the same section decides where its line goes in dock.txt.
-            Entry next = null;
-            int k = items.IndexOf(moved);
-            for (int j = k + 1; j >= 0 && j < items.Count && items[j].Section == moved.Section; j++)
-            {
-                if (items[j].Entry != null) { next = items[j].Entry; break; }
-            }
-            if (moved.Entry != null) ReorderPin(moved.Entry, next, moved.Section);
+            if (moved.Entry != null && (moved.Section == 0 || moved.Section == 2)) ReorderPin(moved);
+            else if (dragNew) moved.Entry = null; // dropped back among the unpinned icons
 
             LoadConfig();
             RebuildItems();
@@ -1676,33 +1869,54 @@ Theme.Refresh();
             animTimer.Interval = 16;
         }
 
-        // Moves one pin's line within dock.txt: just before the pin that follows it, or to the end of its section.
-        void ReorderPin(Entry moved, Entry next, int section)
+        // Moves one pin's line in dock.txt next to its new on-screen neighbour and rewrites the dividers of its
+        // section to match the screen. Lines for items that aren't shown (missing files, hidden Start) stay put.
+        void ReorderPin(Item moved)
         {
             try
             {
                 List<string> lines = File.ReadAllLines(configPath).ToList();
-                int from = lines.FindIndex(l => l == moved.Raw);
-                if (from < 0) return;
-                lines.RemoveAt(from);
+                string raw = moved.Entry.Raw;
+                if (!lines.Remove(raw) && !dragNew) return;
+                if (moved.Section == 2 && !lines.Any(x => x.Trim() == "---")) lines.Add("---");
 
-                int to;
-                if (next != null)
+                int k = items.IndexOf(moved);
+                Item next = items.Skip(k + 1).FirstOrDefault(x => x.Section == moved.Section && x.Entry != null);
+                Item prev = items.Take(Math.Max(0, k)).LastOrDefault(x => x.Section == moved.Section && x.Entry != null);
+                int to = next != null ? lines.IndexOf(next.Entry.Raw) : -1;
+                if (to < 0 && prev != null) { int p = lines.IndexOf(prev.Entry.Raw); if (p >= 0) to = p + 1; }
+                if (to < 0)
                 {
-                    to = lines.FindIndex(l => l == next.Raw);
-                    if (to < 0) to = lines.Count;
-                }
-                else if (section == 0)
-                {
-                    int sep = lines.FindIndex(l => l.Trim() == "---");
+                    int sep = moved.Section == 0 ? lines.FindIndex(l => l.Trim() == "---") : -1;
                     to = sep >= 0 ? sep : lines.Count;
                 }
-                else to = lines.Count;
+                lines.Insert(to, raw);
 
-                lines.Insert(to, moved.Raw);
+                // Trading places over a locked icon moves more than one line, so put each group's lines in screen order.
+                foreach (int section in new[] { 0, 2 })
+                {
+                    List<string> shown = items.Where(x => x.Section == section && x.Entry != null && lines.Contains(x.Entry.Raw)).Select(x => x.Entry.Raw).ToList();
+                    List<int> slots = shown.Select(x => lines.IndexOf(x)).OrderBy(x => x).ToList();
+                    if (slots.Distinct().Count() != shown.Count) continue;
+                    for (int i = 0; i < shown.Count; i++) lines[slots[i]] = shown[i];
+                }
+
+                foreach (Item it in items)
+                {
+                    if (it.Entry == null || (it.Section != 0 && it.Section != 2)) continue;
+                    int at = lines.IndexOf(it.Entry.Raw);
+                    if (at < 0) continue;
+                    for (int j = at - 1; j >= 0; j--) // drop the "===" lines that belong to this item
+                    {
+                        string t = lines[j].Trim();
+                        if (t == "===") { lines.RemoveAt(j); at--; }
+                        else if (t.Length > 0 && !t.StartsWith("#") && !t.StartsWith("@")) break;
+                    }
+                    if (it.Div) lines.Insert(at, "===");
+                }
                 File.WriteAllLines(configPath, lines);
             }
-            catch { }
+            catch (Exception ex) { Program.Log(ex); }
         }
 
         [DllImport("user32.dll")]
@@ -1750,9 +1964,13 @@ Theme.Refresh();
 
         // A minimize or restore shows up in the dock at once instead of on the next 2 s refresh.
         System.Windows.Forms.Timer rebuildSoon;
+        internal void RefreshWidgets() { RebuildItems(); }
+        internal void RefreshWidgetTiles() { if (Widgets.Tick(items)) Redraw(); }
+        internal void AnimateWidgets() { if (!PopAnim.Busy && Widgets.Frame(items)) Redraw(); } // widgets hold still for the half second a bar panel is moving
+
         internal void RebuildSoon()
         {
-            if (rebuildSoon == null) { rebuildSoon = new System.Windows.Forms.Timer { Interval = 350 }; rebuildSoon.Tick += (s, e) => { rebuildSoon.Stop(); RebuildItems(); }; }
+            if (rebuildSoon == null) { rebuildSoon = new System.Windows.Forms.Timer { Interval = 350 }; rebuildSoon.Tick += (s, e) => { if (PopAnim.Busy) return; rebuildSoon.Stop(); RebuildItems(); }; }
             rebuildSoon.Stop(); rebuildSoon.Start();
         }
 
@@ -1762,6 +1980,7 @@ Theme.Refresh();
             Program.Mark = "RebuildItems";             if (dragItem != null) return; // the order on screen is mid-change; it is saved when the icon is dropped
 
             Program.Mark = "RebuildItems:config";
+            iconWaitMs = items.Count == 0 ? 600 : 150;
             DockScan.Snap snap = DockScan.Latest;
             if (snap != null && snap.ConfigStamp != DateTime.MinValue && snap.ConfigStamp != configStamp)
             {
@@ -1773,7 +1992,7 @@ Theme.Refresh();
 
             // Open windows come from the background scan (DockScan): enumerating them here could block on a frozen app.
             Program.Mark = "RebuildItems:enum"; var swp = Stopwatch.StartNew(); Dictionary<string, List<IntPtr>> running = DockScan.RunningCopy(); Program.Slow("RebuildItems.EnumerateRunningWindows", swp); swp.Restart();
-            DockScan.Want(entries.Select(x => x.Target));
+            DockScan.Want(entries.Select(x => x.Target).Concat(FolderTargets()));
             Program.Mark = "RebuildItems:uac"; SurfaceUac(running);
             var previous = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
             foreach (Item old in items) previous[old.Key] = old;
@@ -1825,16 +2044,30 @@ Theme.Refresh();
             catch (Exception ex) { Program.Log(ex); }
             list.AddRange(rightItems);
 
+            // Dock widgets (Settings > Widgets): live tiles between the apps and the minimized windows.
+            Program.Mark = "RebuildItems:widgets";
+            try
+            {
+                foreach (DockWidget dw in Widgets.Enabled())
+                    if (!list.Any(x => x.Target == "widget|" + dw.Id)) // one dragged to another spot is already in
+                    list.Add(new Item { Kind = Kind.Widget, Section = 4, Target = "widget|" + dw.Id, Label = dw.Name, Icon = Widgets.Tile(dw) });
+            }
+            catch (Exception ex) { Program.Log(ex); }
+
             // Minimized windows get their own tiles just before the Recycle Bin (Settings > Dock: "Minimize windows into the Dock").
             Program.Mark = "RebuildItems:minimized";
             try
             {
                 MinimizedDock.Prune();
                 if (MinimizedDock.On)
+                {
+                    var tiles = new List<IntPtr>();
                     foreach (var kv in running)
                         foreach (IntPtr h in kv.Value)
+                            if ((NativeMethods.IsIconic(h) || MinimizedDock.Expected(h)) && !tiles.Contains(h) && !StageManager.Owns(h)) tiles.Add(h);
+                    MinimizedDock.Keep(tiles);
+                    foreach (IntPtr h in tiles.OrderBy(MinimizedDock.Order).ToList())
                         {
-                            if (!NativeMethods.IsIconic(h)) continue;
                             Item owner = list.FirstOrDefault(x => x.Kind == Kind.App && x.Handles.Contains(h));
                             var ttl = new System.Text.StringBuilder(256); Win32.GetWindowText(h, ttl, ttl.Capacity);
                             var mi = new Item { Kind = Kind.Minimized, Section = 3, Target = "min|" + h.ToInt64(), Handles = new List<IntPtr> { h },
@@ -1842,6 +2075,7 @@ Theme.Refresh();
                             mi.Icon = MinimizedDock.Tile(h, owner != null ? owner.Icon : null) ?? Logo();
                             list.Add(mi);
                         }
+                }
             }
             catch (Exception ex) { Program.Log(ex); }
 
@@ -1853,7 +2087,8 @@ Theme.Refresh();
             for (int i = 0; i < list.Count; i++)
             {
                 Item it = list[i];
-                it.SepBefore = i > 0 && (list[i - 1].Section != it.Section || (it.Entry != null && it.Entry.SepBefore));
+                it.Div = it.Entry != null && it.Entry.SepBefore;
+                it.SepBefore = i > 0 && (list[i - 1].Section != it.Section || it.Div);
 
                 Item old;
                 if (previous.TryGetValue(it.Key, out old))
@@ -1900,6 +2135,12 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         {
             Kind kind;
             Program.Mark = "RebuildItems:item " + e.Target;
+            if (e.Target.StartsWith("[widget:")) // a widget dragged to its own spot; skipped while it is switched off
+            {
+                DockWidget dw = Widgets.Enabled().FirstOrDefault(w => "[widget:" + w.Id + "]" == e.Target);
+                if (dw != null) list.Add(new Item { Kind = Kind.Widget, Section = e.Section, Entry = e, Target = "widget|" + dw.Id, Label = dw.Name, Icon = Widgets.Tile(dw) });
+                return;
+            }
             if (!DockScan.Classify(e.Target, out kind)) return;
             if (kind == Kind.App && !pinnedApps.Add(e.Target)) return;
             if (kind == Kind.App)
@@ -1920,6 +2161,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 Section = section,
                 Label = !string.IsNullOrEmpty(label) ? label : DefaultLabel(kind, target)
             };
+            if (kind == Kind.AppFolder) { BuildFolder(it); return it; }
             // Universal lookup: a running app's window carries its own AppUserModelID, which names the Start-menu entry
             // (proper name + icon) no matter how odd the exe is called.
             List<IntPtr> win;
@@ -2031,17 +2273,19 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         static string ResolveLnk(string path)
         {
             string r;
+            if (AppInfo.Slow(path)) { r = AppInfo.Get("L", path, ReadLnk); return string.IsNullOrEmpty(r) ? null : r; }
             if (LnkCache.TryGetValue(path, out r)) return r;
-            r = null;
-            try
-            {
-                dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                r = (string)sh.CreateShortcut(path).TargetPath;
-                r = string.IsNullOrEmpty(r) ? null : Environment.ExpandEnvironmentVariables(r);
-            }
-            catch { }
+            try { r = ReadLnk(path); } catch { r = null; }
+            if (r == "") r = null;
             LnkCache[path] = r;
             return r;
+        }
+
+        static string ReadLnk(string path)
+        {
+            dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            string r = (string)sh.CreateShortcut(path).TargetPath;
+            return string.IsNullOrEmpty(r) ? "" : Environment.ExpandEnvironmentVariables(r);
         }
 
         // Finds the key in `running` (an exe path) that belongs to a pinned target: the exe itself, the exe a .lnk points
@@ -2118,7 +2362,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                         // The app's own display name ("Microsoft Edge"), not its file name ("msedge").
                         try
                         {
-                            string description = FileVersionInfo.GetVersionInfo(target).FileDescription;
+                            string description = AppInfo.Description(target); // never reads the file on this thread
                             // A Store app's exe can carry a raw name ("WhatsApp.Root"): prefer the Start-menu name it contains.
                             var listed = AppDirectory.Match(!string.IsNullOrWhiteSpace(description) ? description : Path.GetFileNameWithoutExtension(target));
                             if (listed != null && target.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) >= 0) return listed.Value.Key;
@@ -2148,10 +2392,12 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         {
             kind = Kind.File;
             if (target == "[start]") { kind = Kind.Start; return true; }
+            if (target.StartsWith(AppFolderLine.Scheme, StringComparison.OrdinalIgnoreCase)) { kind = Kind.AppFolder; return true; }
             if (target == "[apps]") { kind = Kind.Launchpad; return true; }
             if (RecycleBin.IsTarget(target)) { kind = Kind.Trash; return true; }
             if (ShellIcons.IsAppsFolderItem(target)) { kind = Kind.App; return true; } // Store apps and other Start menu apps
             if (IsUri(target)) { kind = Kind.Url; return true; }
+            AppInfo.Probe(target);
             if (Directory.Exists(target)) { kind = Kind.Folder; return true; }
             if (File.Exists(target)) { kind = IsAppFile(target) ? Kind.App : Kind.File; return true; }
             return false;
@@ -2160,9 +2406,12 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         static bool FanClickMode(Item it) { return it.Kind == Kind.Folder && SetCfg.GetBool("fan-click", false); }
         // Settings > Dock "Show previews: On click" (read on every use, so it applies without a restart).
         static bool PreviewOnClick() { return SetCfg.Get("window-preview-trigger") == "click"; }
-        static bool HoverOpens(Item it) { return !FanClickMode(it) && !(it.Kind == Kind.App && PreviewOnClick()); }
+        // Settings > Dock "Only show previews for apps with multiple windows".
+        static bool PreviewMultiOnly() { return SetCfg.GetBool("preview-multi-only", true); }
+        static int LiveWindows(Item it) { return it.Handles.Count(h => NativeMethods.IsWindow(h)); }
+        static bool HoverOpens(Item it) { return it.Kind != Kind.AppFolder && !FanClickMode(it) && !(it.Kind == Kind.App && (PreviewOnClick() || (PreviewMultiOnly() && LiveWindows(it) == 1))); }
 
-        void ShowPreview(Item it)
+        void ShowPreview(Item it, WindowPreview from = null)
         {
             hoverSince = DateTime.MaxValue; // once per hover
             if (it.Kind == Kind.Folder)
@@ -2190,27 +2439,47 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             WindowPreview pv = null;
             pv = new WindowPreview(live, it.Icon, c, FocusWindow, sp =>
             {
-                Rectangle r = RectangleToScreen(Rectangle.Round(target.Rect));
+                Item cur = items.FirstOrDefault(x => x.Key == target.Key) ?? target; Rectangle r = RectangleToScreen(Rectangle.Round(cur.Rect));
                 r.Inflate(4, 20);
                 return r.Contains(sp);
             }, () => { if (preview == pv) { preview = null; lastPreviewClose = DateTime.UtcNow; } });
             preview = pv;
             previewItem = it;
-            pv.Show();
+            pv.Pinned = PreviewOnClick();
+            pv.DockPress = sp => { Point l = PointToClient(sp); return WindowFromPoint(sp) == Handle && IndexAt(l.X, l.Y) >= 0; };
+            pv.ShowFrom(pv.Pinned ? null : from);
+            if (pv.Pinned && from != null) from.Close();
         }
 
         static void FocusWindow(IntPtr target) { WinUtil.Focus(target); }
+        bool PinnedPreview { get { var w = preview as WindowPreview; return w != null && w.Pinned; } }
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+
+        // Through the genie effect when it is on (its stand-in is up before the window goes), else straight away.
+        static void Minimize(IntPtr h)
+        {
+            Action go = () => NativeMethods.ShowWindowAsync(h, SW_MINIMIZE);
+            if (!Genie.TryMinimize(h, go)) go();
+        }
 
         void Activate(Item it)
         {
             Program.Mark = "Activate";
+            if (it.Kind == Kind.Widget)
+            {
+                if (preview != null) preview.Close();
+                Widgets.Click(it, PointToScreen(new Point((int)(it.Rect.Left + it.Rect.Width / 2), CardAnchorY(it))));
+                return;
+            }
             if (it.Kind == Kind.Minimized)
             {
+                if (PinnedPreview) preview.Close();
                 IntPtr mh = it.Handles.Count > 0 ? it.Handles[0] : IntPtr.Zero;
-                if (mh != IntPtr.Zero && NativeMethods.IsWindow(mh)) { NativeMethods.ShowWindowAsync(mh, SW_RESTORE); FocusWindow(mh); }
+                if (mh != IntPtr.Zero && NativeMethods.IsWindow(mh)) FocusWindow(mh); // restores it, through the genie effect when on
                 RebuildSoon();
                 return;
             }
+            if (it.Kind == Kind.AppFolder) { ToggleFolder(it); return; }
             if (it.Kind == Kind.Folder)
             {
                 // Clicking a folder stack opens its fan (or folds it back when it is already open); "Open in Explorer" sits at the fan's top.
@@ -2220,14 +2489,15 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 return;
             }
             // Like the Windows taskbar: clicking an app with several windows shows its previews (pick one to bring it forward).
-            // In "On click" mode a single window is enough.
-            if (it.Kind == Kind.App && SetCfg.GetBool("window-previews", true) && it.Handles.Count(h => NativeMethods.IsWindow(h)) >= (PreviewOnClick() ? 1 : 2))
+            // In "On click" mode with "multiple windows only" switched off, a single window is enough.
+            if (it.Kind == Kind.App && SetCfg.GetBool("window-previews", true) && LiveWindows(it) >= (PreviewOnClick() && !PreviewMultiOnly() ? 1 : 2))
             {
                 if (preview is WindowPreview && previewItem != null && previewItem.Key == it.Key) return;
                 if (preview != null) preview.Close();
                 ShowPreview(it);
                 return;
             }
+            if (it.Kind == Kind.App) hoverMute = it.Key;
             Program.Mark = "Activate:closing-preview"; if (preview != null) preview.Close(); Program.Mark = "Activate:preview-closed";
             // Clicking a dock item while Launchpad or Mission Control is open closes it, then the item opens as usual.
             if (it.Kind != Kind.Mission && it.Kind != Kind.Launchpad) MissionControl.DismissForLaunch();
@@ -2259,7 +2529,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             foreach (IntPtr h in it.Handles)
             {
                 if (!NativeMethods.IsWindow(h) || (h != front && h != frontOwner)) continue;
-                if (!NativeMethods.IsIconic(h)) { NativeMethods.ShowWindowAsync(h, SW_MINIMIZE); return; }
+                if (!NativeMethods.IsIconic(h)) { Minimize(h); return; }
                 break;
             }
 
@@ -2275,7 +2545,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 IntPtr w = Pwa.FindWindow(Pwa.IdOfTarget(it.Target));
                 if (w != IntPtr.Zero)
                 {
-                    if ((w == front || w == frontOwner) && !NativeMethods.IsIconic(w)) { NativeMethods.ShowWindowAsync(w, SW_MINIMIZE); return; }
+                    if ((w == front || w == frontOwner) && !NativeMethods.IsIconic(w)) { Minimize(w); return; }
                     target = w;
                 }
             }
@@ -2441,7 +2711,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             var names = new List<string>();
             foreach (Item it in items)
             {
-                if (it.Kind != Kind.App) continue;
+                if (it.Kind != Kind.App || Pwa.IsWebApp(it.Target, it.Label)) continue;
                 using (Bitmap pack = IconPack.ForItem(it.Kind, it.Target, it.Label))
                     if (pack == null) names.Add(it.Label);
             }
@@ -2520,9 +2790,9 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
 
-            // Only pinned items can be rearranged (running apps that aren't pinned have no place in dock.txt).
+            // Anything but the window tiles can be rearranged; an unpinned icon gets pinned where it is dropped.
             int index = IndexAt(e.X, e.Y);
-            if (index >= 0 && items[index].Entry != null)
+            if (index >= 0 && items[index].Kind != Kind.Split && items[index].Kind != Kind.Minimized && !LockAll && !IsLocked(items[index]))
             {
                 pressItem = items[index];
                 pressPoint = e.Location;
@@ -2589,6 +2859,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     list.Add(MenuEntry.Sep());
                 }
 
+                if (it.Kind == Kind.Widget) Widgets.AddMenu(list, it, PointToScreen(new Point((int)(it.Rect.Left + it.Rect.Width / 2), CardAnchorY(it))));
                 if (it.Kind == Kind.Start)
                     list.Add(MenuEntry.Item("Hide Start Icon", null, () => SetStartIcon(false)));
                 if (it.Kind == Kind.Split && it.Members != null)
@@ -2600,29 +2871,32 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 if (it.Entry != null && it.Kind != Kind.Start)
                 {
                     Entry entry = it.Entry;
-                    list.Add(MenuEntry.Item("Remove from Dock", null, () => RemovePin(entry.Raw)));
-                    list.Add(MenuEntry.Item("Add Separator After", null, () => AddSeparatorAfter(entry)));
+                    Item lockItem = it;
+                    if (it.Kind == Kind.AppFolder) AddFolderMenu(list, it);
+                    else list.Add(MenuEntry.Item("Remove from Dock", null, LockAll || IsLocked(it) ? null : (Action)(() => RemovePin(entry.Raw)))); // greyed while locked
+                    var place = new List<MenuEntry>();
+                    if (LockAll) place.Add(MenuEntry.Item("Dock Positions Are Locked", null, null)); // switched in Settings > Dock
+                    else place.Add(MenuEntry.Item(IsLocked(it) ? "Unlock Position" : "Lock Position", null, () => SetLocked(entry.Target, !IsLocked(lockItem))));
+                    place.Add(MenuEntry.Sep());
+                    place.Add(MenuEntry.Item("Add Separator After", null, () => AddSeparatorAfter(entry)));
                     int ix = items.IndexOf(it);
                     Entry sepFor = entry.SepBefore ? entry : (ix >= 0 && ix + 1 < items.Count && items[ix + 1].Entry != null && items[ix + 1].Entry.SepBefore ? items[ix + 1].Entry : null);
-                    if (sepFor != null) list.Add(MenuEntry.Item("Remove Separator", null, () => RemoveSeparatorBefore(sepFor)));
+                    if (sepFor != null) place.Add(MenuEntry.Item("Remove Separator", null, () => RemoveSeparatorBefore(sepFor)));
+                    list.Add(MenuEntry.Menu("Position", "pin", place));
                 }
                 else if (it.Entry == null && it.Kind == Kind.App)
                 {
                     string path = it.Target;
                     list.Add(MenuEntry.Item("Keep in Dock", null, () => AddPin(path, path, 0)));
                 }
-                list.Add(MenuEntry.Sep());
             }
 
-            if (it != null && it.Kind == Kind.App)
-            {
-                IconChoice.AddMenu(list, it.Target, ItemNames.Display(it.Target, it.Label), this);
-                list.Add(MenuEntry.Sep());
-            }
+            // Looks (name, icon, folder colour) sit together in one submenu.
+            var looks = new List<MenuEntry>();
             if (it != null && (it.Kind == Kind.App || it.Kind == Kind.Folder || it.Kind == Kind.Url || it.Kind == Kind.File))
             {
                 Item rn = it;
-                list.Add(MenuEntry.Item("Rename...", null, () => BeginInvoke((Action)(() =>
+                looks.Add(MenuEntry.Item("Rename...", null, () => BeginInvoke((Action)(() =>
                 {
                     string curName = ItemNames.Display(rn.Target, rn.Label);
                     string r = RenameBox.Show(curName);
@@ -2631,34 +2905,59 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     Invalidate();
                 }))));
                 if (ItemNames.Get(rn.Target) != null)
-                    list.Add(MenuEntry.Item("Reset Name", null, () => { ItemNames.Set(rn.Target, null); Invalidate(); }));
-                list.Add(MenuEntry.Sep());
+                    looks.Add(MenuEntry.Item("Reset Name", null, () => { ItemNames.Set(rn.Target, null); Invalidate(); }));
             }
-
+            if (it != null && it.Kind == Kind.App)
+            {
+                var icons = new List<MenuEntry>();
+                IconChoice.AddMenu(icons, it.Target, ItemNames.Display(it.Target, it.Label), this);
+                icons.RemoveRange(0, 2); // its separator and "Icon" heading: the submenu says that already
+                foreach (MenuEntry m in icons) m.Text = m.Text.TrimStart();
+                looks.Add(MenuEntry.Menu("Icon", "photo", icons));
+            }
             if (it != null && it.Kind == Kind.Folder)
             {
-                string cur = DownloadsFan.GetStyle();
-                list.Add(MenuEntry.Item((cur == "fan" ? "✓ " : "    ") + "View as Fan", null, () => DownloadsFan.SetStyle("fan")));
-                list.Add(MenuEntry.Item((cur == "grid" ? "✓ " : "    ") + "View as Grid", null, () => DownloadsFan.SetStyle("grid")));
-                list.Add(MenuEntry.Item((cur == "list" ? "✓ " : "    ") + "View as List", null, () => DownloadsFan.SetStyle("list")));
-                list.Add(MenuEntry.Item((SetCfg.GetBool("fan-click", false) ? "✓ " : "    ") + "Open on Click (not Hover)", null, () => SetCfg.SetBool("fan-click", !SetCfg.GetBool("fan-click", false))));
-                list.Add(MenuEntry.Sep());
                 string folderPath = it.Target;
                 string curColor = FolderColor.Get(folderPath);
+                var colors = new List<MenuEntry>();
                 foreach (var fc in FolderColor.Choices)
                 {
                     string cname = fc.Key;
-                    var me = MenuEntry.Item((curColor == cname ? "✓ " : "    ") + "Folder Color: " + cname, null, () => { FolderColor.Set(folderPath, cname); RefreshIcons(); });
+                    var me = MenuEntry.Item(cname, null, () => { FolderColor.Set(folderPath, cname); RefreshIcons(); });
+                    me.Checked = curColor == cname;
                     me.Dot = fc.Value;
-                    list.Add(me);
+                    colors.Add(me);
                 }
-                list.Add(MenuEntry.Item("    Folder Color: Reset", null, () => { FolderColor.Set(folderPath, null); RefreshIcons(); }));
-                list.Add(MenuEntry.Sep());
+                colors.Add(MenuEntry.Sep());
+                colors.Add(MenuEntry.Item("Reset", null, () => { FolderColor.Set(folderPath, null); RefreshIcons(); }));
+                looks.Add(MenuEntry.Menu("Folder Color", "folder", colors));
             }
-            list.Add(MenuEntry.Item("Add folder to Dock...", null, () => PromptAddFolder()));
-            list.Add(MenuEntry.Item("Add app or file to Dock...", null, () => PromptAddApp()));
-            list.Add(MenuEntry.Item("Add website to Dock...", null, () => PromptAddWebsite()));
-            list.Add(MenuEntry.Sep());
+            if (it != null && list.Count > 0 && !list[list.Count - 1].Separator) list.Add(MenuEntry.Sep());
+            if (it != null && it.Kind == Kind.Folder)
+            {
+                string cur = DownloadsFan.GetStyle();
+                var view = new List<MenuEntry>();
+                foreach (string style in new[] { "fan", "grid", "list" })
+                {
+                    string st = style;
+                    var me = MenuEntry.Item(char.ToUpper(st[0]) + st.Substring(1), null, () => DownloadsFan.SetStyle(st));
+                    me.Checked = cur == st;
+                    view.Add(me);
+                }
+                view.Add(MenuEntry.Sep());
+                var click = MenuEntry.Item("Open on Click (not Hover)", null, () => SetCfg.SetBool("fan-click", !SetCfg.GetBool("fan-click", false)));
+                click.Checked = SetCfg.GetBool("fan-click", false);
+                view.Add(click);
+                list.Add(MenuEntry.Menu("View As", "grid", view));
+            }
+            if (looks.Count > 0) list.Add(MenuEntry.Menu("Customize", "pencil", looks));
+            list.Add(MenuEntry.Item("Edit Widgets...", null, () => DeskWidgets.OpenGallery()));
+            list.Add(MenuEntry.Menu("Add to Dock", "dock", new List<MenuEntry>
+            {
+                MenuEntry.Item("Folder...", null, () => PromptAddFolder()),
+                MenuEntry.Item("App or File...", null, () => PromptAddApp()),
+                MenuEntry.Item("Website...", null, () => PromptAddWebsite())
+            }));
 
             // The same frosted popup as the top bar's menus; it opens upward from the click, above the dock.
             Point screenAt = PointToScreen(at);
@@ -2783,6 +3082,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 Item it = items[i];
                 DragDropEffects eff = DragDropEffects.None;
                 if (it.Kind == Kind.Trash) eff = Pick(e.AllowedEffect, DragDropEffects.Move, DragDropEffects.Copy);
+                else if (it.Kind == Kind.Widget && ImageWidget.Accepts(it.Target, files)) { eff = Pick(e.AllowedEffect, DragDropEffects.Copy, DragDropEffects.Link); if (eff != DragDropEffects.None) hot = it; }
                 else if (PinsFolders(files, it, e.KeyState)) eff = Pick(e.AllowedEffect, DragDropEffects.Copy, DragDropEffects.Link, DragDropEffects.Move);
                 else if (it.Kind == Kind.Folder) eff = DockDrop.Choose(files, Environment.ExpandEnvironmentVariables(it.Target), e.KeyState, e.AllowedEffect);
                 else if (it.Kind == Kind.App && DockDrop.CanOpenWith(it.Target)) eff = Pick(e.AllowedEffect, DragDropEffects.Copy, DragDropEffects.Link, DragDropEffects.Move);
@@ -2824,6 +3124,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (dropped != null && target != null)
             {
+                if (target.Kind == Kind.Widget && ImageWidget.Accepts(target.Target, dropped)) { if (e.Effect != DragDropEffects.None) ImageWidget.Drop(target.Target, dropped); return; }
                 if (target.Kind == Kind.Trash)
                 {
                     // Deferred so the drag source (Explorer) isn't blocked while confirmation/progress UI shows.
@@ -2879,6 +3180,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         {
             if (disposing)
             {
+                StageManager.Stop();
                 Genie.Uninstall();
                 WindowTheme.Uninstall();
                 ReleaseBottom();
@@ -2900,7 +3202,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
 
         internal static long FileStamp(string path)
         {
-            try { if (!string.IsNullOrEmpty(path) && path.Length > 2 && path[1] == ':' && File.Exists(path)) return File.GetLastWriteTimeUtc(path).Ticks; } catch { }
+            try { AppInfo.Probe(path); if (!string.IsNullOrEmpty(path) && path.Length > 2 && path[1] == ':' && File.Exists(path)) return File.GetLastWriteTimeUtc(path).Ticks; } catch { }
             return 0;
         }
 
@@ -2929,7 +3231,9 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             }
             // New icon: the worker loads it (disk cache first) or builds it. Wait a moment so it usually appears at once;
             // otherwise a placeholder shows and the real icon is swapped in when ready (IconReady).
-            bmp = IconWorker.Request(this, key, it, disk, force, 150);
+            var waited = Stopwatch.StartNew(); // one budget per rebuild: many new icons on a busy drive must not add up
+            bmp = IconWorker.Request(this, key, it, disk, force, Math.Max(0, iconWaitMs));
+            iconWaitMs -= (int)waited.ElapsedMilliseconds;
             if (bmp != null)
             {
                 iconCache[key] = bmp;
@@ -2939,6 +3243,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             return placeholder ?? (placeholder = Tile(Logo()));
         }
         static Bitmap placeholder;
+        int iconWaitMs = 150;
 
         void IconReady(string key, Bitmap bmp)
         {
@@ -2949,8 +3254,8 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
 
         static bool IsWebFallback(Item it)
         {
-            // A web app with no icon found yet shows the logo for now: don't let that stick on disk.
-            return it.Kind == Kind.App && it.WinIcon == null && Pwa.IsWebAppId(Pwa.IdOfTarget(it.Target)) && Pwa.IconForId(Pwa.IdOfTarget(it.Target), it.Label) == null;
+            // A web app with no icon found yet shows a stand-in for now: don't let that stick on disk.
+            return it.Kind == Kind.App && Pwa.IsWebApp(it.Target, it.Label) && Pwa.OwnIcon(it.Target, it.Label) == null;
         }
 
         static Bitmap BuildIcon(Item it)
@@ -2974,7 +3279,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 case Kind.Launchpad:
                     return LaunchpadIcon();
                 case Kind.Trash:
-                    return TrashIcon(RecycleBin.IsFull());
+                    return TrashIcon(DockScan.TrashFull()); // same state as the cache key
                 case Kind.Folder:
                     // Folders keep their own artwork, like the folder stacks in the macOS dock.
                     return FolderColor.Apply(it.Target, LoadShellIcon(it.Target, 0, 0) ?? Logo());
@@ -2985,14 +3290,16 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     Bitmap site = SiteIcons.Get(it.Target); // the site's own icon once fetched; globe until then
                     return site != null ? Tile(ScaleIcon(site)) : WebIcon();
                 default:
-                    if (ShellIcons.IsAppsFolderItem(it.Target))
+                    if (Pwa.IsWebApp(it.Target, it.Label))
                     {
-                        bool isWeb = Pwa.IsWebAppId(Pwa.IdOfTarget(it.Target));
-                        Bitmap webIcon = isWeb ? Pwa.IconForId(Pwa.IdOfTarget(it.Target), it.Label) : null; // web apps keep their own icon
-                        if (webIcon == null && it.WinIcon != null) webIcon = it.WinIcon; // else the icon the app's own window carries
-                        if (isWeb && webIcon == null) return Tile(Logo()); // never fall back to the browser's icon
-                        return Tile(webIcon ?? ShellIcons.Load(it.Target, IconSource) ?? Logo());
+                        // The installed icon, else the one its window carries; shown as it is (no tile plate).
+                        Bitmap own = Pwa.OwnIcon(it.Target, it.Label);
+                        if (own == null && it.WinIcon != null) own = new Bitmap(it.WinIcon);
+                        if (own == null && !Pwa.IsWebAppId(Pwa.IdOfTarget(it.Target))) own = ShellIcons.Load(it.Target, IconSource);
+                        return own != null ? ScaleIcon(own) : Tile(Logo()); // never fall back to the browser's icon
                     }
+                    if (ShellIcons.IsAppsFolderItem(it.Target))
+                        return Tile((it.WinIcon != null ? new Bitmap(it.WinIcon) : null) ?? ShellIcons.Load(it.Target, IconSource) ?? Logo());
 
                     Bitmap icon = null;
                     // 1) the Start-menu entry of the window's own app id; 2) one whose name matches (Store exes)
@@ -3019,6 +3326,9 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     return Tile(icon);
             }
         }
+
+        // A web app's icon, only resized.
+        internal static Bitmap Unstyled(Bitmap icon) { return ScaleIcon(icon); }
 
         // Pulls the 256px shell icon so it stays sharp when zoomed.
         internal static Bitmap LoadShellIcon(string path, uint extraFlags, uint attrs)
@@ -3048,56 +3358,10 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             return null;
         }
 
-        // macOS-style trash: a tapered wire-mesh can with a rim; crumpled paper peeks out when it is full.
+        // The macOS Trash (TrashArt.cs); the Windows shell icon is only the fallback.
         static Bitmap TrashIcon(bool full)
         {
-            try
-            {
-                int S = IconSource;
-                var bmp = new Bitmap(S, S);
-                using (Graphics g = Graphics.FromImage(bmp))
-                {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    float cx = S / 2f, top = S * 0.20f, bot = S * 0.90f, tw = S * 0.31f, bw = S * 0.235f;
-                    float rimH = S * 0.075f;
-                    if (full)
-                    {
-                        using (var paper = new SolidBrush(Color.FromArgb(235, 244, 246, 250)))
-                        using (var pen = new Pen(Color.FromArgb(120, 150, 156, 170), 1.5f))
-                        {
-                            g.FillPolygon(paper, new[] { new PointF(cx - tw * 0.8f, top + rimH), new PointF(cx - tw * 0.45f, top - S * 0.07f), new PointF(cx - tw * 0.05f, top - S * 0.02f), new PointF(cx + tw * 0.35f, top - S * 0.09f), new PointF(cx + tw * 0.8f, top + rimH) });
-                            g.DrawLines(pen, new[] { new PointF(cx - tw * 0.45f, top - S * 0.07f), new PointF(cx - tw * 0.05f, top - S * 0.02f), new PointF(cx + tw * 0.35f, top - S * 0.09f) });
-                        }
-                    }
-                    var body = new[] { new PointF(cx - tw, top), new PointF(cx + tw, top), new PointF(cx + bw, bot), new PointF(cx - bw, bot) };
-                    using (var bodyBrush = new LinearGradientBrush(new RectangleF(cx - tw, top, tw * 2, bot - top), Color.FromArgb(215, 214, 220, 230), Color.FromArgb(215, 150, 158, 172), 90f))
-                    using (var edge = new Pen(Color.FromArgb(235, 255, 255, 255), 2.2f))
-                    using (var mesh = new Pen(Color.FromArgb(130, 110, 118, 134), 1.6f))
-                    {
-                        g.FillPolygon(bodyBrush, body);
-                        for (int i = -2; i <= 2; i++)
-                        {
-                            float k = i / 3f;
-                            g.DrawLine(mesh, cx + tw * k * 0.95f, top + rimH, cx + bw * k * 0.95f, bot - S * 0.03f);
-                        }
-                        for (int j = 1; j <= 3; j++)
-                        {
-                            float y = top + rimH + (bot - top - rimH) * j / 4.2f;
-                            float w = tw + (bw - tw) * (y - top) / (bot - top);
-                            g.DrawLine(mesh, cx - w * 0.97f, y, cx + w * 0.97f, y);
-                        }
-                        g.DrawPolygon(edge, body);
-                    }
-                    using (var rimBrush = new SolidBrush(Color.FromArgb(240, 232, 236, 244)))
-                    using (var rimPen = new Pen(Color.FromArgb(200, 120, 128, 144), 1.2f))
-                    using (GraphicsPath rim = RoundedRect(new RectangleF(cx - tw - S * 0.03f, top - rimH * 0.5f, (tw + S * 0.03f) * 2, rimH), rimH / 2f))
-                    {
-                        g.FillPath(rimBrush, rim);
-                        g.DrawPath(rimPen, rim);
-                    }
-                }
-                return bmp;
-            }
+            try { return TrashArt.Draw(IconSource, full, !Theme.Light); }
             catch { }
             try
             {

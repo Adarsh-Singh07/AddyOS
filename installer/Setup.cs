@@ -11,11 +11,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("MacDock Setup")]
 [assembly: AssemblyDescription("Installer for MacDock (open source, per-user, no admin)")]
-[assembly: AssemblyCompany("MacDock Project")]
+[assembly: AssemblyCompany("GadgetCue")]
 [assembly: AssemblyProduct("MacDock")]
-[assembly: AssemblyCopyright("Copyright (c) MacDock contributors")]
-[assembly: AssemblyVersion("3.1.0.0")]
-[assembly: AssemblyFileVersion("3.1.0.0")]
+[assembly: AssemblyCopyright("Copyright (c) GadgetCue and MacDock contributors")]
+[assembly: AssemblyVersion("3.2.0.0")]
+[assembly: AssemblyFileVersion("3.2.0.0")]
 
 static class Setup
 {
@@ -23,12 +23,38 @@ static class Setup
     static string logFile;
     // Every change is written to <install>\install.log (same idea as WacOS instalacao.log), so a user or a scanner can see exactly what was done.
     static void Log(string line) { try { if (logFile != null) File.AppendAllText(logFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + line + Environment.NewLine); } catch { } }
-    static void Task(string args) { try { Process.Start(new ProcessStartInfo("schtasks", args) { CreateNoWindow = true, UseShellExecute = false }).WaitForExit(15000); } catch { } }
+    // Removes the per-user guard task through the Task Scheduler API (no schtasks.exe).
+    static void DeleteGuardTask()
+    {
+        try
+        {
+            Type t = Type.GetTypeFromProgID("Schedule.Service"); object svc = Activator.CreateInstance(t);
+            t.InvokeMember("Connect", BindingFlags.InvokeMethod, null, svc, null);
+            object root = t.InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, svc, new object[] { "\\" });
+            root.GetType().InvokeMember("DeleteTask", BindingFlags.InvokeMethod, null, root, new object[] { "MacDockGuard", 0 });
+        }
+        catch { } // no such task
+    }
+    static void Extract(string dest)
+    {
+        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+        using (var z = new ZipArchive(s))
+            foreach (var e in z.Entries)
+            {
+                if (e.FullName.EndsWith("/")) continue;
+                string t = Path.GetFullPath(Path.Combine(dest, e.FullName));
+                if (!t.StartsWith(dest + Path.DirectorySeparatorChar)) continue; // no path escape
+                Directory.CreateDirectory(Path.GetDirectoryName(t));
+                e.ExtractToFile(t, true);
+            }
+    }
     [STAThread]
     static int Main(string[] args)
     {
         string dest = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "MacDock");
         bool silent = Array.IndexOf(args, "/S") >= 0;
+        // "/extract <folder>": only unpacks the files there (no registry, task, shortcut or launch).
+        if (args.Length == 2 && args[0] == "/extract") { Extract(Path.GetFullPath(args[1])); return 0; }
         if (Array.IndexOf(args, "/uninstall") >= 0)
         {
             string self = Assembly.GetExecutingAssembly().Location;
@@ -44,7 +70,7 @@ static class Setup
             string ex = Path.Combine(dest, "bin", "MacDock.exe");
             try { if (File.Exists(ex)) Process.Start(ex, "/restore").WaitForExit(5000); } catch { } // brings the Windows taskbar back
             foreach (var p in Process.GetProcessesByName("MacDock")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
-            Task("/Delete /TN MacDockGuard /F");
+            DeleteGuardTask();
             try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) k.DeleteValue("MacDock", false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock", false); } catch { }
             try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\MacDock", true)) k.DeleteValue("AutostartChoice", false); } catch { }
@@ -66,16 +92,7 @@ static class Setup
             foreach (var p in Process.GetProcessesByName("MacDock")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
             Directory.CreateDirectory(dest);
             logFile = Path.Combine(dest, "install.log"); Log("install " + Assembly.GetExecutingAssembly().GetName().Version + " to " + dest + " (per-user, no admin)");
-            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-            using (var z = new ZipArchive(s))
-                foreach (var e in z.Entries)
-                {
-                    if (e.FullName.EndsWith("/")) continue;
-                    string t = Path.GetFullPath(Path.Combine(dest, e.FullName));
-                    if (!t.StartsWith(dest + Path.DirectorySeparatorChar)) continue; // no path escape
-                    Directory.CreateDirectory(Path.GetDirectoryName(t));
-                    e.ExtractToFile(t, true);
-                }
+            Extract(dest);
             Log("extracted payload to " + dest);
             string exe = Path.Combine(dest, "bin", "MacDock.exe");
             File.Copy(Assembly.GetExecutingAssembly().Location, Path.Combine(dest, "Setup.exe"), true);
@@ -91,7 +108,7 @@ static class Setup
             // Settings > Apps > Installed apps entry (per-user)
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock"))
             {
-                k.SetValue("DisplayName", "MacDock"); k.SetValue("DisplayVersion", "3.1.0"); k.SetValue("Publisher", "MacDock Project");
+                k.SetValue("DisplayName", "MacDock"); k.SetValue("DisplayVersion", "3.2.0"); k.SetValue("Publisher", "GadgetCue");
                 k.SetValue("DisplayIcon", exe); k.SetValue("InstallLocation", dest);
                 k.SetValue("UninstallString", "\"" + Path.Combine(dest, "Setup.exe") + "\" /uninstall");
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);

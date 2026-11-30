@@ -30,7 +30,7 @@ namespace MacDock
         int hoverRow = -1, hoverBtn = -1, pressRow = -1, dots, ticks;
         bool sending, scanning;
         float s;
-        Rectangle cancelRect, rescanRect;
+        Rectangle cancelRect, rescanRect, phoneRect;
         const int MaxRows = 5;
 
         static readonly Color Panel = Color.FromArgb(40, 41, 48), Line = Color.FromArgb(62, 64, 74), Txt = Color.FromArgb(245, 246, 250), Sub = Color.FromArgb(150, 154, 168),
@@ -84,6 +84,7 @@ namespace MacDock
             cancelRect = new Rectangle(foot.Right - V(96), foot.Top, V(96), foot.Height);
             int pw; using (Font pf = Typography.Copy(10f, Weight.Semibold)) pw = Math.Max(TextRenderer.MeasureText("Scanning...", pf, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width, TextRenderer.MeasureText("Rescan", pf, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width) + V(32); // sized from the widest label so the text always fits
             rescanRect = new Rectangle(foot.Left, foot.Top, pw, foot.Height);
+            phoneRect = Rectangle.FromLTRB(rescanRect.Right + V(10), foot.Top, cancelRect.Left - V(10), foot.Bottom);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -191,6 +192,7 @@ namespace MacDock
             // footer buttons
             DrawPill(g, rescanRect, scanning ? "Scanning" : "Rescan", hoverBtn == 1, false);
             DrawPill(g, cancelRect, "Cancel", hoverBtn == 2, true);
+            if (!sending) DrawPill(g, phoneRect, "iPhone QR", hoverBtn == 3, false);
         }
 
         // Static text (centred, never shifts) whose colour gently pulses while a scan is running; no changing characters, so the layout is fixed.
@@ -226,7 +228,7 @@ namespace MacDock
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            int r = RowAt(e.Location), b = rescanRect.Contains(e.Location) ? 1 : cancelRect.Contains(e.Location) ? 2 : -1;
+            int r = RowAt(e.Location), b = rescanRect.Contains(e.Location) ? 1 : cancelRect.Contains(e.Location) ? 2 : !sending && phoneRect.Contains(e.Location) ? 3 : -1;
             if (r != hoverRow || b != hoverBtn) { hoverRow = r; hoverBtn = b; Cursor = (r >= 0 || b >= 0) ? Cursors.Hand : Cursors.Default; Invalidate(); }
             base.OnMouseMove(e);
         }
@@ -237,6 +239,7 @@ namespace MacDock
             int r = RowAt(e.Location), pr = pressRow; pressRow = -1;
             if (cancelRect.Contains(e.Location)) { Close(); return; }
             if (rescanRect.Contains(e.Location)) { Rescan(); return; }
+            if (!sending && phoneRect.Contains(e.Location)) { string[] share = files; Close(); PhoneShareWindow.Open(share); return; }
             if (r >= 0 && r == pr && !sending) SendTo(peers[r]);
             Invalidate();
             base.OnMouseUp(e);

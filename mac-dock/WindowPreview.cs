@@ -57,6 +57,56 @@ namespace MacDock
         int curAlpha;            // fade level, 0..255 (fade in on open, out on leave)
         bool closing;            // fading out; Close() once invisible
         IntPtr peeked; DateTime peekSince = DateTime.MaxValue; // Aero Peek of the hovered tile's window
+        // Hover mode follows the Windows taskbar: these timings, a slide between icons, peek that follows the pointer.
+        const int LeaveMs = 300, GapMs = 150, SlideMs = 150, Rise = 10;
+        Point home, slideFrom;                     // resting position and where the current slide started
+        DateTime slideAt = DateTime.MinValue;      // MinValue = not sliding
+        VsyncDriver slider;                        // one slide step per display refresh
+        DateTime gapSince = DateTime.MaxValue;     // peeking, with the pointer between tiles
+        bool dismissed, midWas;                    // dismissed: fading out for good (the dock moved to another icon)
+        public void Dismiss() { dismissed = true; }
+        // "Show previews: On click": stays open until a tile is picked, a press lands outside it, or Esc. Set before Show().
+        public bool Pinned;
+        public Func<Point, bool> DockPress; // true where a press is the dock's to handle (one of its icons)
+        [StructLayout(LayoutKind.Sequential)] struct RAWDEV { public ushort Page, Usage; public uint Flags; public IntPtr Target; }
+        [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(RAWDEV[] d, uint n, uint size);
+        [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint cmd, byte[] data, ref uint size, uint headerSize);
+        static WindowPreview watcher; // raw input registration is per process: the last pinned preview owns it
+
+        // Presses and Esc anywhere, as raw input: no hook in the input path, and a tap shorter than a timer tick still counts.
+        void Watch(bool on)
+        {
+            if (!on && watcher != this) return;
+            watcher = on ? this : null;
+            uint flags = on ? 0x100u : 0x1u; // RIDEV_INPUTSINK : RIDEV_REMOVE
+            IntPtr to = on ? Handle : IntPtr.Zero;
+            RegisterRawInputDevices(new[] { new RAWDEV { Page = 1, Usage = 2, Flags = flags, Target = to }, new RAWDEV { Page = 1, Usage = 6, Flags = flags, Target = to } }, 2, (uint)Marshal.SizeOf(typeof(RAWDEV)));
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x00FF && Pinned) // WM_INPUT
+            {
+                var d = new byte[64]; uint size = 64, head = (uint)(8 + 2 * IntPtr.Size);
+                if (GetRawInputData(m.LParam, 0x10000003, d, ref size, head) != uint.MaxValue)
+                {
+                    int type = BitConverter.ToInt32(d, 0), at = (int)head;
+                    if (type == 0 && (BitConverter.ToUInt16(d, at + 4) & 0x0155) != 0) // any button went down
+                    {
+                        NativeMethods.POINT p; NativeMethods.GetCursorPos(out p);
+                        PressedAt(new Point(p.X, p.Y));
+                    }
+                    else if (type == 1 && BitConverter.ToUInt16(d, at + 6) == 0x1B && (BitConverter.ToUInt16(d, at + 2) & 1) == 0) closing = true;
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        // A press outside the card fades it out; presses on dock icons are left to the dock (it switches previews).
+        void PressedAt(Point sp)
+        {
+            if (!Bounds.Contains(sp) && (DockPress == null || !DockPress(sp))) closing = true;
+        }
 
         public WindowPreview(List<IntPtr> windows, Bitmap icon, Point anchorTopCenter, Action<IntPtr> focus, Func<Point, bool> keepOpen, Action closed)
         {
@@ -147,6 +197,7 @@ namespace MacDock
         void RemoveDead(int i)
         {
             Tile t = tiles[i];
+            if (slideAt != DateTime.MinValue) { slideAt = DateTime.MinValue; timer.Interval = 30; Location = home; }
             if (t.Thumb != IntPtr.Zero) { DwmUnregisterThumbnail(t.Thumb); t.Thumb = IntPtr.Zero; }
             tiles.RemoveAt(i);
             hover = -1; xHot = false;
@@ -186,10 +237,17 @@ namespace MacDock
         }
         protected override bool ShowWithoutActivation { get { return true; } }
 
-        public new void Show()
+        public new void Show() { ShowFrom(null); }
+
+        // from: the hover preview of the icon the pointer just left. This card takes over its opacity and slides across.
+        public void ShowFrom(WindowPreview from)
         {
+            int startAlpha = from != null ? from.curAlpha : 0;
+            Point fromAt = from != null ? new Point(from.Left + (from.Width - Width) / 2, from.Bottom - Height) : Point.Empty;
+            bool moved = from != null;
+            if (from != null && !LiveBlur.On) { from.Close(); from = null; } // keep the old card out of the screen grab
             // Grab the blurred desktop at the final position, right before the window appears.
-            try
+            if (!LiveBlur.On) try
             {
                 using (var shot = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
                 {
@@ -200,7 +258,13 @@ namespace MacDock
             }
             catch { backdrop = null; }
             dragMode = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0;
-            curAlpha = 0;
+            curAlpha = startAlpha;
+            home = Location;
+            if (!Pinned && !dragMode)
+            {
+                slideFrom = moved ? fromAt : new Point(home.X, home.Y + Rise);
+                Location = slideFrom; slideAt = DateTime.UtcNow; timer.Interval = 15;
+            }
             base.Show();
             host.Bounds = Bounds;
             host.Show();
@@ -209,7 +273,23 @@ namespace MacDock
             NoPeek(Handle); NoPeek(host.Handle); NoPeek(xo.Handle);
             SetupThumbs();
             Redraw();
+            if (dragMode) Pinned = false; // opened under a file drag: leaving still closes it
+            if (Pinned) Watch(true);
             timer.Start();
+            if (slideAt != DateTime.MinValue) { slider = new VsyncDriver(this, Slide); slider.Wake(); }
+            if (from != null) from.Close(); // only now, so there is never a frame without a card
+        }
+
+        // Only the position changes: the drawn card is moved (its blur follows each present), never redrawn.
+        void Slide()
+        {
+            if (slideAt == DateTime.MinValue || IsDisposed || surface == null) { slider.Sleep(); return; }
+            double k = Math.Min(1.0, (DateTime.UtcNow - slideAt).TotalMilliseconds / SlideMs), e = 1 - Math.Pow(1 - k, 3);
+            Location = new Point(slideFrom.X + (int)Math.Round((home.X - slideFrom.X) * e), slideFrom.Y + (int)Math.Round((home.Y - slideFrom.Y) * e));
+            host.Location = Location;
+            if (k >= 1) { slideAt = DateTime.MinValue; timer.Interval = 30; slider.Sleep(); }
+            surface.Present(Handle, Left, Top, (byte)curAlpha);
+            DrawX();
         }
 
         void SetupThumbs()
@@ -260,17 +340,19 @@ namespace MacDock
             Rectangle zone = Rectangle.Inflate(Bounds, 6, 0);
             zone.Height += 76; // the gap down to the dock icon keeps the popup open
             bool over = Bounds.Contains(sp);
-            if (!over && !keepOpen(sp) && !zone.Contains(sp))
+            if (Pinned) { } // only a pick, an outside press or Esc sets closing
+            else if (dismissed) closing = true;
+            else if (!over && !keepOpen(sp) && !zone.Contains(sp))
             {
                 if (leftSince == DateTime.MinValue) leftSince = DateTime.UtcNow;
-                if ((DateTime.UtcNow - leftSince).TotalMilliseconds >= 150) closing = true;
+                if ((DateTime.UtcNow - leftSince).TotalMilliseconds >= LeaveMs) closing = true;
             }
             else { leftSince = DateTime.MinValue; closing = false; }
             if (closing) SetPeek(IntPtr.Zero);
             int target = closing ? 0 : 255;
             if (curAlpha != target)
             {
-                curAlpha = target > curAlpha ? Math.Min(255, curAlpha + 100) : Math.Max(0, curAlpha - 130);
+                curAlpha = target > curAlpha ? Math.Min(255, curAlpha + 100) : Math.Max(0, curAlpha - (Pinned ? 130 : 70));
                 ApplyFade();
                 if (closing && curAlpha == 0) { Close(); return; }
             }
@@ -281,6 +363,8 @@ namespace MacDock
                     if (!NativeMethods.IsWindow(tiles[i].Window)) { RemoveDead(i); if (IsDisposed || !Visible) return; }
             }
 
+            if ((Pinned && closing) || dismissed) return;
+
             int idx = -1;
             if (over)
             {
@@ -288,12 +372,22 @@ namespace MacDock
                 for (int i = 0; i < tiles.Count; i++) if (tiles[i].Cell.Contains(c)) { idx = i; break; }
             }
             bool onX = idx >= 0 && !dragMode && XRect(tiles[idx]).Contains(PointToClient(sp));
-            if (idx != hover) { hover = idx; xHot = onX; peekSince = idx >= 0 && !dragMode ? DateTime.UtcNow : DateTime.MaxValue; SetPeek(IntPtr.Zero); SetupThumbs(); Redraw(); }
+            if (idx != hover)
+            {
+                hover = idx; xHot = onX;
+                // Windows: once peeking, the next thumbnail is peeked at once; crossing the gap between two keeps the peek.
+                bool live = !Pinned && peeked != IntPtr.Zero && over && !closing;
+                peekSince = idx >= 0 && !dragMode ? (live ? DateTime.MinValue : DateTime.UtcNow) : DateTime.MaxValue;
+                gapSince = live && idx < 0 ? DateTime.UtcNow : DateTime.MaxValue;
+                if (!live) SetPeek(IntPtr.Zero);
+                SetupThumbs(); Redraw();
+            }
             else if (onX != xHot) { xHot = onX; Redraw(); }
 
             if (hover >= 0 && (DateTime.UtcNow - lastX).TotalMilliseconds >= 120) { lastX = DateTime.UtcNow; DrawX(); } // re-assert the X; closing a window can push it behind the thumbnails
-            if (hover >= 0 && hover < tiles.Count && !closing && (DateTime.UtcNow - peekSince).TotalMilliseconds >= 450 && !xHot) SetPeek(tiles[hover].Window);
-            else if (xHot) SetPeek(IntPtr.Zero);
+            if (hover >= 0 && hover < tiles.Count && !closing && (DateTime.UtcNow - peekSince).TotalMilliseconds >= (Pinned ? 450 : SystemInformation.MouseHoverTime) && (!xHot || !Pinned)) SetPeek(tiles[hover].Window);
+            else if (xHot && Pinned) SetPeek(IntPtr.Zero);
+            if (peeked != IntPtr.Zero && hover < 0 && (!over || (DateTime.UtcNow - gapSince).TotalMilliseconds >= GapMs)) SetPeek(IntPtr.Zero);
             bool down = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0;
             if (dragMode)
             {
@@ -308,6 +402,9 @@ namespace MacDock
                 }
                 return;
             }
+            bool mid = (Win32.GetAsyncKeyState(0x04) & 0x8000) != 0, midPress = mid && !midWas;
+            midWas = mid;
+            if (!Pinned && midPress && idx >= 0) { CloseTile(idx); return; } // middle-click closes, as on the taskbar
             if (down && !wasDown && onX) { wasDown = true; CloseTile(idx); return; }
             if (down && !wasDown && idx >= 0)
             {
@@ -317,8 +414,9 @@ namespace MacDock
                 focus(w);
                 return;
             }
+            if (Pinned && down && !wasDown) PressedAt(sp); // touch and pen presses may not arrive as raw mouse input
             wasDown = down;
-            if ((Win32.GetAsyncKeyState(0x1B) & 0x8000) != 0) Close();
+            if ((Win32.GetAsyncKeyState(0x1B) & 0x8000) != 0) { if (Pinned) closing = true; else Close(); }
         }
 
         void ApplyFade()
@@ -336,6 +434,7 @@ namespace MacDock
         {
             if (!IsHandleCreated) return;
             if (surface == null) surface = new Surface(Width, Height);
+            LiveBlur.Set(this, new GlassShape(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Radius));
             bool light = Theme.Light;
             Color text = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(240, 240, 244);
             Color tileFill = light ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(34, 255, 255, 255);
@@ -346,6 +445,7 @@ namespace MacDock
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 Typography.Prepare(g);
                 GlassPanel.DrawLaunchpadGlass(g, new Rectangle(0, 0, Width - 1, Height - 1), Radius, backdrop, Point.Empty);
+                if (GlassRim.On) GlassRim.Draw(g, new RectangleF(0.5f, 0.5f, Width - 2f, Height - 2f), Radius, 1f, false);
                 var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                 for (int i = 0; i < tiles.Count; i++)
                 {
@@ -396,7 +496,7 @@ namespace MacDock
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            timer.Stop(); SetPeek(IntPtr.Zero);
+            timer.Stop(); if (slider != null) slider.Sleep(); Watch(false); SetPeek(IntPtr.Zero);
             foreach (Tile t in tiles) if (t.Thumb != IntPtr.Zero) { DwmUnregisterThumbnail(t.Thumb); t.Thumb = IntPtr.Zero; }
             host.Close(); if (xo != null) xo.Close();
             base.OnFormClosed(e);
@@ -406,7 +506,7 @@ namespace MacDock
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { timer.Dispose(); host.Dispose(); if (surface != null) surface.Dispose(); if (backdrop != null) backdrop.Dispose(); }
+            if (disposing) { timer.Dispose(); if (slider != null) slider.Dispose();host.Dispose(); if (surface != null) surface.Dispose(); if (backdrop != null) backdrop.Dispose(); }
             base.Dispose(disposing);
         }
 

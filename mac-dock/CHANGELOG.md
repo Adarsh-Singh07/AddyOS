@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## Unreleased
+### Added
+- **Touchpad gestures** (Settings > Touchpad Gestures, off by default): 3 or 4 fingers up for Mission Control, down for App Expose, left or right to switch desktops; pinch for Launchpad, spread for the desktop; two fingers from the right edge for notifications or Control Center; optional three-finger drag. Overview and Launchpad follow the fingers. Not yet verified on a physical touchpad.
+- **Screen Recording**: a macOS-style toolbar records the entire screen, a window or a selected area to MP4 (H.264, up to 60 fps) with system audio and microphone, timer, pointer and click options, pause, a menu bar and Dynamic Island indicator, a floating thumbnail and Trim. Options in Settings > Screenshots & Recording. Replaces the ffmpeg and Game Bar recording.
+- **Weather in the menu bar**: condition symbol and temperature; click for a forecast panel (now, hourly, 7 days, and Show Details for feels like, humidity, wind, UV, rain, air quality, sunrise and sunset). Switch in Settings > Menu bar > Icons.
+- **World clock**: clicking the time in the menu bar opens a Clock panel (analog and digital clock, cities with day/night and offset, add, remove and reorder). New Clock card and tab in the Dynamic Island. Settings > Menu bar picks what the time opens.
+- **Menu bar calendar**: clicking the date opens MacDock's own calendar (month grid, today, holidays and events). Settings > Menu bar can switch back to the Windows calendar.
+- **iPhone Share**: a QR code opens a page from this PC on any iPhone on the same Wi-Fi, to download files or send them to the PC (Downloads\iPhone). Control Center tile, an "iPhone QR" button in the LocalSend popup, and a switch in Settings > Control Center (off by default). This is not AirDrop, which Windows Wi-Fi drivers cannot do.
+
+- **Control Center icon animations**: toggle icons animate on click (Wi-Fi fills in, Bluetooth pulses, the Dark Mode disc turns over, the Focus moon swings and more), tiles press in, and slider speaker waves and sun rays follow the level. Switch in Settings: "Animate Control Center icons".
+
 ## v3.0
 ### Fixed
 - **Explorer restarts** (Fixes #7): the dock and menu bar screen space and the taskbar auto-hide are registered again.

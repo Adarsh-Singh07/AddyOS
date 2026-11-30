@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    sealed class DownloadsFan : Form
+    sealed partial class DownloadsFan : Form
     {
         const int MaxItems = 10, IconSize = 60, Step = 66, LabelH = 22, WinW = 900, Margin = 16;
 
@@ -21,7 +21,7 @@ namespace MacDock
             public string Path, Name; public bool IsDir;
             public Bitmap Icon; public Bitmap Thumb; public double Hot;
             public Rectangle Rect; // final icon rect (window coordinates)
-            public double Angle; public string Label;   // label tilt in degrees (follows the arc, like the Dock)
+            public double Angle; public string Label; public LabelSprite LabelNormal, LabelHot;   // label tilt in degrees (follows the arc, like the Dock)
         }
 
         readonly List<FanItem> items = new List<FanItem>();
@@ -30,6 +30,7 @@ namespace MacDock
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         readonly Font font = Typography.Text(9.5f);
         DateTime born = DateTime.UtcNow;
+        DateTime fnow = DateTime.UtcNow, lastPoll = DateTime.UtcNow; // one timestamp per frame: every item (and the hover easing) is evaluated at the same instant, so the stagger doesn't jitter
         Surface surface;
         Point origin;      // dock icon centre in window coordinates
         int hover = -1;
@@ -61,6 +62,7 @@ namespace MacDock
 
         static Loaded Cached(string folder)
         {
+            if (AppInfo.Slow(folder)) { Loaded last; lock (cache) cache.TryGetValue(folder, out last); return last; } // shown as it was; Prefetch re-checks it off the UI thread
             DateTime stamp = DateTime.MinValue;
             try { stamp = Directory.GetLastWriteTimeUtc(folder); } catch { }
             Loaded hit;
@@ -72,14 +74,17 @@ namespace MacDock
         // folder icon, and at startup) so the fan usually has everything ready the moment it opens.
         public static void Prefetch(string folder)
         {
-            if (Cached(folder) != null) return;
+            if (!AppInfo.Slow(folder) && Cached(folder) != null) return;
             lock (inflight) { if (!inflight.Add(folder)) return; }
             var loader = new Thread(() =>
             {
                 try
                 {
                     DateTime stamp = DateTime.MinValue;
+                    AppInfo.Probe(folder);
                     try { stamp = Directory.GetLastWriteTimeUtc(folder); } catch { }
+                    Loaded old; lock (cache) cache.TryGetValue(folder, out old);
+                    if (old != null && old.Stamp == stamp) return;
                     var list = new List<FanItem>();
                     try
                     {
@@ -122,7 +127,7 @@ namespace MacDock
 
             this.folder = folder;
             Loaded hit = Cached(folder);
-            if (hit != null) { cur = hit; items.AddRange(hit.List); Layout(); }
+            if (hit != null) { cur = hit; items.AddRange(hit.List); Layout(); if (AppInfo.Slow(folder)) Prefetch(folder); }
             else { loading = true; Prefetch(folder); }
 
             Log("ctor done " + ((clk.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + "ms cached=" + (hit != null));
@@ -293,12 +298,20 @@ namespace MacDock
             try
             {
                 var f = new DownloadsFan(folder, new Point(-30000, -30000), p => false, () => { });
-                IntPtr h = f.Handle; f.Draw(); f.Dispose();
+                IntPtr h = f.Handle; f.Draw(); f.Dispose(); FanGpu.Warm();
             }
             catch { }
         }
 
         static List<string> benchFrames;
+        long benchAt;
+        Point BenchPoint()
+        {
+            double t = (clk.ElapsedTicks - benchAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            int pick = t < 1500 ? -1 : t < 2500 ? 5 : t < 3500 ? 2 : t < 4300 ? -2 : -1;
+            Rectangle r = pick == -2 ? moreRect : pick >= 0 && pick < items.Count ? items[pick].Rect : new Rectangle(-500, -500, 1, 1);
+            return new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+        }
         // `MacDock.exe --fan-bench <folder>`: opens the fan on its own for 5 s and writes frame timings to scratch\fanbench.txt.
         public static int Bench(string folder)
         {
@@ -317,8 +330,10 @@ namespace MacDock
                 end.Stop(); probe.Stop();
                 string r = "items=" + f.items.Count + " frames=" + f.drawN + " avg=" + (f.drawN > 0 ? f.drawSum / f.drawN : 0).ToString("0.0") + "ms max=" + f.drawMax.ToString("0.0") + "ms uiMaxGap=" + maxGap + "ms total=" + sw.ElapsedMilliseconds + "ms";
                 try { File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "fanbench.txt"), r + Environment.NewLine + string.Join(Environment.NewLine, benchFrames.Take(60))); } catch { }
-                f.Close(); Application.ExitThread();
+                f.Close(); var bye = new System.Windows.Forms.Timer { Interval = 600 }; bye.Tick += (s2, e2) => { bye.Stop(); Application.ExitThread(); }; bye.Start();
             };
+            File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "fanshown.txt"), System.Diagnostics.Stopwatch.GetTimestamp().ToString());
+            f.benchAt = clk.ElapsedTicks;
             f.Show(); probe.Start(); end.Start();
             Application.Run();
             return 0;
@@ -327,10 +342,12 @@ namespace MacDock
         public new void Show()
         {
             Log("Show after ctor " + ((clk.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + "ms");
+            PrepareLabels();
             born = DateTime.UtcNow; // restart the clock: building a big folder (Downloads) can take longer than the animation itself
+            gpu = FanGpu.Take();
             base.Show();
             Draw();
-            born = DateTime.UtcNow; // start the fan-out from the first frame actually on screen (window creation used to eat most of the 240 ms animation)
+            born = fnow = DateTime.UtcNow; // start the fan-out from the first frame actually on screen (window creation used to eat most of the 240 ms animation)
             if (vsync == null) { vsync = new VsyncDriver(this, Poll); vsync.Wake(); } // one step per display refresh, steady frame pacing
         }
 
@@ -350,16 +367,16 @@ namespace MacDock
         {
             if (closeStart != DateTime.MinValue)
             {
-                double cu = Math.Max(0, Math.Min(1, (DateTime.UtcNow - closeStart).TotalMilliseconds / 110.0));
+                double cu = Math.Max(0, Math.Min(1, (fnow - closeStart).TotalMilliseconds / 110.0));
                 return 1 - cu * cu * (3 - 2 * cu); // folds back into the dock icon
             }
-            double t = ((DateTime.UtcNow - born).TotalMilliseconds - i * 6) / 240.0;
+            double t = ((fnow - born).TotalMilliseconds - i * 6) / 240.0;
             t = Math.Max(0, Math.Min(1, t));
             double cu3 = 1 - t;
             return 1 - cu3 * cu3 * cu3; // easeOutCubic: fast launch from the folder, soft landing, no bounce (as in the recording)
         }
 
-        bool Animating { get { if (closeStart != DateTime.MinValue) return true; return (DateTime.UtcNow - born).TotalMilliseconds < items.Count * 6 + 260; } }
+        bool Animating { get { if (closeStart != DateTime.MinValue) return true; return (fnow - born).TotalMilliseconds < items.Count * 6 + 260; } }
 
         RectangleF CurrentRect(int i)
         {
@@ -379,6 +396,8 @@ namespace MacDock
         void Poll()
         {
             Program.Mark = "fan-poll"; if (IsDisposed) return;
+            fnow = DateTime.UtcNow; double dtMs = Math.Min(50, (fnow - lastPoll).TotalMilliseconds); lastPoll = fnow;
+            double ease = 1 - Math.Exp(-dtMs / 35.0); // hover pop easing in real time, so it feels the same at 60, 120 or 240 Hz
             if (closeStart != DateTime.MinValue)
             {
                 if ((DateTime.UtcNow - closeStart).TotalMilliseconds >= 120) { closeDone = true; Close(); return; }
@@ -387,6 +406,7 @@ namespace MacDock
             if (menuOpen || dragging) return;
             NativeMethods.POINT p; NativeMethods.GetCursorPos(out p);
             Point sp = new Point(p.X, p.Y), c = new Point(p.X - Left, p.Y - Top);
+            if (benchFrames != null) c = BenchPoint(); // the test mode points by itself: the real mouse is never moved or read
 
             int idx = -1;
             if (!Animating)
@@ -395,8 +415,8 @@ namespace MacDock
             if (idx != hover) { hover = idx; dirty = true; }
             bool mh = !Animating && !moreRect.IsEmpty && moreRect.Contains(c);
             if (mh != moreHot) { moreHot = mh; dirty = true; }
-            for (int k = 0; k < items.Count; k++) { double tgt = k == hover ? 1 : 0, d = tgt - items[k].Hot; if (Math.Abs(d) > 0.01) { items[k].Hot += d * 0.3; dirty = true; } else items[k].Hot = tgt; }
-            { double mt = moreHot ? 1 : 0, md = mt - moreGrow; if (Math.Abs(md) > 0.01) { moreGrow += md * 0.3; dirty = true; } else moreGrow = mt; }
+            for (int k = 0; k < items.Count; k++) { double tgt = k == hover ? 1 : 0, d = tgt - items[k].Hot; if (Math.Abs(d) > 0.01) { items[k].Hot += d * ease; dirty = true; } else items[k].Hot = tgt; }
+            { double mt = moreHot ? 1 : 0, md = mt - moreGrow; if (Math.Abs(md) > 0.01) { moreGrow += md * ease; dirty = true; } else moreGrow = mt; }
 
             bool near = keepOpen(sp) || idx >= 0 || moreHot || Animating;
             if (!near && items.Any((it) => Rectangle.Inflate(HitRect(items.IndexOf(it)), 6, 6).Contains(c))) near = true;
@@ -407,10 +427,10 @@ namespace MacDock
             }
             else leftSince = DateTime.MaxValue;
 
-            bool rdown = (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            bool rdown = benchFrames == null && (Win32.GetAsyncKeyState(0x02) & 0x8000) != 0;
             if (rdown && !wasRDown && idx >= 0) { wasRDown = true; ShowItemMenu(items[idx], sp); return; }
             wasRDown = rdown;
-            bool down = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0;
+            bool down = benchFrames == null && (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0;
             if (down && !wasDown)
             {
                 if (idx >= 0) { pressIdx = idx; pressPt = sp; }
@@ -442,12 +462,58 @@ namespace MacDock
 
             if (loading) { Loaded ld = Cached(folder); if (ld != null) { cur = ld; arrived = ld.List; } }
             var got = arrived;
-            if (got != null) { Log("items arrived +" + ((clk.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + "ms"); arrived = null; if (cur == null) cur = Cached(folder); items.AddRange(got); Layout(); loading = false; born = DateTime.UtcNow; hover = -1; dirty = true; }
+            if (got != null) { Log("items arrived +" + ((clk.ElapsedTicks - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("0.0") + "ms"); arrived = null; if (cur == null) cur = Cached(folder); items.AddRange(got); Layout(); PrepareLabels(); loading = false; born = DateTime.UtcNow; hover = -1; dirty = true; }
             if (cur != null && !cur.ThumbsDone && (++thumbTick % 6) == 0) dirty = true; // thumbnails are still arriving
             if (dirty || Animating) Draw();
         }
 
         // Icon plus its label pill.
+        // Pill + text, rendered once already tilted, then composited with GDI AlphaBlend: a rotated, faded GDI+ DrawImage cost ~15 ms a frame.
+        // X/Y: the sprite's top-left relative to the label's pivot (its end next to the icon).
+        internal sealed class LabelSprite { public Surface Pix; public int X, Y; public string Key; }
+
+        LabelSprite Sprite(FanItem it, bool hot)
+        {
+            string dn = Typography.Safe(Display(it)); int lw = LabelWidth(it);
+            float ang = (float)(labelsLeft ? it.Angle : -it.Angle);
+            string key = dn + "|" + lw + "|" + ang + "|" + labelsLeft;
+            LabelSprite s = hot ? it.LabelHot : it.LabelNormal;
+            if (s != null && s.Key == key) return s;
+            if (s != null) s.Pix.Dispose();
+            var lr = new Rectangle(labelsLeft ? -lw : 0, -LabelH / 2, lw, LabelH); // around the pivot
+            var corners = new[] { new PointF(lr.Left, lr.Top), new PointF(lr.Right, lr.Top), new PointF(lr.Left, lr.Bottom), new PointF(lr.Right, lr.Bottom) };
+            using (var m = new Matrix()) { m.Rotate(ang); m.TransformPoints(corners); }
+            int x = (int)Math.Floor(corners.Min(c => c.X)) - 2, y = (int)Math.Floor(corners.Min(c => c.Y)) - 2;
+            s = new LabelSprite { X = x, Y = y, Key = key, Pix = new Surface((int)Math.Ceiling(corners.Max(c => c.X)) + 2 - x, (int)Math.Ceiling(corners.Max(c => c.Y)) + 2 - y) };
+            using (Graphics g = s.Pix.Begin())
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                g.TranslateTransform(-x, -y); g.RotateTransform(ang);
+                using (GraphicsPath gp = Layered.RoundedRect(lr, LabelH / 2f))
+                using (var b = new SolidBrush(Color.FromArgb(hot ? 215 : 190, hot ? 52 : 30, hot ? 52 : 30, hot ? 58 : 34)))
+                using (var rim = new Pen(Color.FromArgb(55, 255, 255, 255), 1f))
+                { g.FillPath(b, gp); g.DrawPath(rim, gp); }
+                using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252)))
+                using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center, Trimming = StringTrimming.None, FormatFlags = StringFormatFlags.NoWrap })
+                    g.DrawString(dn, Typography.FontFor(font, dn), tb, lr, fmt);
+            }
+            if (hot) it.LabelHot = s; else it.LabelNormal = s;
+            return s;
+        }
+
+        // Rendered before the animation clock starts, so no frame of the fan-out pays for text.
+        void PrepareLabels() { if (style != "grid") foreach (FanItem it in items) Sprite(it, false); }
+
+        // The items outlive the window (folder cache), their GDI surfaces must not.
+        void FreeSprites()
+        {
+            foreach (FanItem it in items)
+            {
+                if (it.LabelNormal != null) { it.LabelNormal.Pix.Dispose(); it.LabelNormal = null; }
+                if (it.LabelHot != null) { it.LabelHot.Pix.Dispose(); it.LabelHot = null; }
+            }
+        }
+
         Rectangle HitRect(int i)
         {
             Rectangle r = items[i].Rect;
@@ -534,10 +600,16 @@ namespace MacDock
         long t0, drawN; double drawSum, drawMax;
         static readonly bool Dbg = File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fan.debug"));
         static void Log(string s) { if (!Dbg) return; try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fan.log"), DateTime.Now.ToString("HH:mm:ss.fff") + " " + s + Environment.NewLine); } catch { } }
+        // The compositor draws the fan (FanGpu.cs); this window is then only the click mask. The processor path stays as the fallback.
         void Draw()
         { Program.Mark = "fan-draw";
             if (!IsHandleCreated) return;
             dirty = false; long dt0 = clk.ElapsedTicks;
+            if (gpu != null)
+            {
+                try { SyncGpu(); Program.Mark = "fan-idle"; return; }
+                catch (Exception ex) { FanGpu.Fail(ex); gpu.Release(); gpu = null; }
+            }
             if (surface == null) surface = new Surface(Width, Height);
             using (Graphics g = surface.Begin())
             {
@@ -585,7 +657,7 @@ namespace MacDock
                         using (var ia = new System.Drawing.Imaging.ImageAttributes())
                         {
                             var cm = new System.Drawing.Imaging.ColorMatrix { Matrix33 = alpha / 255f };
-                            ia.SetColorMatrix(cm);
+                            if (alpha < 255) ia.SetColorMatrix(cm); // the colour matrix costs time; opaque needs none
                             if (it.Thumb != null)
                             {
                                 float rad = Math.Max(3f, 0.1f * Math.Max(dst.Width, dst.Height));
@@ -625,21 +697,9 @@ namespace MacDock
                         int la = (int)(255 * Math.Min(1, (pr - 0.55) / 0.45));
                         Rectangle lr = labelsLeft ? new Rectangle(r.Left - lw - 14, r.Top + (r.Height - LabelH) / 2 - LabelLift(i), lw, LabelH)
                                                   : new Rectangle(r.Right + 10, r.Top + (r.Height - LabelH) / 2 - LabelLift(i), lw, LabelH);
-                        // Rotate about the label's end next to the icon, so each label leans along the arc.
-                        var saved = g.Save();
-                        if (it.Angle != 0)
-                        {
-                            float px = labelsLeft ? lr.Right : lr.Left, py = lr.Top + lr.Height / 2f;
-                            g.TranslateTransform(px, py); g.RotateTransform((float)(labelsLeft ? it.Angle : -it.Angle)); g.TranslateTransform(-px, -py);
-                            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-                        }
-                        using (GraphicsPath gp = Layered.RoundedRect(lr, LabelH / 2f))
-                        using (var b = new SolidBrush(Color.FromArgb(hot ? la * 215 / 255 : la * 190 / 255, hot ? 52 : 30, hot ? 52 : 30, hot ? 58 : 34)))
-                        using (var rim = new Pen(Color.FromArgb(la * 55 / 255, 255, 255, 255), 1f))
-                            { g.FillPath(b, gp); g.DrawPath(rim, gp); }
-                        using (var tb = new SolidBrush(Color.FromArgb(la, 250, 250, 252)))
-                            { string dn = Typography.Safe(Display(it)); g.DrawString(dn, Typography.FontFor(font, dn), tb, lr, fmt); }
-                        g.Restore(saved);
+                        // Lean along the arc, turning about the label's end next to the icon.
+                        LabelSprite sp = Sprite(it, hot);
+                        sp.Pix.BlendOnto(surface, g, (labelsLeft ? lr.Right : lr.Left) + sp.X, lr.Top + LabelH / 2 + sp.Y, (byte)la);
                     }
                 }
                 if (!moreRect.IsEmpty && items.Count > 0)
@@ -723,9 +783,21 @@ namespace MacDock
         {
             if (disposing)
             {
-                timer.Dispose(); if (surface != null) surface.Dispose();
+                timer.Dispose(); if (surface != null) surface.Dispose(); FreeSprites(); if (gpu != null) { gpu.Release(); gpu = null; }
             }
             base.Dispose(disposing);
+        }
+    }
+
+    sealed partial class Surface
+    {
+
+        // Composites this surface onto another at 1:1 with an overall alpha. g draws on the target and is flushed first.
+        public void BlendOnto(Surface target, Graphics g, int x, int y, byte alpha)
+        {
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+            AlphaBlend(target.memDc, x, y, Width, Height, memDc, 0, 0, Width, Height, new NativeMethods.BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = alpha, AlphaFormat = 1 });
+            GdiFlush();
         }
     }
 }

@@ -16,8 +16,17 @@ namespace MacDock
         static int wanted = -1;
         static bool running;
 
-        // Current panel brightness 0..100, or -1 when Windows exposes no adjustable display (most desktop monitors).
+        // Main brightness 0..100: the built-in panel, else the first DDC/CI monitor, else -1. Background callers only.
         public static int Get()
+        {
+            int panel = GetInternal();
+            return panel >= 0 ? panel : Displays.MainExternal();
+        }
+
+        public static void SetLatest(int percent) { Displays.SetMain(percent); }
+
+        // Built-in panel brightness, or -1 when Windows exposes none (most desktop monitors).
+        public static int GetInternal()
         {
             try
             {
@@ -41,7 +50,7 @@ namespace MacDock
         }
 
         // Drags arrive faster than WMI answers, so only the newest value is kept and sent.
-        public static void SetLatest(int percent)
+        public static void SetInternal(int percent)
         {
             lock (gate)
             {
@@ -297,14 +306,12 @@ namespace MacDock
                     k.SetValue("AppsUseLightTheme", on ? 0 : 1, RegistryValueKind.DWord);
                     k.SetValue("SystemUsesLightTheme", on ? 0 : 1, RegistryValueKind.DWord);
                 }
-                Theme.Light = !on;
+                // The dock switches first (cross-faded), then other apps are told.
+                Form dock = DockForm.Instance;
+                if (dock != null && dock.IsHandleCreated) dock.BeginInvoke(new Action(() => ThemeFade.Switch(!on)));
+                else Theme.Light = !on;
                 UIntPtr ignored;
                 SendMessageTimeout((IntPtr)0xffff, 0x001A, UIntPtr.Zero, "ImmersiveColorSet", 0x0002, 1000, out ignored);
-
-                // Reload the dock and Mission Control icons so any icons\dark\ variants swap in (or back out).
-                Form dock = DockForm.Instance;
-                if (dock != null && dock.IsHandleCreated)
-                    dock.BeginInvoke(new Action(() => { IconPack.Reset(); MissionControl.ResetIcons(); DockForm.Instance.RefreshIcons(); }));
             }
             catch { }
         }

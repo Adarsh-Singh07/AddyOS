@@ -24,7 +24,7 @@ namespace MacDock
         {
             try
             {
-                if (timer == null) { timer = new Timer(); timer.Tick += (s, e) => { timer.Stop(); Now(true); }; }
+                if (timer == null) { timer = new Timer(); timer.Tick += (s, e) => { timer.Stop(); if (PopAnim.Busy) { timer.Interval = 600; timer.Start(); } else Now(true); }; }
                 timer.Stop(); timer.Interval = Math.Max(50, ms); timer.Start();
             }
             catch { }

@@ -49,7 +49,6 @@ namespace MacDock
             {
                 try
                 {
-                    HookStart();
                     timer = new Timer { Interval = 350 };
                     timer.Tick += delegate { try { Tick(); } catch { } };
                     timer.Start();
@@ -60,44 +59,8 @@ namespace MacDock
             worker.IsBackground = true; worker.Name = "DockClamp"; worker.Start();
         }
 
-        // Mid-drag clamp: a location-change hook fires for every move step, so a window can't be dragged over the top bar at all.
-        delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObj, int idChild, uint thread, uint time);
-        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc cb, uint pid, uint tid, uint flags);
-        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
-        static WinEventProc hookProc;
-        static bool clamping;
-
-        static void HookStart()
-        {
-            if (hookProc != null) return;
-            hookProc = OnMove;
-            SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, hookProc, 0, 0, 0x0000 | 0x0002); // EVENT_OBJECT_LOCATIONCHANGE, OUTOFCONTEXT | SKIPOWNPROCESS
-        }
-
-        static void OnMove(IntPtr hook, uint ev, IntPtr h, int idObj, int idChild, uint thread, uint time)
-        {
-            if (idObj != 0 || BarBottom == 0 || clamping || h == IntPtr.Zero) return;
-            try
-            {
-                clamping = true;
-                if (GetAncestor(h, 2) != h || !IsWindowVisible(h) || IsIconic(h) || IsZoomed(h)) return;
-                int ex = GetWindowLong(h, -20), st = GetWindowLong(h, -16);
-                if ((ex & 0x80) != 0 && (ex & 0x40000) == 0) return;
-                if ((ex & 0x8) != 0) return; // topmost popups/toasts
-                if ((st & 0x00C00000) == 0 && (st & 0x00040000) == 0) return;
-                Win32.RECT w, vis;
-                if (!GetWindowRect(h, out w)) return;
-                if (DwmGetWindowAttribute(h, 9, out vis, 16) != 0) vis = w;
-                if (!Monitor.Contains((vis.Left + vis.Right) / 2, vis.Top + 10) && vis.Top >= BarBottom) return;
-                if (vis.Top >= BarBottom || vis.Bottom <= BarBottom + 40) return;
-                var cls = new StringBuilder(64); GetClassName(h, cls, 64);
-                string c = cls.ToString();
-                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return;
-                SetWindowPos(h, IntPtr.Zero, w.Left, w.Top + (BarBottom - vis.Top), 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x4000);
-            }
-            catch { }
-            finally { clamping = false; }
-        }
+        // No mid-drag clamp: moving a window while Windows is dragging it makes it jump between the two positions on every
+        // mouse step (flashing during drag-to-top snap). Tick slides it below the bar once the button is up.
 
         static void Tick()
         {

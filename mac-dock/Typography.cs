@@ -3,8 +3,8 @@
 // Apple's SF Pro is licensed for designing and building software for Apple platforms only, so it is not
 // bundled or used here. The default is Inter (open source, SIL OFL, built to be a close SF Pro relative).
 // Inter's .ttf files are loaded from a "fonts" folder next to MacDock.exe (no install needed); if that folder
-// is missing the installed Inter is used, then Segoe UI Variable, which ships with Windows 11. To use another font, add this line to
-// dock.txt:   @font = Font Name
+// is missing the installed Inter is used, then Segoe UI Variable, which ships with Windows 11. The user's own choice
+// (Settings > Appearance > Font) comes from Fonts.cs.
 
 using System;
 using System.Collections.Generic;
@@ -63,21 +63,59 @@ namespace MacDock
         public static void Configure(string configPath)
         {
             LoadBundled(); Program.T("typo-bundled");
-            string wanted = null;
-            try
+            string wanted = SetCfg.Get("font");
+            scale = AppFont.ReadScale();
+            Program.T("typo-read");
+            // No choice: SF Pro if the user installed it, else the bundled Inter.
+            string chosen = null, display = null;
+            if (!string.IsNullOrEmpty(wanted)) { chosen = LoadChosen(wanted); display = chosen; }
+            else
             {
-                foreach (string raw in File.ReadAllLines(configPath))
-                {
-                    string line = raw.Trim();
-                    if (!line.StartsWith("@font", StringComparison.OrdinalIgnoreCase)) continue;
-                    int eq = line.IndexOf('=');
-                    wanted = (eq > 0 ? line.Substring(eq + 1) : line.Substring(5)).Trim();
-                }
+                chosen = LoadChosen("SF Pro Text") ?? LoadChosen("SF Pro");
+                if (chosen != null) display = LoadChosen("SF Pro Display");
             }
-            catch { }
+            family = chosen ?? Pick(wanted, Preferred); Program.T("typo-pick");
+            displayFamily = display ?? (chosen != null || !string.IsNullOrEmpty(wanted) ? family : Pick(null, PreferredDisplay));
+        }
 
-            Program.T("typo-read"); family = Pick(wanted, Preferred); Program.T("typo-pick");
-            displayFamily = string.IsNullOrEmpty(wanted) ? Pick(null, PreferredDisplay) : family;
+        static float scale = 1f; // the user's text size
+
+        // Loads an installed or imported family from its files. Returns the family name to use, or null (then the fallbacks apply).
+        static string LoadChosen(string wanted)
+        {
+            if (bundled.Contains(wanted)) return wanted;
+            string result = null;
+            foreach (var face in AppFont.Faces(wanted))
+            {
+                try
+                {
+                    AddFontResourceEx(face.File, FR_PRIVATE, IntPtr.Zero); // for GDI text (TextRenderer, glyph checks)
+                    var pc = new PrivateFontCollection();
+                    pc.AddFontFile(face.File);
+                    privateList.Add(pc);
+                    foreach (FontFamily ff in pc.Families)
+                    {
+                        bool bold = face.Bold && ff.IsStyleAvailable(FontStyle.Bold);
+                        string key = ff.Name + (bold ? "|Bold" : "|Regular");
+                        if (!privateMap.ContainsKey(key) && (bold || ff.IsStyleAvailable(FontStyle.Regular))) privateMap[key] = ff;
+                        if (privateMap.ContainsKey(ff.Name + "|Regular")) bundled.Add(ff.Name);
+                        if (string.Equals(ff.Name, wanted, StringComparison.OrdinalIgnoreCase) && bundled.Contains(ff.Name)) result = ff.Name;
+                    }
+                    if (result == null && bundled.Contains(pc.Families[0].Name)) result = pc.Families[0].Name;
+                }
+                catch { }
+            }
+            return result;
+        }
+
+        // UI text sized in pixels (dock widgets): the chosen family, or Segoe UI for text it cannot draw. The caller disposes it.
+        public static Font Pixel(float px, FontStyle style, string text)
+        {
+            if (family == null) Configure(null);
+            FontFamily ff;
+            if (!privateMap.TryGetValue(family + "|Regular", out ff)) ff = SystemFamily(family);
+            if ((!string.IsNullOrEmpty(text) && !Covers(ff.Name, text)) || !ff.IsStyleAvailable(style)) ff = SystemFamily("Segoe UI");
+            return new Font(ff, px, style, GraphicsUnit.Pixel);
         }
 
         // ---- Fast font lookups. GDI+ resolves a family *by name* by walking every installed font; with thousands of user fonts that took
@@ -301,7 +339,9 @@ namespace MacDock
                 }
                 FontFamily priv = null;
                 if (privateFonts && (bundled.Contains(name) || !SystemHas(name))) privateMap.TryGetValue(name + "|" + (style == FontStyle.Bold ? "Bold" : "Regular"), out priv);
-                font = priv != null ? new Font(priv, points, style, GraphicsUnit.Point) : new Font(SystemFamily(name), points, style, GraphicsUnit.Point);
+                if (priv == null && style == FontStyle.Bold && bundled.Contains(name)) privateMap.TryGetValue(name + "|Regular", out priv); // no bold file: GDI+ emboldens
+                try { font = priv != null ? new Font(priv, points * scale, style, GraphicsUnit.Point) : new Font(SystemFamily(name), points * scale, style, GraphicsUnit.Point); }
+                catch { font = new Font(SystemFamily("Segoe UI"), points * scale, FontStyle.Regular, GraphicsUnit.Point); }
                 cache[key] = font;
                 return font;
             }

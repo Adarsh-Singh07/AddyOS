@@ -1,12 +1,8 @@
-// Multi-finger touchpad gestures for Mission Control, read straight from a Windows Precision Touchpad.
+// Reads a Windows Precision Touchpad's raw HID reports (every finger's position) on a background thread and hands
+// complete frames to GestureRecognizer. Raw input only: no keyboard or mouse hooks, and other apps still get the touchpad.
 //
-// Windows only exposes 3- and 4-finger gestures through its own settings, so the raw HID reports are read
-// instead: the touchpad reports every finger's position, and a swipe of 4 or 5 fingers is recognised here.
-// Swipe up opens Mission Control (and from there All Apps); swipe down closes it.
-//
-// Windows may also react to a 4-finger swipe on its own (Task View). To avoid both reacting, set
-// Settings > Bluetooth & devices > Touchpad > Four-finger gestures to "Nothing". Five-finger swipes are
-// never used by Windows, so they work either way.
+// Windows also reacts to 3- and 4-finger gestures unless they are set to "Nothing" in
+// Settings > Bluetooth & devices > Touchpad; MacDock never changes those settings.
 
 using System;
 using System.Collections.Generic;
@@ -16,26 +12,26 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    sealed class TouchpadGestures : NativeWindow, IDisposable
+    sealed class TouchpadReader : NativeWindow
     {
         const int WM_INPUT = 0xFF;
-        const uint RID_INPUT = 0x10000003, RIDI_PREPARSEDDATA = 0x20000005;
+        const uint RID_INPUT = 0x10000003, RIDI_PREPARSEDDATA = 0x20000005, RIDI_DEVICEINFO = 0x2000000b;
         const uint RIDEV_INPUTSINK = 0x100;
         const uint RIM_TYPEHID = 2;
         const uint HIDP_STATUS_SUCCESS = 0x110000;
         const ushort PageDigitizer = 0x0D, PageDesktop = 0x01;
         const ushort UsageTouchPad = 0x05, UsageContactCount = 0x54, UsageContactId = 0x51, UsageTipSwitch = 0x42;
         const ushort UsageX = 0x30, UsageY = 0x31;
-
-        // How far the fingers must travel, as a fraction of the pad's height, and how vertical the swipe must be.
-        const double SwipeDistance = 0.22, VerticalBias = 1.4;
-        const int MinFingers = 4;
+        const ushort PageButton = 0x09;
 
         [StructLayout(LayoutKind.Sequential)]
         struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
 
         [StructLayout(LayoutKind.Sequential)]
         struct RAWINPUTHEADER { public uint Type, Size; public IntPtr Device; public IntPtr WParam; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RAWINPUTDEVICELIST { public IntPtr Device; public uint Type; }
 
         [StructLayout(LayoutKind.Sequential)]
         struct HIDP_CAPS
@@ -67,6 +63,8 @@ namespace MacDock
         static extern uint GetRawInputData(IntPtr rawInput, uint command, IntPtr data, ref uint size, uint headerSize);
         [DllImport("user32.dll")]
         static extern uint GetRawInputDeviceInfo(IntPtr device, uint command, IntPtr data, ref uint size);
+        [DllImport("user32.dll")]
+        static extern uint GetRawInputDeviceList([In, Out] RAWINPUTDEVICELIST[] list, ref uint count, uint size);
         [DllImport("hid.dll")]
         static extern int HidP_GetCaps(IntPtr preparsed, out HIDP_CAPS caps);
         [DllImport("hid.dll")]
@@ -80,39 +78,78 @@ namespace MacDock
         {
             public bool IsTouchpad;
             public IntPtr Preparsed;
-            public ushort ReportLength;
             public List<ushort> Fingers = new List<ushort>(); // link collection of each finger slot
             public int XMin, XMax = 1, YMin, YMax = 1;
+            public double Aspect = 1.5; // width over height, from the physical size
+            public int Pending;         // contacts still to come for this frame
+            public readonly List<Finger> Frame = new List<Finger>();
         }
 
-        public event Action SwipeUp, SwipeDown;
-
         readonly Dictionary<IntPtr, Pad> pads = new Dictionary<IntPtr, Pad>();
-        readonly Dictionary<uint, double[]> contacts = new Dictionary<uint, double[]>(); // id -> normalized x, y
+        readonly GestureRecognizer recognizer;
+        readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+        readonly ThreeFingerDrag drag;
+        readonly Action configure;
+        System.Threading.Timer failsafe;
 
-        bool active, fired;
-        double startX, startY;
-        DateTime lastReport = DateTime.MinValue;
-        bool registered;
+        // Starts the reader on its own thread. The recogniser's events arrive on that thread.
+        public static void Start(GestureRecognizer recognizer, ThreeFingerDrag drag, Action configure)
+        {
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var reader = new TouchpadReader(recognizer, drag, configure);
+                    // On the thread pool, so a stuck touchpad thread cannot keep the mouse button down.
+                    reader.failsafe = new System.Threading.Timer(_ => { try { drag.Check(reader.watch.Elapsed.TotalSeconds); } catch (Exception ex) { Program.Log(ex); } }, null, 200, 200);
+                    var idle = new Timer { Interval = 100 };
+                    idle.Tick += (s, e) => { try { recognizer.Tick(reader.watch.Elapsed.TotalSeconds); } catch (Exception ex) { Program.Log(ex); } };
+                    idle.Start();
+                    Application.Run();
+                }
+                catch (Exception ex) { Program.Log(ex); }
+            }) { IsBackground = true, Name = "Touchpad gestures" };
+            thread.Priority = System.Threading.ThreadPriority.AboveNormal;
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+        }
 
-        public bool IsAvailable { get { return registered; } }
+        TouchpadReader(GestureRecognizer r, ThreeFingerDrag d, Action c)
+        {
+            recognizer = r; drag = d; configure = c;
+            CreateHandle(new CreateParams { ClassName = "Message", Parent = (IntPtr)(-3) }); // message-only window
+            var device = new RAWINPUTDEVICE { UsagePage = PageDigitizer, Usage = UsageTouchPad, Flags = RIDEV_INPUTSINK, Target = Handle };
+            if (!RegisterRawInputDevices(new[] { device }, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE))))
+                Program.Log("Touchpad raw input registration failed, error " + Marshal.GetLastWin32Error());
+        }
 
-        public TouchpadGestures()
+        // Whether Windows reports a precision touchpad (HID usage page 0x0D, usage 0x05).
+        public static bool Present()
         {
             try
             {
-                CreateHandle(new CreateParams { ClassName = "Message", Parent = (IntPtr)(-3) }); // message-only window
-                var device = new RAWINPUTDEVICE { UsagePage = PageDigitizer, Usage = UsageTouchPad, Flags = RIDEV_INPUTSINK, Target = Handle };
-                registered = RegisterRawInputDevices(new[] { device }, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+                uint count = 0, each = (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICELIST));
+                GetRawInputDeviceList(null, ref count, each);
+                var list = new RAWINPUTDEVICELIST[count];
+                uint got = GetRawInputDeviceList(list, ref count, each);
+                if (got == uint.MaxValue) return false;
+                foreach (RAWINPUTDEVICELIST d in list.Take((int)got))
+                {
+                    if (d.Type != RIM_TYPEHID) continue;
+                    uint size = 32;
+                    IntPtr info = Marshal.AllocHGlobal(32);
+                    try
+                    {
+                        // RID_DEVICE_INFO for HID: size, type, vendor, product, version, usage page, usage.
+                        Marshal.WriteInt32(info, 32);
+                        if (GetRawInputDeviceInfo(d.Device, RIDI_DEVICEINFO, info, ref size) != uint.MaxValue
+                            && (ushort)Marshal.ReadInt16(info, 20) == PageDigitizer && (ushort)Marshal.ReadInt16(info, 22) == UsageTouchPad) return true;
+                    }
+                    finally { Marshal.FreeHGlobal(info); }
+                }
             }
             catch (Exception ex) { Program.Log(ex); }
-        }
-
-        public void Dispose()
-        {
-            foreach (Pad p in pads.Values) if (p.Preparsed != IntPtr.Zero) Marshal.FreeHGlobal(p.Preparsed);
-            pads.Clear();
-            if (Handle != IntPtr.Zero) DestroyHandle();
+            return false;
         }
 
         protected override void WndProc(ref Message m)
@@ -182,6 +219,7 @@ namespace MacDock
             var valueCaps = new HIDP_VALUE_CAPS[count];
             if (HidP_GetValueCaps(0, valueCaps, ref count, pad.Preparsed) != (int)HIDP_STATUS_SUCCESS) return pad;
 
+            double physW = 0, physH = 0;
             foreach (HIDP_VALUE_CAPS v in valueCaps.Take(count))
             {
                 if (v.UsagePage != PageDesktop || v.IsRange != 0) continue;
@@ -189,34 +227,35 @@ namespace MacDock
                 {
                     if (!pad.Fingers.Contains(v.LinkCollection)) pad.Fingers.Add(v.LinkCollection);
                     pad.XMin = v.LogicalMin; pad.XMax = Math.Max(v.LogicalMax, v.LogicalMin + 1);
+                    if (v.PhysicalMax > v.PhysicalMin) physW = v.PhysicalMax - v.PhysicalMin;
                 }
                 else if (v.UsageMin == UsageY)
                 {
                     pad.YMin = v.LogicalMin; pad.YMax = Math.Max(v.LogicalMax, v.LogicalMin + 1);
+                    if (v.PhysicalMax > v.PhysicalMin) physH = v.PhysicalMax - v.PhysicalMin;
                 }
             }
+            double aspect = physW > 0 && physH > 0 ? physW / physH : (pad.XMax - pad.XMin) / (double)(pad.YMax - pad.YMin);
+            if (aspect > 0.8 && aspect < 3) pad.Aspect = aspect;
 
-            pad.ReportLength = caps.InputReportByteLength;
             pad.IsTouchpad = pad.Fingers.Count > 0;
             if (pad.IsTouchpad)
-                Program.Log("Touchpad found: " + pad.Fingers.Count + " finger slots per report. 4- and 5-finger swipes are active.");
+                Program.Log("Touchpad found: " + pad.Fingers.Count + " finger slots per report, aspect " + pad.Aspect.ToString("0.00"));
             return pad;
         }
 
         void ProcessReport(Pad pad, byte[] report)
         {
-            if (lastReport != DateTime.MinValue && (DateTime.Now - lastReport).TotalMilliseconds > 800) ResetGesture();
-            lastReport = DateTime.Now;
-
+            // A frame may span several reports: only its first carries the contact count (hybrid mode).
             uint reported;
-            int declared = HidP_GetUsageValue(0, PageDigitizer, 0, UsageContactCount, out reported, pad.Preparsed, report, (uint)report.Length) == (int)HIDP_STATUS_SUCCESS
-                ? (int)reported : -1;
-            // Some pads (like this one) send one finger per report; only the first report of a frame carries the
-            // contact count, so a count of 0 does NOT mean "no fingers". Lifted fingers are removed through their
-            // tip switch below, and a stalled pad is reset by the timeout at the top.
+            if (HidP_GetUsageValue(0, PageDigitizer, 0, UsageContactCount, out reported, pad.Preparsed, report, (uint)report.Length) != (int)HIDP_STATUS_SUCCESS) return;
+            if (reported > 0) { pad.Pending = (int)Math.Min(reported, 10u); pad.Frame.Clear(); }
+            else if (pad.Pending <= 0) return;
 
             foreach (ushort link in pad.Fingers)
             {
+                if (pad.Pending <= 0) break;
+                pad.Pending--;
                 uint rawX, rawY, id;
                 if (HidP_GetUsageValue(0, PageDesktop, link, UsageX, out rawX, pad.Preparsed, report, (uint)report.Length) != (int)HIDP_STATUS_SUCCESS) continue;
                 if (HidP_GetUsageValue(0, PageDesktop, link, UsageY, out rawY, pad.Preparsed, report, (uint)report.Length) != (int)HIDP_STATUS_SUCCESS) continue;
@@ -229,56 +268,19 @@ namespace MacDock
                     && pressed.Take((int)pressedCount).Contains(UsageTipSwitch);
 
                 if (tip)
-                {
-                    contacts[id] = new[]
-                    {
-                        (rawX - pad.XMin) / (double)(pad.XMax - pad.XMin),
-                        (rawY - pad.YMin) / (double)(pad.YMax - pad.YMin)
-                    };
-                }
-                else contacts.Remove(id);
+                    pad.Frame.Add(new Finger((int)id,
+                        (rawX - pad.XMin) / (double)(pad.XMax - pad.XMin) * pad.Aspect,
+                        (rawY - pad.YMin) / (double)(pad.YMax - pad.YMin)));
             }
 
-            Evaluate(Math.Max(contacts.Count, declared));
-        }
-
-        // ---------- gesture ----------
-
-        void ResetGesture()
-        {
-            contacts.Clear();
-            active = false;
-            fired = false;
-        }
-
-        void Evaluate(int fingers)
-        {
-            if (fingers < 3)
-            {
-                active = false;
-                fired = false;
-                return;
-            }
-            if (fingers < MinFingers || contacts.Count == 0) return;
-
-            double cx = contacts.Values.Average(c => c[0]), cy = contacts.Values.Average(c => c[1]);
-            if (!active)
-            {
-                active = true;
-                fired = false;
-                startX = cx;
-                startY = cy;
-                return;
-            }
-            if (fired) return;
-
-            double dx = cx - startX, dy = cy - startY;
-            if (Math.Abs(dy) >= SwipeDistance && Math.Abs(dy) > VerticalBias * Math.Abs(dx))
-            {
-                fired = true;
-                if (dy < 0) { if (SwipeUp != null) SwipeUp(); }  // the pad's Y axis grows downward
-                else if (SwipeDown != null) SwipeDown();
-            }
+            if (pad.Pending > 0) return;
+            configure();
+            var buttons = new ushort[8];
+            uint held = (uint)buttons.Length;
+            bool clicked = HidP_GetUsages(0, PageButton, 0, buttons, ref held, pad.Preparsed, report, (uint)report.Length) == (int)HIDP_STATUS_SUCCESS && held > 0;
+            if (clicked) drag.Release();
+            else if (drag.Enabled) drag.Frame(pad.Frame, watch.Elapsed.TotalSeconds);
+            recognizer.Frame(pad.Frame, pad.Aspect, watch.Elapsed.TotalSeconds);
         }
     }
 }
