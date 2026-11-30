@@ -18,7 +18,7 @@ MacDock 3.2.0: over 40 desktop widgets, a StandBy screensaver, wallpapers, a Sir
 ![Desktop widgets](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/widgets.png)
 
 ## Wallpapers
-![Wallpapers](https://raw.githubusercontent.com/gadgetcue/MacDock/8c549647b96bfead30ccabf1aa8a8dada538d4ea/screenshots/v3.2/mockups/wallpapers.png)
+![Wallpapers](https://raw.githubusercontent.com/gadgetcue/MacDock/ce795899b96963dd8bb8db74ba3decf2226b62fc/screenshots/v3.2/mockups/wallpapers.png)
 
 # Changes since v3.1
 ### Desktop widgets
