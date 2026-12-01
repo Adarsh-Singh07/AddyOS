@@ -205,6 +205,7 @@ namespace MacDock
         {
             var o = overlay;
             if (o == null) return;
+            if (!winHeld && backAt == 0 && letGo == 0 && !SetCfg.GetBool("genie", true)) return; // effect off: no key is asked about
             bool win = Down(0x5B) || Down(0x5C);
             if (win && !winHeld) winSince = Environment.TickCount;
             // Windows can report a Win key that was let go on the lock screen as still down: not held for ever.
@@ -221,7 +222,8 @@ namespace MacDock
             // A window closed under the stand-in shows Windows' grey placeholder for a frame, and news of the close comes too
             // late to prevent it. A close by keyboard (Ctrl+W, Alt+F4, Esc) begins with one of these keys: the stand-in goes
             // as soon as it is down, and comes back (if the window is still there) once the key has been let go for a moment.
-            if (CloseKeys()) { o.Unhover(); backAt = Environment.TickCount + 600; }
+            // Ctrl, Alt and Esc are only asked about while there is a stand-in to take away.
+            if (o.Hovering && CloseKeys()) { o.Unhover(); backAt = Environment.TickCount + 600; }
             else if (backAt != 0 && unchecked(Environment.TickCount - backAt) >= 0) { backAt = 0; PointerMoved(); }
         }
 
@@ -953,6 +955,7 @@ namespace MacDock
         [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
 
         public bool Showing(IntPtr hwnd) { return hovering && armed == hwnd; }
+        public bool Hovering { get { return hovering; } }
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
 
         public void Hover(IntPtr hwnd)
@@ -1163,8 +1166,7 @@ namespace MacDock
         }
 
         // ---- maximize / restore of the Settings window (see Genie.Zoom): phases 10 still picture shown, 11 window changing,
-        // 12 picture moving, 13 real window back under the picture
-        const double ZoomMs = 260;
+        // then removed in one step
         Action zoomChange;
         Rectangle zoomFrom;
         volatile bool zoomChanged;
@@ -1213,19 +1215,15 @@ namespace MacDock
                 if (!zoomChanged) return;
                 if (!Genie.VisibleRect(source, out to)) { Cancel(); return; }
                 to = Rectangle.Intersect(to, screen);
-                gpu.Move(zoomFrom, to, ZoomMs);
-                Program.Log(string.Format("GENIE zoom {0}x{1} to {2}x{3}, window ready after {4} ms", zoomFrom.Width, zoomFrom.Height, to.Width, to.Height, clock.ElapsedMilliseconds));
-                clock.Restart();
-                phase = 12;
-            }
-            else if (phase == 12)
-            {
-                if (clock.ElapsedMilliseconds < ZoomMs + 15) return;
+                // No animation of the picture: stretching it to the new shape distorts everything in it, and fading it
+                // over the new layout shows two windows at once. It covers the change, then gives way in one step.
                 SetShown(source, true);
-                clock.Restart();
-                phase = 13;
+                var form = Control.FromHandle(source) as SettingsForm;
+                if (form != null) form.BeginInvoke(new Action(form.ZoomDone));
+                DwmFlush(); // the real window is on screen under the picture
+                Program.Log(string.Format("GENIE zoom {0}x{1} to {2}x{3}, window ready after {4} ms", zoomFrom.Width, zoomFrom.Height, to.Width, to.Height, clock.ElapsedMilliseconds));
+                Cancel();
             }
-            else if (clock.ElapsedMilliseconds >= 30) { DwmFlush(); Cancel(); } // the real window has been on screen under the picture
         }
 
         // Starts the minimize effect. False when it cannot be done (the window then just minimizes).

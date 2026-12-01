@@ -252,18 +252,6 @@ namespace MacDock
             }
         }
 
-        static void ScreenTimeTile(Graphics g, RectangleF r, int size)
-        {
-            ScreenPeriod p = ScreenUse.Read(false);
-            Header(g, "Screen Time", Purple, r.Width);
-            T(g, ScreenUse.Span(p.Total), 30, false, Ink, 15, 32, 150, 38);
-            if (!ScreenUse.Enabled) { T(g, "Counting is off", 12, false, Dim, 16, 74, 136, 18); return; }
-            if (size == 0) { AppRows(g, p, 16, 76, 132, 3, 26); return; }
-            if (size == 1) { Bars(g, p.Bars, new RectangleF(16, 82, 110, 64), Blue); AppRows(g, p, 142, 20, 188, 4, 32); return; }
-            Bars(g, p.Bars, new RectangleF(16, 78, 312, 80), Blue);
-            AppRows(g, p, 18, 172, 308, 5, 32);
-        }
-
         const int ScreenGoal = 6 * 3600, HourGoal = 8, DoneGoal = 3;
         static void ActivityNumbers(out int screen, out int hours, out int done)
         {
@@ -453,24 +441,54 @@ namespace MacDock
 
         // ---------- stickies ----------
 
-        public static readonly Color[] Papers = { Color.FromArgb(255, 232, 110), Color.FromArgb(255, 184, 208), Color.FromArgb(180, 236, 160), Color.FromArgb(172, 214, 255), Color.FromArgb(218, 196, 255) };
+        // The first five keep their places: notes saved earlier name their paper by number.
+        public static readonly Color[] Papers = { Color.FromArgb(255, 232, 110), Color.FromArgb(255, 184, 208), Color.FromArgb(180, 236, 160), Color.FromArgb(172, 214, 255), Color.FromArgb(218, 196, 255),
+            Color.FromArgb(255, 196, 120), Color.FromArgb(255, 154, 142), Color.FromArgb(155, 232, 220), Color.FromArgb(232, 212, 176), Color.FromArgb(250, 250, 248), Color.FromArgb(206, 208, 214), Color.FromArgb(64, 66, 74) };
 
-        public static void StickyRead(DeskItem i, out int paper, out string text)
+        // Data is "paper|text", the paper a number or "#RRGGBB", and the text's formatting after U+0002 (StickyText.cs).
+        public static void StickyRead(DeskItem i, out string paper, out string text, out string format)
         {
             string d = i.Data ?? "";
-            paper = d.Length > 1 && d[1] == '|' ? Math.Max(0, Math.Min(Papers.Length - 1, d[0] - '0')) : 0;
-            text = d.Length > 1 && d[1] == '|' ? d.Substring(2) : "";
+            int bar = d.IndexOf('|');
+            bool ok = bar > 0 && bar <= 7;
+            paper = ok ? d.Substring(0, bar) : "0";
+            text = ok ? d.Substring(bar + 1) : "";
+            int mark = text.IndexOf('\u0002');
+            format = mark < 0 ? "" : text.Substring(mark + 1);
+            if (mark >= 0) text = text.Substring(0, mark);
         }
-        public static void StickyWrite(DeskItem i, int paper, string text) { i.Data = paper + "|" + text; DeskWidgets.Save(); }
+
+        public static void StickyStore(DeskItem i, string paper, string text, string format, bool save)
+        {
+            i.Data = paper + "|" + text + (format.Length > 0 ? "\u0002" + format : "");
+            if (save) DeskWidgets.Save();
+        }
+
+        public static Color PaperColor(string paper)
+        {
+            int n;
+            if (paper.Length == 7 && paper[0] == '#' && int.TryParse(paper.Substring(1), NumberStyles.HexNumber, Inv, out n)) return Color.FromArgb(unchecked((int)0xFF000000) | n);
+            return Papers[int.TryParse(paper, out n) && n >= 0 && n < Papers.Length ? n : 0];
+        }
 
         static void Stickies(Graphics g, DeskItem i, RectangleF r, List<KeyValuePair<RectangleF, Action>> hits)
         {
-            int paper; string text;
-            StickyRead(i, out paper, out text);
-            Fill(g, Papers[paper], r, Radius);
-            var ink = Color.FromArgb(40, 34, 10);
-            Para(g, text.Length == 0 ? "Click to write" : text, i.Size == 0 ? 14 : 16, text.Length == 0 ? Color.FromArgb(120, ink) : ink, new RectangleF(16, 16, r.Width - 30, r.Height - 28));
-            if (!DeskExpand.Enabled) Hit(hits, r, () => After(() => { string t = RenameBox.Show(text, "Sticky note"); if (t != null) StickyWrite(i, paper, t); }));
+            string paper, text, format;
+            StickyRead(i, out paper, out text, out format);
+            Color sheet = PaperColor(paper), ink = StickyEditor.InkFor(sheet);
+            Fill(g, sheet, r, Radius);
+            float px = i.Size == 0 ? 14 : 16;
+            var area = new RectangleF(r.Left + 16, r.Top + 16, r.Width - 30, r.Height - 28);
+            RichText doc = RichText.Load(text, format);
+            if (text.Length == 0 && doc.Paras[0] == 0) Para(g, "Click to write", px, Color.FromArgb(120, ink), area);
+            else new RichLayout(doc, px, area.Width).Draw(g, area.Location, new RectangleF(r.Left, r.Top + 10, r.Width, r.Height - 18), ink, 0, 0, -1);
+            if (!DeskExpand.Enabled) Hit(hits, r, () => After(() =>
+            {
+                string t = RenameBox.Show(text, "Sticky note");
+                if (t == null) return;
+                doc.SetPlain(t.Replace("\r", ""));
+                StickyStore(i, paper, doc.Text, doc.Format(), true);
+            }));
         }
 
         // ---------- timer and stopwatch ----------

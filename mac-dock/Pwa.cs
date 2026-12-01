@@ -284,7 +284,49 @@ namespace MacDock
         {
             string url;
             Bitmap icon = ShortcutIcon(name, host, out url);
-            return icon ?? (url != null ? SiteIcons.Get(url) : null);
+            if (icon == null) return url != null ? SiteIcons.Get(url) : null;
+            // Some browsers write a 256 px .ico that is only a stretched favicon: the site's own icon is sharper.
+            if (url == null || !IsSoft(icon)) return icon;
+            Bitmap site = SiteIcons.Get(url);
+            if (site == null || site.Width < 96 || IsSoft(site)) { if (site != null) site.Dispose(); return icon; }
+            icon.Dispose();
+            return DockForm.Tile(site);
+        }
+
+        // True for stretched small artwork: shrinking it to 48 px and back barely changes its edges.
+        // (Measured: stretched favicons score 10-13, real 256 px artwork 23 and up.)
+        static bool IsSoft(Bitmap src)
+        {
+            const int N = 256;
+            using (Bitmap full = Resample(src, N))
+            using (Bitmap small = Resample(full, 48))
+            using (Bitmap back = Resample(small, N))
+            {
+                long error = 0, edges = 0;
+                for (int y = 1; y < N; y++)
+                    for (int x = 1; x < N; x++)
+                    {
+                        Color p = full.GetPixel(x, y);
+                        if (Math.Max(Apart(p, full.GetPixel(x - 1, y)), Apart(p, full.GetPixel(x, y - 1))) <= 24) continue;
+                        edges++; error += Apart(p, back.GetPixel(x, y)) / 3;
+                    }
+                return edges > 0 && error < edges * 18;
+            }
+        }
+
+        static int Apart(Color a, Color b) { return Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B); }
+
+        static Bitmap Resample(Bitmap src, int n)
+        {
+            var dst = new Bitmap(n, n);
+            using (Graphics g = Graphics.FromImage(dst))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.Clear(Color.Gray);
+                g.DrawImage(src, 0, 0, n, n);
+            }
+            return dst;
         }
 
         // The .ico of the web app's shortcut; url is the "--app=" address of a matching shortcut that has none.
@@ -321,7 +363,7 @@ namespace MacDock
                         int comma = file.LastIndexOf(',');
                         if (comma > 0) file = file.Substring(0, comma);
                         Bitmap found = file.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && File.Exists(file) ? LoadIco(file) : null;
-                        if (found != null) return found;
+                        if (found != null) { url = appUrl ? AppUrl(args) : null; return found; }
                         if (appUrl && (byName || url == null)) url = AppUrl(args);
                     }
                 }

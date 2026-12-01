@@ -20,24 +20,27 @@ namespace MacDock
     public sealed class DeskItem
     {
         public string Id, Type, Screen;
+        public string Monitor;  // the monitor's own identity (DeskMonitors.cs)
         public int Size;        // 0 small, 1 medium, 2 large
         public int X, Y;        // 96-dpi units from the work area's top-left corner
         public string Data;     // the widget's own settings or text
         public List<DeskItem> Cards;  // a stack (Type "stack"): its widgets, and the one in front
         public int Front;
-        public bool Smart;
+        public bool Smart;     // Smart Rotate: moves on by itself through the day
+        public bool Suggest;   // Widget Suggestions: shows what you usually open at this time of day
         // What is on show: the widget itself, or the stack's front card.
         public DeskItem Face()
         {
             if (Cards == null || Cards.Count == 0) return this;
             Front = Math.Max(0, Math.Min(Cards.Count - 1, Front));
-            DeskItem c = Cards[Front]; c.Size = Size; c.Screen = Screen;
+            DeskItem c = Cards[Front]; c.Size = Size; c.Screen = Screen; c.Monitor = Monitor;
             return c;
         }
     }
 
     public sealed class DeskFile
     {
+        public Dictionary<string, int> Uses; // "time of day|widget" -> times opened, kept on this PC
         public bool ShowOnDesktop = true;
         public List<DeskItem> Widgets = new List<DeskItem>();
     }
@@ -70,7 +73,7 @@ namespace MacDock
         static readonly uint self = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
         static string FilePath { get { return Path.Combine(AppPaths.DataDir, "desktop-widgets.json"); } }
-        static string Scratch { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch"); } }
+        static string Scratch { get { return Path.Combine(AppPaths.TestProfile ?? AppDomain.CurrentDomain.BaseDirectory, "scratch"); } }
         public static bool ShowOnDesktop { get { return file != null && file.ShowOnDesktop; } }
 
         // After the dock is up; a failure here never reaches the dock.
@@ -92,6 +95,7 @@ namespace MacDock
             Load();
             if (first) Seed();
             screens = ScreenKey();
+            Arrange();
             foreach (DeskItem i in file.Widgets) Open(i, false);
             tick = new System.Windows.Forms.Timer { Interval = 250 };
             tick.Tick += (s, e) => { try { Tick(); } catch (Exception ex) { Program.Log("Desktop widgets: " + ex); } };
@@ -99,6 +103,22 @@ namespace MacDock
             foreground = (h, ev, w, o, c, t, ms) => { try { SettleAll(); } catch (Exception ex) { Program.Log(ex); } };
             SetWinEventHook(3, 3, IntPtr.Zero, foreground, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, out of context
             Program.Log("Desktop widgets: " + file.Widgets.Count + " shown");
+            var warm = new System.Windows.Forms.Timer { Interval = 4000 };
+            warm.Tick += (s, e) =>
+            {
+                if (PopAnim.Busy) return; // not under a running animation: next time round
+                warm.Dispose();
+                try
+                {
+                    var cost = System.Diagnostics.Stopwatch.StartNew();
+                    FanGpu.Warm(3);
+                    DeskGallery.Warm();
+                    DeskDim.Warm();
+                    Program.Log("Desktop widgets: gallery and stack editor warmed in " + cost.ElapsedMilliseconds + " ms");
+                }
+                catch (Exception ex) { Program.Log("Desktop widgets warm-up: " + ex.Message); }
+            };
+            warm.Start();
         }
 
         static void Load()
@@ -119,6 +139,18 @@ namespace MacDock
                 try { File.Copy(FilePath, FilePath + ".damaged", true); } catch { }
             }
         }
+
+        public static List<DeskWindow> Windows { get { return windows; } }
+
+        static int Band { get { int h = DateTime.Now.Hour; return h >= 5 && h < 11 ? 0 : h >= 11 && h < 17 ? 1 : h >= 17 && h < 22 ? 2 : 3; } }
+        public static void Used(string type)
+        {
+            if (file == null) return;
+            if (file.Uses == null) file.Uses = new Dictionary<string, int>();
+            int n; file.Uses.TryGetValue(Band + "|" + type, out n); file.Uses[Band + "|" + type] = n + 1;
+            Save();
+        }
+        public static int Uses(string type) { int n = 0; if (file != null && file.Uses != null) file.Uses.TryGetValue(Band + "|" + type, out n); return n; }
 
         public static void Save()
         {
@@ -145,9 +177,22 @@ namespace MacDock
 
         static DeskItem Put(string type, int size, Screen s, int x, int y)
         {
-            var i = new DeskItem { Id = Guid.NewGuid().ToString("N").Substring(0, 8), Type = type, Size = size, Screen = s.DeviceName, X = x, Y = y };
+            var i = new DeskItem { Id = Guid.NewGuid().ToString("N").Substring(0, 8), Type = type, Size = size, X = x, Y = y };
+            Belong(i, s);
             file.Widgets.Add(i);
             return i;
+        }
+
+        static DeskWindow OpenHeld(DeskItem i)
+        {
+            var w = new DeskWindow(i);
+            windows.Add(w);
+            w.Place();
+            IntPtr made = w.Handle;
+            DeskGlide.Hold(w, true);
+            w.Appear(false);
+            Settle(w.Handle);
+            return w;
         }
 
         static void Open(DeskItem i, bool animate)
@@ -218,8 +263,7 @@ namespace MacDock
 
         public static Screen ScreenOf(DeskItem i)
         {
-            foreach (Screen s in Screen.AllScreens) if (s.DeviceName == i.Screen) return s;
-            return Screen.PrimaryScreen;
+            return away.ContainsKey(i) ? Screen.PrimaryScreen : Home(i) ?? Screen.PrimaryScreen;
         }
 
         static bool Free(DeskItem me, int x, int y)
@@ -228,8 +272,8 @@ namespace MacDock
             Screen s = ScreenOf(me);
             foreach (DeskItem o in file.Widgets)
             {
-                if (o == me || ScreenOf(o).DeviceName != s.DeviceName) continue;
-                var b = new Rectangle(new Point(o.X, o.Y), Logical(o.Size));
+                if (o == me || ScreenOf(o).DeviceName != s.DeviceName || (away.ContainsKey(o) && !away.ContainsKey(me))) continue;
+                var b = new Rectangle(Spot(o), Logical(o.Size));
                 b.Inflate(Gap / 2, Gap / 2);
                 if (b.IntersectsWith(Rectangle.Inflate(r, Gap / 2 - 1, Gap / 2 - 1))) return false;
             }
@@ -277,7 +321,7 @@ namespace MacDock
             if (ticks % 4 == 0)
             {
                 string now = ScreenKey();
-                if (now != screens) { screens = now; foreach (DeskWindow w in windows) w.Place(); }
+                if (now != screens) { screens = now; DeskExpand.Shut(); Arrange(); foreach (DeskWindow w in windows) w.Place(); }
             }
             SettleAll();
             if (ticks % 2 == 0)
@@ -332,6 +376,7 @@ namespace MacDock
 
         static void Settle(IntPtr me)
         {
+            if (AppPaths.TestProfile != null) { if ((GetWindowLong(me, -20) & 0x8) == 0) DeskWindow.Order(me, new IntPtr(-1)); return; } // above the test backdrop
             IntPtr host = DesktopHost();
             if (host == IntPtr.Zero) return;
             bool seen = false, covering = false;
@@ -412,11 +457,14 @@ namespace MacDock
                 else if (p[0] == "pick" && p.Length > 1) DeskGallery.Pick(p[1]);
                 else if (p[0] == "add" && p.Length > 2) { int z; int.TryParse(p[2], out z); Add(p[1], z); }
                 else if (p[0] == "remove" && p.Length > 1) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); if (w != null) Remove(w); }
+                else if (p[0] == "quit" && AppPaths.TestProfile != null) Application.Exit();
                 else if (p[0] == "sheet") Sheet();
                 else if (p[0] == "expand" && p.Length > 1) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); if (w != null) DeskExpand.Open(w); }
                 else if (p[0] == "collapse") DeskExpand.Shut();
                 else if (p[0] == "stack" && p.Length > 2) { DeskWindow a = windows.Find(x => x.Item.Id == p[1]), c = windows.Find(x => x.Item.Id == p[2]); if (a != null && c != null && a != c) Stack(a, c); }
                 else if (p[0] == "page" && p.Length > 2) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); int d; if (w != null && int.TryParse(p[2], out d)) w.Turn(w.Item.Front + d, d); }
+                else if (p[0] == "editmode") { if (DeskEditMode.On) DeskEditMode.Leave(); else DeskEditMode.Enter(); }
+                else if (p[0] == "editstack" && p.Length > 1) { DeskStackEdit.Open(windows.Find(x => x.Item.Id == p[1])); }
                 else if (p[0] == "unstack" && p.Length > 1) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); if (w != null) Unstack(w, true); }
                 else if (p[0] == "shot")
                 {
@@ -472,7 +520,7 @@ namespace MacDock
             AutoScaleMode = AutoScaleMode.None;
             Text = "";
             frames = new FrameTimer(this);
-            frames.Tick += (s, e) => Frame();
+            frames.Tick += (s, e) => { try { Frame(); } catch (Exception ex) { frames.Stop(); Program.Log("Widget motion: " + ex); } };
         }
 
         public void Place()
@@ -482,8 +530,9 @@ namespace MacDock
             Size z = DeskWidgets.Logical(Item.Size);
             int w = (int)Math.Round(z.Width * scale), h = (int)Math.Round(z.Height * scale);
             Rectangle a = s.WorkingArea;
-            int x = Math.Max(a.Left, Math.Min(a.Right - w, a.Left + (int)Math.Round(Item.X * scale)));
-            int y = Math.Max(a.Top, Math.Min(a.Bottom - h, a.Top + (int)Math.Round(Item.Y * scale)));
+            Point spot = DeskWidgets.Spot(Item);
+            int x = Math.Max(a.Left, Math.Min(a.Right - w, a.Left + (int)Math.Round(spot.X * scale)));
+            int y = Math.Max(a.Top, Math.Min(a.Bottom - h, a.Top + (int)Math.Round(spot.Y * scale)));
             Bounds = new Rectangle(x, y, w, h);
             if (surface == null || surface.Width != w || surface.Height != h)
             {
@@ -542,6 +591,7 @@ namespace MacDock
                 try { DeskArt.Draw(g, Item.Face(), new RectangleF(PointF.Empty, DeskWidgets.Logical(Item.Size)), hits); }
                 catch (Exception e) { Program.Log("Widget " + Item.Face().Type + ": " + e.Message); }
             }
+            Decorate();
         }
 
         public Bitmap Picture { get { return surface.Bitmap; } }
@@ -552,7 +602,7 @@ namespace MacDock
         {
             if (veiled == on || IsDisposed || surface == null) return;
             veiled = on;
-            if (on) { LiveBlur.Set(this); surface.Present(Handle, Left, Top, (byte)(paging ? 1 : 0)); return; } // alpha 0 would also stop mouse hits: the rest of a swipe must still reach the tile
+            if (on) { surface.Present(Handle, Left, Top, 1); return; } // alpha 0 would also stop mouse hits: the rest of a swipe must still reach the tile
             LiveBlur.Set(this, new GlassShape(new RectangleF(0, 0, Width, Height), DeskArt.Radius * scale));
             Render(); Push();
         }
@@ -596,6 +646,7 @@ namespace MacDock
             if (settling) { settling = false; frames.Stop(); }
             pressed = true; dragged = false; grabbed = Cursor.Position; start = Location;
             Capture = true;
+            HoldStart();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -604,19 +655,21 @@ namespace MacDock
             Point c = Cursor.Position;
             int dx = c.X - grabbed.X, dy = c.Y - grabbed.Y;
             if (!dragged && Math.Abs(dx) + Math.Abs(dy) < 6 * scale) return;
-            if (!dragged) DeskExpand.Shut();
-            dragged = true;
+            if (!dragged) { DeskExpand.Shut(); DeskStackEdit.Shut(); HoldEnd(); dragged = true; Lift(); }
             Location = new Point(start.X + dx, start.Y + dy);
+            Hover();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Right) { Menu(PointToScreen(e.Location)); return; }
+            HoldEnd();
             if (!pressed) return;
             pressed = false; Capture = false;
             if (!dragged)
             {
                 var at = new PointF(e.X / scale, e.Y / scale);
+                if (DeskEditMode.On) { EditTap(at); return; }
                 for (int i = hits.Count - 1; i >= 0; i--)
                     if (hits[i].Key.Contains(at))
                     {
@@ -627,9 +680,10 @@ namespace MacDock
                 if (DeskExpand.Enabled) DeskExpand.Open(this);
                 return;
             }
+            Land();
             Screen s = Screen.FromPoint(new Point(Left + Width / 2, Top + Height / 2));
             Point from = Location;
-            Item.Screen = s.DeviceName;
+            DeskWidgets.Belong(Item, s);
             float k = Dpi.Of(s);
             Point p = DeskWidgets.Snap(Item, (int)Math.Round((from.X - s.WorkingArea.Left) / k), (int)Math.Round((from.Y - s.WorkingArea.Top) / k));
             if (DeskWidgets.TryStack(this)) return;

@@ -1,5 +1,6 @@
-// Profile pictures: memoji-style faces, emoji, symbols, the initial, the Windows account picture or a cropped photo.
-// The choice is "@avatar <id>" in dock.txt: system, photo, 0..11 (symbol; 0 = initial), e0..e11 (emoji), m0..m11 (face).
+// Profile pictures: monogram, symbols, illustrations (AvatarArt.cs), memoji-style faces, emoji, the Windows account picture or a cropped photo.
+// The choice is "@avatar <id>" in dock.txt: system, photo, 0 and g1..g11 (monogram), 1..11 (symbol), i0..i11 (illustration),
+// e0..e11 (emoji), m0..m11 (face). "@avatar-pictures off" shows the Windows picture everywhere and keeps the choice.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -17,7 +18,19 @@ namespace MacDock
         // Raised after the choice changes or the Windows picture finishes loading (any thread).
         public static event Action Changed;
         static void Raise() { var h = Changed; if (h != null) h(); }
-        public static void NameChanged() { Forget("0"); Raise(); }
+        public static void NameChanged() { foreach (string id in MonogramIds()) Forget(id); Raise(); }
+
+        public static bool Enabled { get { return SetCfg.GetBool("avatar-pictures", true); } }
+        public static void SetEnabled(bool on) { SetCfg.SetBool("avatar-pictures", on); Raise(); }
+
+        // Up to two letters, as macOS monograms show: first and last word of the shown name.
+        static string Monogram()
+        {
+            string[] w = Typography.Safe(ProfileName.Current()).Split(new[] { ' ', '.', '_', '-' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => char.IsLetterOrDigit(p, 0)).ToArray();
+            if (w.Length < 2) return Initial();
+            return (System.Globalization.StringInfo.GetNextTextElement(w[0]) + System.Globalization.StringInfo.GetNextTextElement(w[w.Length - 1])).ToUpperInvariant();
+        }
 
         // First letter of the shown name, for the initial picture.
         public static string Initial()
@@ -35,12 +48,13 @@ namespace MacDock
         };
         static Color[] Pair(int r, int g, int b, int r2, int g2, int b2) { return new[] { Color.FromArgb(r, g, b), Color.FromArgb(r2, g2, b2) }; }
 
-        static readonly string[] Symbols = { "", "★", "♥", "☼", "☾", "♪", "⚡", "✿", "☕", "♞", "⚓", "☺" };
         static readonly string[] Emoji = { "😀", "😎", "🐶", "🐱", "🦊", "🐼", "🚀", "🌸", "⚽", "🎧", "🍕", "🎮" };
 
         public static string[] FaceIds() { return Enumerable.Range(0, 12).Select(i => "m" + i).ToArray(); }
         public static string[] EmojiIds() { return Enumerable.Range(0, Emoji.Length).Select(i => "e" + i).ToArray(); }
-        public static string[] SymbolIds() { return Enumerable.Range(0, Symbols.Length).Select(i => i.ToString()).ToArray(); }
+        public static string[] SymbolIds() { return Enumerable.Range(1, AvatarArt.Symbols).Select(i => i.ToString()).ToArray(); }
+        public static string[] MonogramIds() { return Enumerable.Range(0, 12).Select(i => i == 0 ? "0" : "g" + i).ToArray(); }
+        public static string[] IllustrationIds() { return Enumerable.Range(0, AvatarArt.Illustrations).Select(i => "i" + i).ToArray(); }
         public static string[] PictureIds()
         {
             var l = new List<string> { "system" };
@@ -51,11 +65,12 @@ namespace MacDock
         // The saved choice; anything unknown, or a photo that has gone missing, falls back to the Windows picture.
         public static string Current()
         {
+            if (!Enabled) return "system";
             string v = (SetCfg.Get("avatar") ?? "").Trim().ToLowerInvariant();
             if (v == "photo" && File.Exists(PhotoFile)) return v;
             int n;
-            if (v.Length > 1 && (v[0] == 'm' || v[0] == 'e') && int.TryParse(v.Substring(1), out n) && n >= 0 && n < 12) return v;
-            if (int.TryParse(v, out n) && n >= 0 && n < Symbols.Length) return v;
+            if (v.Length > 1 && "megi".IndexOf(v[0]) >= 0 && int.TryParse(v.Substring(1), out n) && n >= 0 && n < 12) return v;
+            if (int.TryParse(v, out n) && n >= 0 && n <= AvatarArt.Symbols) return v;
             return "system";
         }
 
@@ -149,15 +164,16 @@ namespace MacDock
                 return;
             }
             char kind = id[0];
-            int n = int.Parse(kind == 'm' || kind == 'e' ? id.Substring(1) : id);
-            Color[] c = Colors[kind == 'm' ? (n * 5 + 3) % 12 : kind == 'e' ? (n * 7 + 6) % 12 : n];
+            int n = int.Parse(char.IsLetter(kind) ? id.Substring(1) : id);
+            Color[] c = kind == 'i' ? AvatarArt.Background(n) : Colors[kind == 'm' ? (n * 5 + 3) % 12 : kind == 'e' ? (n * 7 + 6) % 12 : n];
             using (var br = new LinearGradientBrush(new Rectangle(-1, -1, px + 2, px + 2), c[0], c[1], 55f)) g.FillRectangle(br, full);
             if (kind == 'm') { g.ScaleTransform(px / 100f, px / 100f); Face(g, n); return; }
             if (kind == 'e') { Glyph(g, Emoji[n], Typography.SystemFamily("Segoe UI Emoji"), FontStyle.Regular, px, 0.62f); return; }
-            if (n > 0) { Glyph(g, Symbols[n], Typography.SystemFamily("Segoe UI Symbol"), FontStyle.Regular, px, 0.52f); return; }
-            string initial = Initial();
+            if (kind == 'i') { g.ScaleTransform(px / 100f, px / 100f); AvatarArt.Illustration(g, n); return; }
+            if (kind != 'g' && n > 0) { g.ScaleTransform(px / 100f, px / 100f); AvatarArt.Symbol(g, n); return; }
+            string initial = Monogram();
             Font f = Typography.FontFor(Typography.Text(12f, Weight.Semibold), initial); // cached font: not disposed
-            Glyph(g, initial, f.FontFamily, f.Style, px, 0.46f);
+            Glyph(g, initial, f.FontFamily, f.Style, px, initial.Length > 1 ? 0.56f : 0.46f);
         }
 
         // White glyph outline, centred on its ink and scaled so its larger side is "fill" of the circle.
@@ -175,7 +191,7 @@ namespace MacDock
                     p.Transform(m);
                 }
                 p.FillMode = FillMode.Winding;
-                if (text.Length > 1 || text[0] >= 0x2600) p.FillMode = FillMode.Alternate; // emoji/symbol outlines have holes
+                if (char.IsSurrogate(text[0]) || text[0] >= 0x2600) p.FillMode = FillMode.Alternate; // emoji outlines have holes
                 using (var white = new SolidBrush(Color.White)) g.FillPath(white, p);
             }
         }

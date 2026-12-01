@@ -1,5 +1,38 @@
 # Changelog
 
+## v3.3.0 (not yet released)
+### New
+- Wallpaper photos you download only when you want them (with pause and resume), an online gallery, aerial video wallpapers, automatic wallpaper change (off by default) and a choice of download folder.
+- New drawn profile pictures: symbols and illustrations.
+- A macOS-style slider knob that magnifies the track while you hold it.
+- Check for Updates shows a notification banner.
+- Swipe between apps with three or four fingers (part of Touchpad Gestures, off by default).
+- Launchpad: hover and press animation, hide folders, and show folder apps on their own.
+- Status bar can be switched off or auto-hidden.
+- Desktop widgets: Edit Stack, a Screen Time widget, and widgets that keep their place across monitors.
+- StandBy: choose which screens you swipe between, and which comes first.
+- Sticky notes with formatting, lists and colours.
+
+### Improved
+- Control Center and other glass surfaces have a refined rim; menus and the expanded Dynamic Island use a softer one, and the island's outer edge has none.
+- Smoother Settings transitions and widget, Dock and Island animations, at the same speed on every refresh rate.
+- iPhone Share is now File Share: it works with any browser on the same Wi-Fi, and you can drop files on the Dynamic Island.
+- Uninstall in Launchpad handles desktop, MSI, Store and portable apps.
+- Settings are backed up before each new version, and damaged files are never overwritten automatically.
+- Updates: the installer is downloaded, its SHA-256 checked, and run only when you click Yes.
+- Start at login uses one standard sign-in entry; the scheduled task is gone.
+
+### Fixed
+- Pinned folders no longer turn into a tinted logo when Windows can't provide their icon.
+- Minimized windows show a window picture, and the Dock no longer jumps when its width changes.
+- Window previews no longer flash black rectangles.
+- App swipes that did nothing or flashed the previous app, wallpaper or menu bar.
+- Scrolling in the Dynamic Island with the mouse wheel.
+- Edit Stack no longer freezes when closing, and stacks scroll for the whole touchpad swipe.
+
+### Updating from 3.2.0 or earlier
+Download `MacDock-Setup.exe` and run it. Your pins and settings are kept.
+
 ## v3.2.0 (2026-11-30)
 ### Desktop widgets
 - macOS-style widgets on the wallpaper, over 40 kinds: Clock, Digital Clock, Calendar, Up Next, Weather, Reminders, Notes, Battery, Music, System, World Clock, Calculator, Screen Time, Photos, Stickies, Timer, Quick Actions, Island Card, Apple Music, Stocks, Gold Rate, Cricket, Mutual Funds and more. Three sizes, drag and snap, and an Edit Widgets gallery.

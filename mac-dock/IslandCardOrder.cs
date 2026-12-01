@@ -313,7 +313,7 @@ namespace MacDock
             Link(c, "Reset order", null, () => { foreach (CardOrderList one in lists) one.ResetOrder(); });
             Toggle(c, "Smart Rotate (show the most relevant card)", SetCfg.GetBool("island-smart-rotate", false), v => SetCfg.SetBool("island-smart-rotate", v));
             Toggle(c, "Widget Suggestions (add a card while it is relevant)", SetCfg.GetBool("island-suggestions", false), v => SetCfg.SetBool("island-suggestions", v));
-            Note("Drag a card or use the arrows. A switch hides that card from the Smart Stack; a card also needs its feature turned on and something to show.");
+            Note("Drag cards to reorder them; a switch hides a card.");
         }
     }
 }

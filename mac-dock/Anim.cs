@@ -78,16 +78,33 @@ namespace MacDock
         const bool UseVblankWait = false; // per-monitor vblank, self-checking: drops to the compositor tick (DwmFlush) for good if its timing is off
         bool vblankBad; int offRate;
         IntPtr curMon; WaitVblank wait; bool haveWait; volatile bool recheck = true; volatile string devName;
-        static float DisplayDt(string dev)
+        internal static float DisplayDt(string dev)
         {
             try
             {
                 DEVMODE dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-                if (EnumDisplaySettings(dev, -1, ref dm) && dm.dmDisplayFrequency > 1) return 1f / dm.dmDisplayFrequency;
+                float cached;
+                lock (rates) if (rates.TryGetValue(dev ?? "", out cached)) return cached;
+                if (EnumDisplaySettings(dev, -1, ref dm) && dm.dmDisplayFrequency > 1)
+                {
+                    // The fastest mode the monitor offers at the resolution it is showing now.
+                    int w = dm.dmPelsWidth, h = dm.dmPelsHeight, hz = dm.dmDisplayFrequency;
+                    for (int i = 0; EnumDisplaySettings(dev, i, ref dm); i++)
+                        if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && dm.dmDisplayFrequency > hz) hz = dm.dmDisplayFrequency;
+                    lock (rates) rates[dev ?? ""] = 1f / hz;
+                    return 1f / hz;
+                }
             }
             catch { }
             return 1f / 60;
         }
+
+        static readonly System.Collections.Generic.Dictionary<string, float> rates = new System.Collections.Generic.Dictionary<string, float>();
+        static volatile int displayGen;
+        int seenGen;
+        // Displays or scaling changed: every driver reads its monitor's rate again on its next wake or step.
+        internal static void DisplaysChanged() { lock (rates) rates.Clear(); displayGen++; }
+        static VsyncDriver() { try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => DisplaysChanged(); } catch { } }
 
         // UI thread: which monitor is the window on now? Cheap; re-run on every wake and step so a moved window re-targets.
         void CheckMonitor()
@@ -96,7 +113,9 @@ namespace MacDock
             {
                 if (!owner.IsHandleCreated) return;
                 IntPtr m = MonitorFromWindow(owner.Handle, 2);
-                if (m == curMon) return;
+                int gen = displayGen;
+                if (m == curMon && gen == seenGen) return;
+                seenGen = gen;
                 MONITORINFOEX mi = new MONITORINFOEX(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
                 if (!GetMonitorInfo(m, ref mi)) return;
                 curMon = m; devName = mi.dev; dt = DisplayDt(mi.dev); recheck = true; // refine from measured ticks if the vblank wait is unavailable
@@ -159,8 +178,18 @@ namespace MacDock
         public void Wake() { CheckMonitor(); active = true; gate.Set(); }
         public void Sleep() { active = false; gate.Reset(); }
 
-        // The measured gap, unless it's about one refresh (then the steady refresh interval, so springs don't jitter).
-        public double Frame(double real) { return real < dt * 1.6 ? dt : real; }
+        // The time to advance by for a measured frame gap. Gaps of about one refresh are evened out so springs don't jitter,
+        // but the difference is carried over, so motion always runs at real time whatever rate the frames arrive at.
+        double lag;
+        public double Frame(double real)
+        {
+            double step = dt;
+            if (real >= step * 1.6) { lag = 0; return real; }
+            lag += real - step;
+            double used = Math.Max(0, step + lag * 0.25);
+            lag -= used - step;
+            return used;
+        }
 
         void Loop()
         {
@@ -259,7 +288,7 @@ namespace MacDock
 
         public void Step(double target, double omega, double zeta, double dt)
         {
-            int steps = Math.Max(1, (int)Math.Ceiling(dt / (1.0 / 240)));
+            int steps = Math.Max(1, (int)Math.Ceiling(dt / (1.0 / 960))); // fine steps: the same curve at every refresh rate
             double h = dt / steps;
             double k = omega * omega, c = 2 * zeta * omega;
             for (int i = 0; i < steps; i++)
@@ -347,6 +376,20 @@ namespace MacDock
             IntPtr from = ThemeFade.Presenting(this, hwnd, opacity).memDc; // a theme cross-fade sends its own picture
             NativeMethods.UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref size, from, ref src, 0, ref blend, 2);
             LiveBlur.Presented(hwnd, opacity);
+        }
+
+        // Shows the bitmap from row "row" down in a window that much shorter: content sliding out above a screen edge without
+        // the window ever reaching onto a monitor beyond it.
+        public void PresentFrom(IntPtr hwnd, int x, int y, int row)
+        {
+            var size = new NativeMethods.SIZE { cx = Width, cy = Height - row };
+            var src = new NativeMethods.POINT { Y = row };
+            var dst = new NativeMethods.POINT { X = x, Y = y };
+            var blend = new NativeMethods.BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
+            if (GlassBase > 0 && GlassBase < 255) SeeThrough(new Rectangle(0, 0, Width, Height));
+            IntPtr from = ThemeFade.Presenting(this, hwnd, 255).memDc;
+            NativeMethods.UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref size, from, ref src, 0, ref blend, 2);
+            LiveBlur.Presented(hwnd, 255);
         }
 
         [DllImport("user32.dll", EntryPoint = "UpdateLayeredWindow")]

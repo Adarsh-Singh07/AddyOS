@@ -169,7 +169,7 @@ namespace MacDock
             try
             {
                 List<string> lines = File.ReadAllLines(configPath).ToList();
-                if (change(lines)) File.WriteAllLines(configPath, lines);
+                if (change(lines)) SettingsStore.WriteLines(configPath, lines);
             }
             catch (Exception ex) { Program.Log(ex); }
             LoadConfig();
@@ -446,7 +446,7 @@ namespace MacDock
                 using (GraphicsPath card = Layered.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Px(18)))
                 using (var fill = new SolidBrush(Color.FromArgb(250, 32, 34, 42)))
                 using (var rim = new Pen(Color.FromArgb(56, 255, 255, 255)))
-                { g.FillPath(fill, card); g.DrawPath(rim, card); }
+                { g.FillPath(fill, card); if (!GlassRim.Around(g, new RectangleF(0, 0, Width, Height), Px(18), 1f, Px(1000) / 1000f)) g.DrawPath(rim, card); }
                 var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                 if (titleHot)
                     using (GraphicsPath tp = Layered.RoundedRect(TitleRect, Px(7)))

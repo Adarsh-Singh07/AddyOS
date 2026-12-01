@@ -1,3 +1,7 @@
+using System.Windows.Forms;
+using System.Threading.Tasks;
+using System.Linq;
+using System.IO;
 // The macOS Control Center controls that map onto a Windows feature: accessibility, hearing, timer, calculator, note.
 
 using System;
@@ -61,7 +65,8 @@ namespace MacDock
             }
             Action<string, string, Action> add = (id, title, click) =>
                 l.Add(new CcTile { Id = id, Build = s => new[] { PanelRow.Tile(title, "", id, false, false, click) } });
-            add("iphone", "iPhone Share", () => PhoneShareWindow.Open(null));
+            l.Add(new CcTile { Id = "airdrop", Build = s => new[] { PanelRow.Tile("AirDrop", AirDropSub(), "airdrop", false, false, Go("airdrop")) } });
+            add("iphone", "File Share", () => PhoneShareWindow.Open(null));
             add("accessibility", "Accessibility", Go("accessibility"));
             add("hearing", "Hearing", Go("hearing"));
             add("timer", "Timer", Open("ms-clock:"));
@@ -69,6 +74,92 @@ namespace MacDock
             add("quicknote", "Quick Note", IslandForm.OpenQuickNoteFromTile);
         }
 
+        static string AirDropSub()
+        {
+            AirDropState s = AirDrop.Service.State;
+            return s == AirDropState.Unsupported ? "Not set up" : s == AirDropState.Discoverable ? "Everyone" : s == AirDropState.Error ? "Error" : "Off";
+        }
+
+        static List<PanelRow> AirDropRows()
+        {
+            AirDropCapability c = AirDrop.Detect();
+            if (!c.Ready)
+                return new List<PanelRow>
+                {
+                    PanelRow.Title("AirDrop"),
+                    PanelRow.Info("Status", "Not set up"),
+                    PanelRow.Info("Wi-Fi", c.BuiltIn ?? c.Adapter ?? "Not supported"),
+                    PanelRow.Info("Radio driver", NekoDrop.Installed ? "Installed" : "Not installed"),
+                    PanelRow.Separator(),
+                    PanelRow.Button("Use LocalSend instead", Go("localsend")),
+                };
+            if (!NekoDrop.Allowed)
+            {
+                PanelRow allow = PanelRow.Button("Turn On AirDrop Engine", () => { SetCfg.SetBool("airdrop-engine", true); });
+                return new List<PanelRow>
+                {
+                    PanelRow.Title("AirDrop"),
+                    PanelRow.Info("Engine", "Off"),
+                    PanelRow.Info("Runs", "nekodrop, in its own window"),
+                    PanelRow.Separator(),
+                    allow,
+                    PanelRow.Button("Use LocalSend instead", Go("localsend")),
+                };
+            }
+            lock (NekoDrop.Instance.State) return AirDropRows(NekoDrop.Instance.State, AirDrop.Service.State, AirDrop.Service.Remaining);
+        }
+
+        // The live panel, from engine state only: nothing is listed that the engine did not report.
+        internal static List<PanelRow> AirDropRows(NekoState s, AirDropState mode, TimeSpan left)
+        {
+            NekoDrop drop = NekoDrop.Instance;
+            bool on = mode == AirDropState.Discoverable;
+            var rows = new List<PanelRow> { PanelRow.Title("AirDrop", on, want => { if (want) AirDrop.Service.ReceiveForEveryone(); else AirDrop.Service.TurnOff(); }) };
+            rows.Add(PanelRow.Info("Receiving", on ? "Everyone, " + (int)left.TotalMinutes + ":" + left.Seconds.ToString("00") + " left" : "Off"));
+            if (s.Problem != null) rows.Add(PanelRow.Info("Problem", NekoDrop.Clean(s.Problem)));
+            rows.Add(PanelRow.Header("Nearby"));
+            foreach (NekoPeer p in s.Peers.Values.Take(8))
+            {
+                string peer = p.Id;
+                rows.Add(PanelRow.Item(NekoDrop.Clean(p.Name), "Send files...", false, () => AirDropPick(peer)));
+            }
+            if (s.Peers.Count == 0) rows.Add(PanelRow.Info(s.Looking ? "Looking..." : "Starting...", "Open AirDrop on your iPhone"));
+            foreach (NekoOffer o in s.Outgoing.Values.Concat(s.Incoming.Values).Where(o => !NekoDrop.Finished(o.State)).Take(4))
+            {
+                string id = o.Id;
+                string how = o.Total > 0 && o.Done > 0 ? (o.Done * 100 / o.Total.Value) + "%" : o.State;
+                PanelRow row = PanelRow.Item(NekoDrop.Clean(o.Sender), how + ", click to cancel", false, () => drop.Cancel(id));
+                row.KeepOpen = true;
+                rows.Add(row);
+            }
+            rows.Add(PanelRow.Separator());
+            rows.Add(PanelRow.Button("Open AirDrop folder", () => { Directory.CreateDirectory(NekoDrop.Folder); Process.Start("explorer.exe", "\"" + NekoDrop.Folder + "\""); }));
+            return rows;
+        }
+
+        static void AirDropPick(string peer)
+        {
+            using (var d = new OpenFileDialog { Multiselect = true, Title = "Send with AirDrop" })
+                if (d.ShowDialog() == DialogResult.OK) NekoDrop.Instance.SendFiles(peer, d.FileNames);
+        }
+
+        // Looks for devices while the panel is open and refreshes it as the engine reports.
+        static void AirDropLive(GlassPanel panel)
+        {
+            Background(panel, AirDropRows);
+            if (!AirDrop.Detect().Ready) return;
+            NekoDrop.Instance.Look(true);
+            Task.Run(() =>
+            {
+                int seen = -1, ticks = 0;
+                while (!panel.IsDisposed)
+                {
+                    if (seen != NekoDrop.Instance.Version || ++ticks % 4 == 0) { seen = NekoDrop.Instance.Version; Background(panel, AirDropRows); }
+                    System.Threading.Thread.Sleep(250);
+                }
+                NekoDrop.Instance.Look(false);
+            });
+        }
         // Accessibility Shortcuts: every tool with its state, as one list.
         static List<PanelRow> AccessibilityRows()
         {
@@ -164,10 +255,11 @@ namespace MacDock
                     Arc(g, p, 0, -2.6f, 3.6f, 180, 200);
                     g.DrawLine(p, 3.4f, -1.4f, 0.2f, 2.2f);
                     return true;
-                case "iphone": // iphone
-                    p.Width = 1.8f;
-                    using (GraphicsPath phone = Round(-6.4f, -10.5f, 12.8f, 21f, 3.6f)) g.DrawPath(p, phone);
-                    g.DrawLine(p, -1.8f, -7.4f, 1.8f, -7.4f);
+                case "iphone": // laptop.and.iphone (File Share)
+                    p.Width = 1.7f;
+                    g.DrawLines(p, Pts(1.2f, -7.6f, -8.8f, -7.6f, -8.8f, 4.4f, 1.2f, 4.4f)); // laptop screen, behind the phone
+                    g.DrawLine(p, -11f, 7.6f, 1.2f, 7.6f);
+                    using (GraphicsPath phone = Round(3.4f, -5.4f, 7.4f, 13.8f, 2.2f)) g.DrawPath(p, phone);
                     return true;
                 case "calculator": //plus.forwardslash.minus on a calculator body
                     p.Width = 1.7f;

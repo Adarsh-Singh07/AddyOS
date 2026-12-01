@@ -524,3 +524,38 @@ pub fn window_aumid(h: isize) -> String {
 pub fn taskbar_hide_fast() {
     hide_tray_windows();
 }
+
+/// HKCU\\`key` default value = `value` (REG_SZ), creating the key. Registry API, no reg.exe.
+pub fn reg_set_default(key: &str, value: &str) {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        let mut h = HKEY::default();
+        let k = wide(key);
+        if RegCreateKeyExW(HKEY_CURRENT_USER, pw(&k), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut h, None).is_err() {
+            return;
+        }
+        let v: Vec<u8> = wide(value).iter().flat_map(|c| c.to_le_bytes()).collect();
+        let _ = RegSetValueExW(h, PCWSTR::null(), None, REG_SZ, Some(&v));
+        let _ = RegCloseKey(h);
+    }
+}
+
+/// Starts the per-user MacDockGuard task through the Task Scheduler COM API (no schtasks.exe child process),
+/// as the C# build's TaskGuard.cs does.
+pub fn run_guard_task() -> bool {
+    use windows::core::BSTR;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::TaskScheduler::*;
+    use windows::Win32::System::Variant::VARIANT;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(svc) = CoCreateInstance::<_, ITaskService>(&TaskScheduler, None, CLSCTX_INPROC_SERVER) else { return false };
+        let e = VARIANT::default();
+        if svc.Connect(&e, &e, &e, &e).is_err() {
+            return false;
+        }
+        let Ok(folder) = svc.GetFolder(&BSTR::from("\\")) else { return false };
+        let Ok(task) = folder.GetTask(&BSTR::from("MacDockGuard")) else { return false };
+        task.Run(&VARIANT::default()).is_ok()
+    }
+}

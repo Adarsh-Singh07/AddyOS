@@ -177,7 +177,7 @@ namespace MacDock
             using (var path = Layered.RoundedRect(on, on.Height / 2))
             using (var fill = new SolidBrush(A(on.Contains(cur) ? IslandTheme.PillActive : IslandTheme.PillFill, alpha)))
             using (var hair = new Pen(A(IslandTheme.Rim, alpha), 1f))
-            { g.FillPath(fill, path); g.DrawPath(hair, path); }
+            { g.FillPath(fill, path); if (!GlassRim.Around(g, on, on.Height / 2f, alpha / 255f * GlassRim.Soft)) g.DrawPath(hair, path); }
             g.DrawString(button, nameFont, white, on, mid);
         }
     }
@@ -204,7 +204,7 @@ namespace MacDock
             Add(list);
             c = NewCard();
             Link(c, "Reset tabs", null, () => { IslandTabCfg.Reset(); IslandForm.RefreshSize(); BuildPage(current); });
-            Note("Drag a tab or use the arrows; the switch shows or hides it. With the bar off, the island stays on the \"Open on\" tab. Files needs the file shelf and Apps needs the launcher or batteries.");
+            Note("Drag tabs or use the arrows; a switch hides a tab.");
         }
     }
 }

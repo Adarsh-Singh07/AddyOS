@@ -11,6 +11,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Mode {
@@ -48,11 +49,15 @@ pub struct Island {
     pub(crate) t_anim: f32,
     pub(crate) x: crate::islandx::Extras,
     born_at: std::time::Instant,
+    pub(crate) stack: crate::sec::stack::view::Stack,
+    /// The window that had the keyboard before the widget search took it.
+    kb_back: Option<HWND>,
+    bench: (u32, f32),
 }
 
 impl Island {
     pub fn new() -> Island {
-        Island { hwnd: HWND::default(), gfx: None, s: 1.0, w: 0, h: 0, scr: RECT::default(), mode: Mode::Idle, until: std::time::Instant::now(), cur: None, clip_text: String::new(), clips: vec![], power_text: String::new(), sw: Spring::new(120.0), sh: Spring::new(20.0), timer: false, last: std::time::Instant::now(), need: true, hover: false, hidden: false, last_ac: None, bar_h: 28.0, t_anim: 0.0, x: crate::islandx::Extras::new(), born_at: std::time::Instant::now() }
+        Island { hwnd: HWND::default(), gfx: None, s: 1.0, w: 0, h: 0, scr: RECT::default(), mode: Mode::Idle, until: std::time::Instant::now(), cur: None, clip_text: String::new(), clips: vec![], power_text: String::new(), sw: Spring::new(120.0), sh: Spring::new(20.0), timer: false, last: std::time::Instant::now(), need: true, hover: false, hidden: false, last_ac: None, bar_h: 28.0, t_anim: 0.0, x: crate::islandx::Extras::new(), born_at: std::time::Instant::now(), stack: Default::default(), kb_back: None, bench: (0, 0.0) }
     }
     pub fn create(&mut self, s: f32) {
         self.hwnd = win::create(ID_ISLAND, true, true, true, false, 0, 0, 10, 10);
@@ -183,11 +188,11 @@ impl Island {
         self.kick();
     }
 
-    fn target(&self) -> (f32, f32) {
+    fn target(&mut self) -> (f32, f32) {
         let s = self.s;
         let a = app();
         let media = a.media.get();
-        match &self.mode {
+        match self.mode.clone() {
             Mode::Idle => {
                 let d = (self.bar_h - 10.0).max(18.0);
                 (d, d)
@@ -211,18 +216,26 @@ impl Island {
         if self.mode == Mode::Peek && !self.hover {
             self.mode = Mode::Idle;
         }
+        let center = self.mode == Mode::Center;
+        if !center {
+            self.stack.close();
+        }
+        let ms = center && self.x.tab == 0 && self.stack.step(dt);
+        self.keyboard(self.stack.wants_keyboard());
         let (tw, th) = self.target();
         self.sw.goal = tw;
         self.sh.goal = th;
-        let m1 = self.sw.step(dt, 420.0, 26.0);
-        let m2 = self.sh.step(dt, 420.0, 26.0);
+        // the island's open spring (C# IslandTheme.OpenSpring): critically damped, no bounce
+        let m1 = self.sw.step_zeta(dt, crate::sec::stack::theme::OPEN_SPRING, 1.0);
+        let m2 = self.sh.step_zeta(dt, crate::sec::stack::theme::OPEN_SPRING, 1.0);
+        self.fit_canvas(th.max(self.sh.v), m1 || m2);
         let a = app();
         let eq = a.media.get().playing && self.mode == Mode::Idle;
         if eq {
             self.t_anim += dt;
         }
         let timed = self.mode != Mode::Idle && self.mode != Mode::Center;
-        if !(m1 || m2 || self.need || eq || timed) {
+        if !(m1 || m2 || ms || self.need || eq || timed) {
             self.timer = false;
             unsafe {
                 let _ = crate::clock::stop(crate::clock::bit(T_ISLAND));
@@ -230,7 +243,45 @@ impl Island {
             return;
         }
         self.need = false;
+        let t0 = std::time::Instant::now();
         self.draw();
+        // MACDOCK_STACKBENCH: average frame cost while the open panel moves (C# IslandBench)
+        if center && (m1 || m2 || ms) && std::env::var_os("MACDOCK_STACKBENCH").is_some() {
+            self.bench.0 += 1;
+            self.bench.1 += t0.elapsed().as_secs_f32() * 1000.0;
+            if self.bench.0 >= 60 {
+                crate::util::log(&format!("island bench: {:.2} ms per frame ({}x{})", self.bench.1 / self.bench.0 as f32, self.w, self.h));
+                self.bench = (0, 0.0);
+            }
+        }
+    }
+
+    /// The canvas grows for tall panels (several widget rows) and shrinks back at rest.
+    fn fit_canvas(&mut self, want: f32, moving: bool) {
+        let base = (390.0 * self.s) as i32;
+        let need = ((want + 30.0 * self.s).ceil() as i32).max(base);
+        if need > self.h || (need < self.h && !moving) {
+            if let Some(g) = Gfx::new(self.w, need) {
+                self.gfx = Some(g);
+                self.h = need;
+            }
+        }
+    }
+
+    fn keyboard(&mut self, want: bool) {
+        unsafe {
+            if want && self.kb_back.is_none() {
+                self.kb_back = Some(GetForegroundWindow());
+                let _ = SetForegroundWindow(self.hwnd);
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.hwnd));
+            } else if !want {
+                if let Some(back) = self.kb_back.take() {
+                    if GetForegroundWindow() == self.hwnd {
+                        let _ = SetForegroundWindow(back);
+                    }
+                }
+            }
+        }
     }
 
     fn draw(&mut self) {
@@ -327,11 +378,40 @@ pub unsafe fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         WM_LBUTTONDOWN => {
             let (x, y) = win::lparam_xy(lp);
+            if i.mode == Mode::Center && i.x.tab == 0 && i.stack.mouse_down(x as f32, y as f32) {
+                SetCapture(h);
+                i.need = true;
+                i.kick();
+                return LRESULT(0);
+            }
             i.mouse_down(x as f32, y as f32);
+            LRESULT(0)
+        }
+        // vertical and sideways wheel over a widget row
+        0x020A | 0x020E if i.mode == Mode::Center && i.x.tab == 0 => {
+            let (sx, sy) = win::lparam_xy(lp);
+            let left = i.scr.left + ((i.scr.right - i.scr.left) - i.w) / 2;
+            let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+            let shift = m == 0x020A && wp.0 & 0x4 != 0;
+            // Shift+wheel down means the next card, like a sideways wheel to the right
+            let (delta, side) = if shift { (-delta, true) } else { (delta, m == 0x020E) };
+            if i.stack.wheel((sx - left) as f32, (sy - i.scr.top) as f32, delta, side) {
+                i.need = true;
+                i.kick();
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN | WM_CHAR if i.mode == Mode::Center && i.stack.key(m, wp) => {
+            i.need = true;
+            i.kick();
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
             let (x, y) = win::lparam_xy(lp);
+            if i.mode == Mode::Center && i.stack.mouse_move(x as f32, y as f32, wp.0 & 1 != 0) {
+                i.need = true;
+                i.kick();
+            }
             i.mouse_move(x as f32);
             let (cx, cw) = (i.w as f32 / 2.0, i.sw.v);
             let inside = (x as f32 - cx).abs() < cw / 2.0 && (y as f32) < 4.0 * i.s + i.sh.v;
@@ -356,6 +436,12 @@ pub unsafe fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         WM_LBUTTONUP => {
             let (x, y) = win::lparam_xy(lp);
+            let _ = ReleaseCapture();
+            if i.mode == Mode::Center && i.x.tab == 0 && i.stack.mouse_up(x as f32, y as f32) {
+                i.need = true;
+                i.kick();
+                return LRESULT(0);
+            }
             if i.mouse_up(x as f32, y as f32) {
                 return LRESULT(0);
             }

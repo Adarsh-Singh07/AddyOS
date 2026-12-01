@@ -137,7 +137,7 @@ namespace MacDock
             }
             Toggle(c, "Show battery percentage", TopBar.BatteryPercentShown, v => TopBar.BatteryPercentShown = v);
             Link(c, "Restore all", null, () => { BarLayout.RestoreAll(); BeginInvoke((Action)(() => BuildPage("menubar"))); });
-            Note("Switch an item off to remove it from the menu bar. You can also right-click an icon in the bar, or right-click empty bar space to restore them all.");
+            Note("Switch an item off to remove it from the menu bar.");
         }
     }
 }

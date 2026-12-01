@@ -478,7 +478,7 @@ namespace MacDock
                     var panel = new RectangleF(-bw / 2, -bh / 2, bw, bh);
                     using (GraphicsPath p = Continuous(panel, 26f))
                     using (var glass = new SolidBrush(Color.FromArgb(34, 255, 255, 255)))
-                    using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f)) { g.FillPath(glass, p); g.DrawPath(rim, p); }
+                    using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f)) { g.FillPath(glass, p); if (!GlassRim.Around(g, panel, 26f, GlassRim.Soft)) g.DrawPath(rim, p); }
                     using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                     {
                         Typography.Prepare(g);

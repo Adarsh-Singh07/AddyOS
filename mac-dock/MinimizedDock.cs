@@ -5,9 +5,11 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace MacDock
 {
@@ -57,6 +59,7 @@ namespace MacDock
                     shots[hwnd] = small;
                     composed.Remove(hwnd);
                 }
+                if (IsIconic(hwnd)) Save(hwnd);
             }
             catch (Exception ex) { Program.Log(ex); }
         }
@@ -90,6 +93,7 @@ namespace MacDock
                         shots[hwnd] = small;
                         composed.Remove(hwnd); // rebuilt on next use; the old tile may still be on screen, so it is not disposed here
                     }
+                    if (IsIconic(hwnd)) Save(hwnd);
                     if (!quiet) { var d = DockForm.Instance; if (d != null && d.IsHandleCreated) d.BeginInvoke((Action)d.RebuildSoon); }
                 }
                 catch { }
@@ -120,6 +124,79 @@ namespace MacDock
             catch { }
         }
 
+        // Windows gives no picture of a window that is already minimized, so every open window without one is snapshotted
+        // while it still can be (also ones never in front, e.g. minimized all at once). Two per call; a failure is retried.
+        static readonly Dictionary<IntPtr, int> tried = new Dictionary<IntPtr, int>();
+        public static void Fill(IEnumerable<IntPtr> windows)
+        {
+            int left = 2, now = Environment.TickCount;
+            foreach (IntPtr h in windows)
+            {
+                if (IsIconic(h) || !IsWindowVisible(h)) continue;
+                lock (shots) if (shots.ContainsKey(h)) continue;
+                int at; if (tried.TryGetValue(h, out at) && unchecked(now - at) < 10000) continue;
+                tried[h] = now; Capture(h, true);
+                if (--left == 0) return;
+            }
+        }
+
+        // The pictures of minimized windows are also kept on disk, so a restarted (updated) dock still has them.
+        static readonly string cache = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cache", "minimized");
+        static string CacheFile(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); return Path.Combine(cache, h.ToInt64() + "_" + pid + ".png"); }
+
+        static void Save(IntPtr h)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Bitmap copy;
+                    lock (shots) { Bitmap s; if (!shots.TryGetValue(h, out s)) return; copy = new Bitmap(s); }
+                    using (copy) { Directory.CreateDirectory(cache); copy.Save(CacheFile(h), ImageFormat.Png); }
+                }
+                catch { } // a cache only
+            });
+        }
+
+        static Bitmap Load(IntPtr h)
+        {
+            try
+            {
+                string f = CacheFile(h);
+                if (!File.Exists(f)) return null;
+                using (var stream = new MemoryStream(File.ReadAllBytes(f)))
+                using (var img = new Bitmap(stream))
+                {
+                    var b = new Bitmap(img.Width, img.Height, PixelFormat.Format32bppPArgb); // a copy: img needs the stream
+                    using (Graphics g = Graphics.FromImage(b)) g.DrawImage(img, new Rectangle(0, 0, b.Width, b.Height));
+                    return b;
+                }
+            }
+            catch { return null; }
+        }
+
+        // Once per run: drops pictures from before this sign-in (window handles are reused) and of windows now gone.
+        static bool swept;
+        static void Sweep()
+        {
+            if (swept) return;
+            swept = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (!Directory.Exists(cache)) return;
+                    DateTime boot = DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64());
+                    foreach (string f in Directory.GetFiles(cache, "*.png"))
+                    {
+                        long h;
+                        if (File.GetLastWriteTimeUtc(f) < boot || !long.TryParse(Path.GetFileName(f).Split('_')[0], out h) || !IsWindow(new IntPtr(h))) File.Delete(f);
+                    }
+                }
+                catch { }
+            });
+        }
+
         static bool Blank(Bitmap b)
         {
             int dark = 0, n = 0;
@@ -129,14 +206,83 @@ namespace MacDock
             return n > 0 && dark == n;
         }
 
-        // 96 px dock tile: the snapshot fitted and rounded, the app icon at the bottom right. Falls back to the app icon alone.
+        // A window that is already minimized with no snapshot: PrintWindow on it is empty, but DWM still has its picture.
+        // It is drawn as a DWM thumbnail on a window of ours far off screen, and that window is read back. UI thread only.
+        [StructLayout(LayoutKind.Sequential)] struct THUMBSIZE { public int cx, cy; }
+        [StructLayout(LayoutKind.Sequential)] struct THUMBPROPS { public int dwFlags; public RECT rcDestination, rcSource; public byte opacity; public int fVisible, fSourceClientAreaOnly; }
+        [DllImport("dwmapi.dll")] static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr src, out IntPtr thumb);
+        [DllImport("dwmapi.dll")] static extern int DwmUnregisterThumbnail(IntPtr thumb);
+        [DllImport("dwmapi.dll")] static extern int DwmQueryThumbnailSourceSize(IntPtr thumb, out THUMBSIZE size);
+        [DllImport("dwmapi.dll")] static extern int DwmUpdateThumbnailProperties(IntPtr thumb, ref THUMBPROPS p);
+
+        sealed class OffScreen : Form
+        {
+            public OffScreen() { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Color.Black; }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            protected override CreateParams CreateParams { get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000; return cp; } } // tool, no-activate
+        }
+
+        static bool reading; // one at a time
+        static void FromDwm(IntPtr hwnd)
+        {
+            var dock = DockForm.Instance;
+            int at, now = Environment.TickCount;
+            if (reading || dock == null || dock.InvokeRequired || (tried.TryGetValue(hwnd, out at) && unchecked(now - at) < 10000)) return;
+            reading = true; tried[hwnd] = now;
+            OffScreen host = null; IntPtr thumb = IntPtr.Zero;
+            Action done = () => { if (thumb != IntPtr.Zero) DwmUnregisterThumbnail(thumb); if (host != null) host.Dispose(); reading = false; };
+            try
+            {
+                Rectangle all = SystemInformation.VirtualScreen;
+                host = new OffScreen { Bounds = new Rectangle(all.Left - 2000, all.Top, 160, 160) };
+                THUMBSIZE src;
+                if (DwmRegisterThumbnail(host.Handle, hwnd, out thumb) != 0 || DwmQueryThumbnailSourceSize(thumb, out src) != 0 || src.cx < 40 || src.cy < 40) { done(); return; }
+                float s = Math.Min(160f / src.cx, 160f / src.cy);
+                int w = Math.Max(1, (int)(src.cx * s)), h = Math.Max(1, (int)(src.cy * s));
+                host.Show();
+                host.Bounds = new Rectangle(all.Left - 2000, all.Top, w, h);
+                var p = new THUMBPROPS { dwFlags = 0x1 | 0x4 | 0x8, rcDestination = new RECT { Right = w, Bottom = h }, opacity = 255, fVisible = 1 };
+                DwmUpdateThumbnailProperties(thumb, ref p);
+                var wait = new System.Windows.Forms.Timer { Interval = 250 }; // DWM needs a few frames to draw it
+                wait.Tick += (o, e) =>
+                {
+                    wait.Dispose();
+                    try
+                    {
+                        var shot = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+                        bool ok;
+                        using (Graphics g = Graphics.FromImage(shot))
+                        {
+                            IntPtr dc = g.GetHdc();
+                            try { ok = PrintWindow(host.Handle, dc, 2 /*PW_RENDERFULLCONTENT*/); } finally { g.ReleaseHdc(dc); }
+                        }
+                        if (!ok || Blank(shot)) { shot.Dispose(); return; } // tried again on a later rebuild
+                        lock (shots)
+                        {
+                            if (shots.ContainsKey(hwnd)) { shot.Dispose(); return; }
+                            shots[hwnd] = shot; composed.Remove(hwnd);
+                        }
+                        Save(hwnd);
+                        dock.RebuildSoon();
+                    }
+                    catch (Exception ex) { Program.Log(ex); }
+                    finally { done(); }
+                };
+                wait.Start();
+            }
+            catch (Exception ex) { Program.Log(ex); done(); }
+        }
+
+        // 96 px dock tile: the snapshot fitted and rounded, the app icon at the bottom right. The app icon alone only
+        // until a picture has been read.
         public static Bitmap Tile(IntPtr hwnd, Bitmap appIcon)
         {
             lock (shots)
             {
                 Bitmap c; if (composed.TryGetValue(hwnd, out c)) return c;
                 Bitmap shot; shots.TryGetValue(hwnd, out shot);
-                if (shot == null) return appIcon;
+                if (shot == null && (shot = Load(hwnd)) != null) shots[hwnd] = shot;
+                if (shot == null) { if (IsIconic(hwnd)) FromDwm(hwnd); return appIcon; }
                 const int S = 96;
                 c = new Bitmap(S, S, PixelFormat.Format32bppPArgb);
                 using (Graphics g = Graphics.FromImage(c))
@@ -154,16 +300,23 @@ namespace MacDock
                     if (appIcon != null) g.DrawImage(appIcon, S - 40, S - 40, 38, 38);
                 }
                 composed[hwnd] = c;
+                if (IsIconic(hwnd)) Save(hwnd);
                 return c;
             }
         }
 
         public static void Prune()
         {
+            Sweep();
             lock (shots)
                 foreach (IntPtr h in new List<IntPtr>(shots.Keys))
-                    if (!IsWindow(h)) { shots[h].Dispose(); shots.Remove(h); composed.Remove(h); }
+                    if (!IsWindow(h))
+                    {
+                        shots[h].Dispose(); shots.Remove(h); composed.Remove(h); tried.Remove(h);
+                        try { if (Directory.Exists(cache)) foreach (string f in Directory.GetFiles(cache, h.ToInt64() + "_*.png")) File.Delete(f); } catch { }
+                    }
         }
+        [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
     }
 
     sealed partial class DockForm

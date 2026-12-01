@@ -218,7 +218,7 @@ impl Fan {
             return;
         }
         let now = Instant::now();
-        let dt = now.duration_since(self.last).as_secs_f32().min(0.05);
+        let dt = crate::clock::frame_dt(now.duration_since(self.last).as_secs_f32());
         self.last = now;
         if let Some(c) = self.close_at {
             if c.elapsed().as_millis() >= 120 {

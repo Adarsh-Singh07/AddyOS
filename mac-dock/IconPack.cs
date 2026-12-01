@@ -25,7 +25,7 @@ namespace MacDock
 {
     static class IconPack
     {
-        const int Size = 96;            // stored icon resolution, same as the dock's other icons
+        const int Size = 256;           // stored icon resolution: the largest the dock or Launchpad draws (DrawIcon pre-scales)
         const double MarginTrim = 0.07; // macOS icon files carry transparent padding; trim it so they fill the dock cell
 
         static readonly string Folder = AppPaths.IconsDir;

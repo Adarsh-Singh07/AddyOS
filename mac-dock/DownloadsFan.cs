@@ -182,7 +182,7 @@ namespace MacDock
         string style;
         Rectangle panel;
 
-        static string StyleFile { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fanstyle.txt"); } }
+        static string StyleFile { get { return AppPaths.Setting("fanstyle.txt"); } }
         public static string GetStyle()
         {
             try { string s = File.ReadAllText(StyleFile).Trim().ToLowerInvariant(); if (s == "grid" || s == "list") return s; } catch { }
@@ -492,7 +492,7 @@ namespace MacDock
                 using (GraphicsPath gp = Layered.RoundedRect(lr, LabelH / 2f))
                 using (var b = new SolidBrush(Color.FromArgb(hot ? 215 : 190, hot ? 52 : 30, hot ? 52 : 30, hot ? 58 : 34)))
                 using (var rim = new Pen(Color.FromArgb(55, 255, 255, 255), 1f))
-                { g.FillPath(b, gp); g.DrawPath(rim, gp); }
+                { g.FillPath(b, gp); if (!GlassRim.Around(g, lr, LabelH / 2f)) g.DrawPath(rim, gp); }
                 using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252)))
                 using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center, Trimming = StringTrimming.None, FormatFlags = StringFormatFlags.NoWrap })
                     g.DrawString(dn, Typography.FontFor(font, dn), tb, lr, fmt);

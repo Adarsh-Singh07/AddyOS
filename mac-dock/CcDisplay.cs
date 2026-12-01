@@ -101,6 +101,7 @@ namespace MacDock
             CcGlyphs.Draw(g, low, left + Sx(7), cy, 0.7f * s, dim);
             var track = new Rectangle(left + Sx(24), cy - Sx(3), w - Sx(52), Sx(6));
             MediaBar(g, track, value, fg);
+            SliderKnob.Draw(g, track, value, set != null && media.Dragging == media.Bars.Count, s, fg, Color.FromArgb(62, fg), set == null ? null : "media" + media.Bars.Count, () => { if (media != null) MediaRefresh(); });
             CcGlyphs.Draw(g, high, track.Right + Sx(18), cy, 0.75f * s, dim);
             if (set != null) media.Bars.Add(new DisplayBar { Track = track, Hit = new Rectangle(track.Left - Sx(4), cy - Sx(12), track.Width + Sx(8), Sx(24)), Set = set, Value = value, Brightness = high == "warm" });
         }

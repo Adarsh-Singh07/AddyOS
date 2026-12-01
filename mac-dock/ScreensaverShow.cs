@@ -60,6 +60,7 @@ namespace MacDock
         {
             try
             {
+                if (args.Contains("thumbs")) { StandByScreens.DrawThumbs(); return 0; }
                 bool one;
                 using (new System.Threading.Mutex(true, "MacDockScreensaver", out one))
                 {

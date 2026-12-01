@@ -1,4 +1,4 @@
-// StandBy screensaver (like iPhone StandBy): full-screen panels - clock faces, calendar, weather, now playing, photos.
+// StandBy screensaver (like iPhone StandBy): full-screen screens chosen in Settings (ScreensaverScreens.cs).
 // Click, swipe, wheel or the arrow keys change panels; a vertical swipe or Up/Down changes the clock face; N toggles
 // the red night look. Pointer movement only shows the pointer and page dots; Esc, other keys or a right click leave.
 // No network of its own: weather is MacDock's own feed, asked only when "Weather panel" is switched on (off by default).
@@ -32,7 +32,10 @@ namespace MacDock
         public static readonly string[] ColourNames = { "White", "Orange", "Green", "Blue", "Pink", "Rainbow" };
         public int Colour;
         public readonly List<string> Panels = new List<string>();
-        public int Panel, From = -1, Dir = 1, Face;
+        public int Panel, From = -1, Dir = 1;
+        // Each clock screen keeps its own face; Face is the one of the screen showing.
+        public int[] FaceAt;
+        public int Face { get { return FaceAt[Panel]; } }
         public bool Night, Weather;
         public double Now, Switched = -9, Pointed = -9;
         bool? forced; // N key or night= argument
@@ -59,7 +62,6 @@ namespace MacDock
         public StandByState(Func<string, string> opt, SaverPhotos.Library photos)
         {
             Photos = photos;
-            Face = Math.Max(0, Array.IndexOf(Faces, opt("face") ?? Saver.StandByFace));
             Colour = Math.Max(0, Array.IndexOf(Colours, opt("colour") ?? Saver.StandByColour));
             Weather = (opt("weather") ?? (Saver.StandByWeather ? "on" : "off")) == "on";
             if (opt("night") != null) forced = opt("night") == "on";
@@ -69,12 +71,23 @@ namespace MacDock
             Save = opt("nosave") == null;
             int minute; if (int.TryParse(opt("alarm"), out minute)) AlarmTest = minute;
             if (opt("charging") == "on") PluggedAt = 1.5;
-            Panels.Add("clock");
-            foreach (string page in new[] { "widgets", "calendar", "weather", "music", "photos" })
-                if (page == "weather" ? Weather : on("page-" + page, "standby-page-" + page)) Panels.Add(page);
+            // The screens chosen in Settings (or given as arguments), starting with the chosen one.
+            bool thumb = opt("thumb") != null;
+            string listed = opt("screens"), face = opt("face"), wanted = opt("panel"), start = opt("start");
+            List<string> chosen = listed != null ? listed.Split(',').ToList() : StandByScreens.Chosen();
+            if (face != null) { start = "face:" + face; if (!chosen.Contains(start)) chosen.Insert(0, start); }
+            if (wanted != null)
+            {
+                start = wanted == "calendar" ? "date+calendar" : wanted == "weather" ? "date+weather" : wanted == "clock" ? chosen.FirstOrDefault(x => x.StartsWith("face:")) ?? "face:digital" : wanted;
+                if (!chosen.Contains(start)) chosen.Add(start);
+            }
+            Panels.AddRange(chosen.Where(x => thumb || Weather || !x.Contains("weather")));
+            if (Panels.Count == 0) Panels.Add("face:digital");
+            if (thumb) Weather = false; // previews never fetch
+            FaceAt = Panels.Select(x => x.StartsWith("face:") ? Math.Max(0, Array.IndexOf(Faces, x.Substring(5))) : 0).ToArray();
             Stacks = new StandByStacksState(Save, Weather, opt("rotate") == null ? (bool?)null : opt("rotate") == "on");
             Editing = opt("edit") == "on";
-            Panel = Math.Max(0, Panels.IndexOf(opt("panel") ?? "clock"));
+            Panel = Math.Max(0, Panels.IndexOf(start ?? (listed != null ? Panels[0] : StandByScreens.Start())));
             Night = NightNow();
         }
 
@@ -87,7 +100,8 @@ namespace MacDock
         }
 
         public void ToggleNight() { forced = !Night; Night = forced.Value; }
-        public string Page { get { return Panels[Panel]; } }
+        // The kind of screen showing: "clock", "pair" (two widgets), "widgets", "music" or "photos".
+        public string Page { get { string id = Panels[Panel]; return id.StartsWith("face:") ? "clock" : id.Contains("+") ? "pair" : id; } }
 
         // Wheel and touchpad: up and down turns the clock face or the stack under the pointer (the page elsewhere);
         // with Shift, or a sideways wheel, the page follows the scroll and settles when it stops.
@@ -159,7 +173,7 @@ namespace MacDock
             From = Panel; Dir = dir; Switched = Now; Slide0 = 0; Editing = false;
             Panel = (Panel + dir + Panels.Count) % Panels.Count; Program.Log("SAVER panel " + Panels[Panel]);
         }
-        public void NextFace(int dir) { FaceDir = dir; Face = (Face + dir + Faces.Length) % Faces.Length; Program.Log("SAVER face " + Faces[Face]); }
+        public void NextFace(int dir) { FaceDir = dir; FaceAt[Panel] = (Face + dir + Faces.Length) % Faces.Length; Program.Log("SAVER face " + Faces[Face]); }
         public void NextColour() { Colour = (Colour + 1) % Colours.Length; }
 
         public void Tick(double t)
@@ -222,8 +236,9 @@ namespace MacDock
             StandByPanel p;
             if (panels.TryGetValue(i, out p)) return p;
             string name = state.Panels[i];
-            p = name == "clock" ? new StandByClock(state) : name == "widgets" ? new StandByStacks(state) : name == "calendar" ? new StandByPair(state, "date", "calendar") : name == "weather" ? new StandByPair(state, "date", "weather")
-              : name == "music" ? new StandByMusic(state) : (StandByPanel)new StandByPhotos(state);
+            int plus = name.IndexOf('+');
+            p = name.StartsWith("face:") ? new StandByClock(state, i) : plus > 0 ? new StandByPair(state, name.Substring(0, plus), name.Substring(plus + 1))
+              : name == "widgets" ? new StandByStacks(state) : name == "music" ? new StandByMusic(state) : (StandByPanel)new StandByPhotos(state);
             p.Root.Background = Brushes.Black;
             p.Root.RenderTransform = new TranslateTransform();
             panels[i] = p;

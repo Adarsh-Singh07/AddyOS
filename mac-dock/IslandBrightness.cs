@@ -139,12 +139,7 @@ namespace MacDock
                     float w = Math.Max(h, (float)(track.Width * level));
                     if (level > 0.005)
                         using (var path = Layered.RoundedRect(new RectangleF(track.Left, track.Top, w, h), h / 2)) g.FillPath(title, path);
-                    if (hot)
-                    {
-                        float k = held ? 16 : 14, kx = Math.Max(track.Left, Math.Min(track.Right - k, track.Left + w - k / 2));
-                        using (var shade = new SolidBrush(A(Color.FromArgb(70, 0, 0, 0), alpha))) g.FillEllipse(shade, kx - 1, cy - k / 2, k + 2, k + 2);
-                        using (var knob = new SolidBrush(A(Color.White, alpha))) g.FillEllipse(knob, kx, cy - k / 2, k, k);
-                    }
+                    if (alpha >= 128) SliderKnob.Draw(g, track, level, held, 0.8f, A(IslandTheme.TextPrimary, alpha), A(IslandTheme.Button, alpha), "pop" + d.Id, () => { dragDirty = true; Wake(); });
                     popTracks[d.Id] = Rectangle.Round(new RectangleF(track.Left - TrackSlack, cy - 12, track.Width + 2 * TrackSlack, 24));
                     y += DisplayRow;
                 }

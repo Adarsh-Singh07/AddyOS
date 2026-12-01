@@ -42,7 +42,7 @@ namespace MacDock
             using (GraphicsPath p = Continuous(r, IslandTheme.CardRadius))
             using (var b = new LinearGradientBrush(RectangleF.Inflate(r, 0, 1), A(IslandTheme.CardTop, alpha), A(IslandTheme.CardBottom, alpha), 90f))
             using (var edge = new Pen(A(IslandTheme.Rim, alpha), 1f))
-            { g.FillPath(b, p); g.DrawPath(edge, p); } // soft material with a hairline rim
+            { g.FillPath(b, p); if (!GlassRim.Around(g, r, IslandTheme.CardRadius, alpha / 255f * GlassRim.Soft)) g.DrawPath(edge, p); } // soft material with the glass rim
         }
 
         // A list's tile (notification rows): a step fainter than a card, same corners.
@@ -64,7 +64,7 @@ namespace MacDock
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (GraphicsPath shape = Continuous(pill, Math.Min(pill.Height / 2f, IslandTheme.PanelRadius)))
             using (var fill = new SolidBrush(IslandTheme.Panel))
-            using (var rim = new Pen(IslandTheme.PanelRim, 1f)) { g.FillPath(fill, shape); g.DrawPath(rim, shape); }
+            g.FillPath(fill, shape);
             g.SmoothingMode = smoothing;
         }
 

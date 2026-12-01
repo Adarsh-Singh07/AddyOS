@@ -504,7 +504,7 @@ namespace MacDock
                 using (var text = new SolidBrush(on ? Color.FromArgb(255, 20, 22, 30) : Color.FromArgb(235, 255, 255, 255)))
                 {
                     g.FillPath(fill, cp);
-                    if (!on) g.DrawPath(rim, cp);
+                    if (!on && !GlassRim.Around(g, r, panelStyle ? Px(9) : 17)) g.DrawPath(rim, cp);
                     g.DrawString(Categories[i], ChipFont, text, r, Typography.Format(StringAlignment.Center));
                 }
             }

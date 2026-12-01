@@ -55,12 +55,13 @@ namespace MacDock
                 if (info.Id == "display" || info.Id == "sound")
                 {
                     g.DrawString(name, title, tb, new RectangleF(r.Left + 18 * s, r.Top + 8 * s, r.Width - 30 * s, 20 * s), left);
-                    var track = new RectangleF(r.Left + 36 * s, r.Top + r.Height - 22 * s, r.Width - 72 * s, 4 * s);
-                    Fill(g, track, 2 * s, Color.FromArgb(70, 255, 255, 255));
-                    Fill(g, new RectangleF(track.X, track.Y, track.Width * 0.38f, track.Height), 2 * s, fg);
+                    var track = new RectangleF(r.Left + 36 * s, r.Top + r.Height - 23 * s, r.Width - 74 * s, 6 * s);
+                    Fill(g, track, 3 * s, Color.FromArgb(70, 255, 255, 255));
+                    Fill(g, new RectangleF(track.X, track.Y, track.Width * 0.38f, track.Height), 3 * s, fg);
                     bool sun = info.Id == "display";
-                    CcGlyphs.Draw(g, sun ? "sunmin" : "speaker", r.Left + 20 * s, track.Y + 2 * s, 0.68f * s, fg);
-                    CcGlyphs.Draw(g, sun ? "warm" : "speakerwave", r.Right - 19 * s, track.Y + 2 * s, 0.75f * s, fg);
+                    CcGlyphs.Draw(g, sun ? "sunmin" : "speaker", r.Left + 20 * s, track.Y + 3 * s, 0.68f * s, fg);
+                    CcGlyphs.Draw(g, sun ? "warm" : "speakerwave", r.Right - 19 * s, track.Y + 3 * s, 0.75f * s, fg);
+                    SliderKnob.Draw(g, track, 0.38, false, s, fg, Color.FromArgb(70, 255, 255, 255));
                     return;
                 }
                 if (info.Id == "now")
@@ -200,6 +201,7 @@ namespace MacDock
         readonly Point anchor;
         readonly int barBottom;
         readonly Rectangle screen;
+        readonly int floor;                    // the sheet and the grid end above the dock
         readonly List<Tile> tiles = new List<Tile>();
         readonly CcLayer grid = new CcLayer(false, false), ghost = new CcLayer(false, true);
         readonly VsyncDriver vsync;
@@ -234,16 +236,17 @@ namespace MacDock
         {
             this.anchor = anchor;
             this.barBottom = barBottom;
-            s = Math.Max(1f, Dpi.Of(new Rectangle(anchor, new Size(1, 1))));
+            s = Panels.CcScale(anchor); // the panel's scale, so the tiles do not jump
             PanelRow.Scale = s;
             screen = Screen.FromPoint(anchor).Bounds;
+            floor = DockForm.ClearBottom(Screen.FromPoint(anchor));
             uses = CcPrivacy.On ? CcPrivacy.Last : new List<CapUse>();
 
             // Same horizontal place as the panel, so the tiles do not jump when editing starts.
             int panelW = Px(CcLayout.Width) + 40;
             int left = Math.Max(screen.Left, Math.Min(anchor.X - panelW / 2, screen.Right - panelW)) + 20 - Px(Pad);
             int y = anchor.Y + 6 - Px(Pad) / 2;
-            var bounds = new Rectangle(left, Math.Max(barBottom, y), Px(CcLayout.Width + Pad * 2), screen.Bottom - Math.Max(barBottom, y));
+            var bounds = new Rectangle(left, Math.Max(barBottom, y), Px(CcLayout.Width + Pad * 2), floor - Math.Max(barBottom, y));
             top = anchor.Y + 6 - bounds.Top + (uses.Count > 0 ? Px(28 + CcLayout.Gap) : 0);
 
             CreateSheet(bounds.Left);

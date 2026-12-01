@@ -85,7 +85,19 @@ namespace MacDock
             RectangleF rc = r.Rect;
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath p = Layered.RoundedRect(rc, 14 * s)) WxArt.FillSky(g, p, rc, d, 225);
+            // the sky is the panel's own card, edge to edge, with that card's single rim (not a second card inside it)
+            Rectangle card = cards.Find(c => c.Contains((int)(rc.Left + rc.Width / 2), (int)(rc.Top + 4)));
+            RectangleF sky = card.IsEmpty ? rc : new RectangleF(card.Left + 0.5f, card.Top + 0.5f, card.Width - 1, card.Height - 1);
+            float round = card.IsEmpty ? 14 * s : Math.Min(CardRadius, card.Height / 2f);
+            using (GraphicsPath p = Layered.RoundedRect(sky, round))
+            {
+                WxArt.FillSky(g, p, sky, d, 225);
+                if (!card.IsEmpty)
+                {
+                    if (GlassRim.On) GlassRim.Draw(g, sky, round, s, true);
+                    else using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f)) g.DrawPath(rim, p);
+                }
+            }
             Color white = Color.White, dim = Color.FromArgb(195, 255, 255, 255);
             float x = rc.Left + 12 * s, w = rc.Width - 24 * s, y = rc.Top + 8 * s;
 

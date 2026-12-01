@@ -21,6 +21,7 @@ namespace MacDock
         public event Action<GestureKind, int> Began;      // kind, finger count
         public event Action<double> Changed;              // 0 = start, 1 = a full gesture
         public event Action<bool, double> Ended;          // commit, final progress
+        public event Action<int, double> Missed;          // a touch with enough fingers that moved but made no gesture
 
         public double Sensitivity = 1;                    // above 1: shorter movements are enough
         public int SwipeFingers = 3;                      // 4 while three-finger drag has the three-finger movements
@@ -28,14 +29,16 @@ namespace MacDock
         const double SwipeStart = 0.05, SwipeFull = 0.32; // pad heights
         const double PinchStart = 0.14, PinchFull = 0.40; // change of the fingers' spread, as a fraction of the start
         const double EdgeZone = 0.045, EdgeReach = 0.35, EdgeStart = 0.14, EdgeSeconds = 0.7;
-        const double Quiet = 0.25;                        // no frames for this long: the fingers are gone
+        const double Quiet = 0.4;                         // no frames for this long: the fingers are gone
+        const double Grace = 0.07;                        // a finger may drop out this briefly during a gesture
 
         enum State { Idle, Watching, Active, Spent }
         State state;
         GestureKind kind;
         readonly Dictionary<int, Finger> start = new Dictionary<int, Finger>();
-        double startCx, startCy, startSpread, downAt, lastAt;
-        double progress, velocity, aspect = 1.5;
+        double startCx, startCy, startSpread, downAt, lastAt, wholeAt;
+        double progress, velocity, aspect = 1.5, travel;
+        int most;                                         // the most fingers seen in this touch, and how far they moved
         bool edge;
 
         public bool IsActive { get { return state == State.Active; } }
@@ -43,18 +46,29 @@ namespace MacDock
         public void Frame(IList<Finger> f, double padAspect, double now)
         {
             if (state != State.Idle && now - lastAt > Quiet) Reset();
-            double dt = Math.Max(0.001, now - lastAt);
             lastAt = now;
             aspect = padAspect;
             int n = f.Count;
 
-            if (n == 0) { Finish(true); state = State.Idle; return; }
+            if (n == 0)
+            {
+                if (state == State.Watching && most >= Math.Max(4, SwipeFingers) && travel >= SwipeStart && Missed != null) Missed(most, travel);
+                most = 0; travel = 0;
+                Finish(true); state = State.Idle; return;
+            }
             if (state == State.Spent) return;
             if (state == State.Active)
             {
-                // A finger lifting (or one more landing) ends the gesture; the rest of the touch is ignored.
-                if (n != start.Count || !SameIds(f)) { Finish(true); state = State.Spent; return; }
-                double p = Progress(f);
+                // A finger that stays lifted ends the gesture, and the rest of the touch is ignored. A momentary dropout,
+                // or an extra contact (a resting palm or thumb), does not.
+                if (!HasStart(f))
+                {
+                    if (now - wholeAt > Grace) { Finish(true); state = State.Spent; }
+                    return;
+                }
+                double dt = Math.Max(0.001, now - wholeAt);
+                wholeAt = now;
+                double p = Progress(Started(f));
                 velocity = velocity * 0.6 + (p - progress) / dt * 0.4;
                 progress = p;
                 if (Changed != null) Changed(p);
@@ -64,8 +78,8 @@ namespace MacDock
             if (n < 2) { state = State.Idle; return; }
             if (state == State.Idle || n != start.Count || !SameIds(f))
             {
+                // Fingers still landing, or one dropping out for a moment: measure again from here.
                 bool fresh = state == State.Idle || start.Count < 2;
-                if (state == State.Watching && n < start.Count) { state = State.Spent; return; } // fingers lifting
                 Baseline(f);
                 if (fresh) downAt = now;
                 if (n == 2)
@@ -80,12 +94,13 @@ namespace MacDock
 
             double cx, cy; Centre(f, out cx, out cy);
             double dx = cx - startCx, dy = cy - startCy, d = Math.Sqrt(dx * dx + dy * dy);
+            if (n >= most) { most = n; travel = Math.Max(travel, d); }
 
             if (n == 2)
             {
                 if (edge && now - downAt <= EdgeSeconds && -dx >= EdgeStart / Sensitivity && -dx > 2 * Math.Abs(dy) && Together(f, dx / d, dy / d, d))
                 {
-                    Start(GestureKind.EdgeLeft, n, 1);
+                    wholeAt = now; Start(GestureKind.EdgeLeft, n, 1);
                 }
                 return;
             }
@@ -97,7 +112,7 @@ namespace MacDock
                 if (Math.Abs(dy) > 1.3 * Math.Abs(dx)) k = dy < 0 ? GestureKind.SwipeUp : GestureKind.SwipeDown;
                 else if (Math.Abs(dx) > 1.3 * Math.Abs(dy)) k = dx < 0 ? GestureKind.SwipeLeft : GestureKind.SwipeRight;
                 else return;
-                kind = k; Start(k, n, Progress(f));
+                kind = k; wholeAt = now; Start(k, n, Progress(f));
                 return;
             }
             if (n >= 4 && !together && startSpread > 0.02)
@@ -105,7 +120,7 @@ namespace MacDock
                 double s = Spread(f) / startSpread - 1;
                 if (Math.Abs(s) >= PinchStart / Sensitivity)
                 {
-                    kind = s < 0 ? GestureKind.Pinch : GestureKind.Spread; Start(kind, n, Progress(f));
+                    kind = s < 0 ? GestureKind.Pinch : GestureKind.Spread; wholeAt = now; Start(kind, n, Progress(f));
                 }
             }
         }
@@ -121,6 +136,7 @@ namespace MacDock
             Finish(false);
             state = State.Idle;
             start.Clear();
+            most = 0; travel = 0;
         }
 
         void Start(GestureKind k, int fingers, double p)
@@ -134,8 +150,10 @@ namespace MacDock
         {
             if (state != State.Active) return;
             state = State.Spent;
+            // Moving between apps takes only a short swipe.
+            bool sideways = kind == GestureKind.SwipeLeft || kind == GestureKind.SwipeRight;
             bool commit = lifted && (kind == GestureKind.EdgeLeft
-                || (velocity > -0.8 && (progress >= 0.45 || (velocity > 1.2 && progress > 0.08))));
+                || (velocity > -0.8 && (progress >= (sideways ? 0.25 : 0.45) || (velocity > (sideways ? 0.6 : 1.2) && progress > (sideways ? 0.04 : 0.08)))));
             if (Ended != null) Ended(commit, progress);
         }
 
@@ -153,13 +171,28 @@ namespace MacDock
             return true;
         }
 
-        // Every finger moves the same way (a swipe), unlike a pinch where the thumb stays or goes the other way.
+        bool HasStart(IList<Finger> f)
+        {
+            int found = 0;
+            foreach (Finger p in f) if (start.ContainsKey(p.Id)) found++;
+            return found == start.Count;
+        }
+
+        List<Finger> Started(IList<Finger> f)
+        {
+            var l = new List<Finger>();
+            foreach (Finger p in f) if (start.ContainsKey(p.Id)) l.Add(p);
+            return l;
+        }
+
+        // Every finger moves the same way (a swipe), unlike a pinch where the thumb stays or goes the other way. Loose
+        // enough for a thumb that trails the other fingers.
         bool Together(IList<Finger> f, double ux, double uy, double d)
         {
             foreach (Finger p in f)
             {
                 Finger s = start[p.Id];
-                if ((p.X - s.X) * ux + (p.Y - s.Y) * uy < 0.4 * d) return false;
+                if ((p.X - s.X) * ux + (p.Y - s.Y) * uy < 0.2 * d) return false;
             }
             return true;
         }

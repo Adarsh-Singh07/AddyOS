@@ -164,16 +164,30 @@ pub fn toggle_mute() {
     }
 }
 
-/// Current display brightness (laptops) via WMI through a hidden PowerShell: only ever called off the UI thread.
+/// Current display brightness (laptops) via WMI's COM API (no child process): only ever called off the UI thread.
 pub fn get_brightness_blocking() -> Option<i32> {
-    use std::os::windows::process::CommandExt;
-    let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness).CurrentBrightness"]).creation_flags(0x08000000).output().ok()?;
-    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+    crate::wmi::brightness()
 }
+/// Slider drags arrive faster than WMI answers: only the newest value is kept and sent (as the C# build).
 pub fn set_brightness_async(v: i32) {
-    use std::os::windows::process::CommandExt;
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &format!("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1,{})", v)]).creation_flags(0x08000000).status();
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    static WANTED: AtomicI32 = AtomicI32::new(-1);
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    WANTED.store(v, Ordering::SeqCst);
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| loop {
+        let v = WANTED.swap(-1, Ordering::SeqCst);
+        if v < 0 {
+            RUNNING.store(false, Ordering::SeqCst);
+            // a value stored between the swap and the store would otherwise wait for the next drag
+            if WANTED.load(Ordering::SeqCst) >= 0 && !RUNNING.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            return;
+        }
+        crate::wmi::set_brightness(v);
     });
 }
 

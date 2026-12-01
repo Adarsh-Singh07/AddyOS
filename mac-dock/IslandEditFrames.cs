@@ -73,12 +73,12 @@ namespace MacDock
                         var pill = new RectangleF(3, 0, TabPage, h / us);
                         using (GraphicsPath p = Continuous(pill, IslandTheme.PanelRadius))
                         using (var fill = new SolidBrush(IslandTheme.Panel))
-                        using (var rim = new Pen(IslandTheme.PanelRim, 1f)) { g.FillPath(fill, p); g.DrawPath(rim, p); }
+                        g.FillPath(fill, p);
                         if (sheet == 0) continue;
                         var inner = RectangleF.Inflate(pill, -IslandTheme.CardInset, -IslandTheme.CardInset);
                         using (GraphicsPath p = Continuous(inner, IslandTheme.SheetRadius))
                         using (var fill = new SolidBrush(IslandTheme.Sheet))
-                        using (var rim = new Pen(IslandTheme.Rim, 1f)) { g.FillPath(fill, p); g.DrawPath(rim, p); }
+                        using (var rim = new Pen(IslandTheme.Rim, 1f)) { g.FillPath(fill, p); if (!GlassRim.Around(g, inner, IslandTheme.SheetRadius, GlassRim.Soft)) g.DrawPath(rim, p); }
                     }
             }
             bool was = gallery;

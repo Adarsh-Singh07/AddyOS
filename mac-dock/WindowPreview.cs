@@ -1,6 +1,6 @@
 // Hover popup above a dock icon: a live DWM thumbnail + title for each of an app's windows. Click one to focus it.
 // Glass is a layered window (the same Launchpad glass as the dock menu). DWM thumbnails can't render onto a layered
-// window, so a second, plain topmost window sits above it, clipped to just the thumbnail tiles.
+// window drawn that way, so a second topmost window (faded by window alpha) sits above it, clipped to the thumbnail tiles.
 
 using System;
 using System.Collections.Generic;
@@ -73,14 +73,18 @@ namespace MacDock
         [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint cmd, byte[] data, ref uint size, uint headerSize);
         static WindowPreview watcher; // raw input registration is per process: the last pinned preview owns it
 
-        // Presses and Esc anywhere, as raw input: no hook in the input path, and a tap shorter than a timer tick still counts.
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+        const int EscKey = 0x4553; // Esc closes the card: a shortcut held only while the card is open
+
+        // Mouse presses anywhere, as raw input: no hook in the input path, and a tap shorter than a timer tick still counts.
         void Watch(bool on)
         {
             if (!on && watcher != this) return;
             watcher = on ? this : null;
             uint flags = on ? 0x100u : 0x1u; // RIDEV_INPUTSINK : RIDEV_REMOVE
             IntPtr to = on ? Handle : IntPtr.Zero;
-            RegisterRawInputDevices(new[] { new RAWDEV { Page = 1, Usage = 2, Flags = flags, Target = to }, new RAWDEV { Page = 1, Usage = 6, Flags = flags, Target = to } }, 2, (uint)Marshal.SizeOf(typeof(RAWDEV)));
+            RegisterRawInputDevices(new[] { new RAWDEV { Page = 1, Usage = 2, Flags = flags, Target = to } }, 1,(uint)Marshal.SizeOf(typeof(RAWDEV)));
         }
 
         protected override void WndProc(ref Message m)
@@ -96,9 +100,9 @@ namespace MacDock
                         NativeMethods.POINT p; NativeMethods.GetCursorPos(out p);
                         PressedAt(new Point(p.X, p.Y));
                     }
-                    else if (type == 1 && BitConverter.ToUInt16(d, at + 6) == 0x1B && (BitConverter.ToUInt16(d, at + 2) & 1) == 0) closing = true;
                 }
             }
+            if (m.Msg == 0x0312 && (int)m.WParam == EscKey) { if (Pinned) closing = true; else Close(); return; } // WM_HOTKEY
             base.WndProc(ref m);
         }
 
@@ -267,17 +271,21 @@ namespace MacDock
             }
             base.Show();
             host.Bounds = Bounds;
+            // Alpha and clip go on while still hidden: shown first, it flashed as a black block before its tiles arrived.
+            // At least 1, not 0: DWM then composes the thumbnails before the first fade step, so no tile appears empty.
+            host.Fade(Math.Max(1, curAlpha));
+            SetupThumbs();
             host.Show();
-            xo = new ThumbHost(true); xo.Bounds = new Rectangle(Left, Top, XSize + 2, XSize + 2);
+            xo = new ThumbHost(); xo.Bounds = new Rectangle(Left, Top, XSize + 2, XSize + 2);
             xo.Show();
             NoPeek(Handle); NoPeek(host.Handle); NoPeek(xo.Handle);
-            SetupThumbs();
             Redraw();
             if (dragMode) Pinned = false; // opened under a file drag: leaving still closes it
             if (Pinned) Watch(true);
             timer.Start();
             if (slideAt != DateTime.MinValue) { slider = new VsyncDriver(this, Slide); slider.Wake(); }
             if (from != null) from.Close(); // only now, so there is never a frame without a card
+            RegisterHotKey(Handle, EscKey, 0x4000, 0x1B); // after the old card let go of it (MOD_NOREPEAT)
         }
 
         // Only the position changes: the drawn card is moved (its blur follows each present), never redrawn.
@@ -313,7 +321,7 @@ namespace MacDock
                 {
                     dwFlags = 0x1 | 0x4 | 0x8, // destination, opacity, visible
                     rcDestination = new Win32.RECT { Left = t.Box.Left, Top = t.Box.Top, Right = t.Box.Right, Bottom = t.Box.Bottom },
-                    opacity = (byte)curAlpha, fVisible = 1
+                    opacity = 255, fVisible = 1
                 };
                 DwmUpdateThumbnailProperties(th, ref p);
                 IntPtr r = CreateRoundRectRgn(t.Box.Left, t.Box.Top, t.Box.Right + 1, t.Box.Bottom + 1, 10, 10);
@@ -416,18 +424,13 @@ namespace MacDock
             }
             if (Pinned && down && !wasDown) PressedAt(sp); // touch and pen presses may not arrive as raw mouse input
             wasDown = down;
-            if ((Win32.GetAsyncKeyState(0x1B) & 0x8000) != 0) { if (Pinned) closing = true; else Close(); }
         }
 
+        // The whole thumbnail layer fades with the card. Fading each thumbnail instead blended it with the opaque black host.
         void ApplyFade()
         {
-            foreach (Tile t in tiles)
-            {
-                if (t.Thumb == IntPtr.Zero) continue;
-                var p = new THUMBPROPS { dwFlags = 0x4, opacity = (byte)curAlpha };
-                DwmUpdateThumbnailProperties(t.Thumb, ref p);
-            }
-            Redraw();
+            Redraw(); // first: the card must never trail its thumbnails by a frame
+            host.Fade(curAlpha);
         }
 
         void Redraw()
@@ -496,7 +499,7 @@ namespace MacDock
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            timer.Stop(); if (slider != null) slider.Sleep(); Watch(false); SetPeek(IntPtr.Zero);
+            timer.Stop(); if (slider != null) slider.Sleep(); Watch(false); SetPeek(IntPtr.Zero); UnregisterHotKey(Handle, EscKey);
             foreach (Tile t in tiles) if (t.Thumb != IntPtr.Zero) { DwmUnregisterThumbnail(t.Thumb); t.Thumb = IntPtr.Zero; }
             host.Close(); if (xo != null) xo.Close();
             base.OnFormClosed(e);
@@ -512,17 +515,16 @@ namespace MacDock
 
         sealed class ThumbHost : Form
         {
-            readonly bool layered;
-            public ThumbHost() : this(false) { }
-            public ThumbHost(bool layered)
+            [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
+            public void Fade(int alpha) { SetLayeredWindowAttributes(Handle, 0, (byte)alpha, 2); } // LWA_ALPHA; not for the X's window
+            public ThumbHost()
             {
-                this.layered = layered;
                 FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
                 BackColor = Color.Black;
             }
             protected override CreateParams CreateParams
             {
-                get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000 | 0x20 | (layered ? 0x80000 : 0); return cp; } // tool, no-activate, transparent to mouse
+                get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80 | 0x08000000 | 0x20 | 0x80000; return cp; } // tool, no-activate, transparent to mouse, layered
             }
             protected override bool ShowWithoutActivation { get { return true; } }
         }

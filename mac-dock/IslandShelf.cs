@@ -26,7 +26,8 @@ namespace MacDock
         readonly List<ShelfItem> shelf = new List<ShelfItem>();
         readonly List<ShelfRect> shelfRects = new List<ShelfRect>();
         bool shelfTab, dropOver, draggingOut, shelfPressed;
-        int shelfScroll;
+        double shelfScroll;              // rows; the drawn position follows it on a spring
+        Spring shelfShown = new Spring(0);
         Point shelfPressAt;
         ShelfItem shelfPressItem;
         Spring aDrop = new Spring(0); // not readonly: Spring is a struct
@@ -158,10 +159,25 @@ namespace MacDock
             if (editing) { ScrollEdit(-e.Delta / 120.0 * EditPitch * 0.6); StartFrames(); return; }
             if (StackWheel(-e.Delta)) return;
             if (mode != Mode.Panel || e.Delta == 0) return;
-            if (clipTab) { ClipWheel(e.Delta); return; }
-            if (!shelfTab) return;
-            shelfScroll += e.Delta < 0 ? 1 : -1;
+            ListWheel(-e.Delta / 120.0); // one row a notch, small steps in proportion
+        }
+
+        // Moves the clipboard or shelf list by "rows" (positive: down the list).
+        void ListWheel(double rows)
+        {
+            if (clipTab) clipScroll = Math.Max(0, Math.Min(Math.Max(0, clips.Count - Math.Min(ClipMax, clips.Count)), clipScroll + rows));
+            else if (shelfTab) shelfScroll = Math.Max(0, Math.Min(Math.Max(0, (shelf.Count + ShelfCols - 1) / ShelfCols - ShelfRows), shelfScroll + rows));
+            else return;
+            dragDirty = true;
             Wake();
+        }
+
+        // True while the drawn list is still on its way.
+        static bool StepList(ref Spring shown, double to, double dt)
+        {
+            if (shown.IsSettled(to, 0.004)) { shown.Snap(to); return false; }
+            shown.Step(to, 20, 1.0, dt);
+            return true;
         }
 
         // ---------- drawing ----------
@@ -169,7 +185,8 @@ namespace MacDock
         bool StepShelf(double dt)
         {
             double to = dropOver ? 1 : 0;
-            if (aDrop.IsSettled(to, 0.004)) { aDrop.Snap(to); return false; }
+            bool busy = shelfTab && StepList(ref shelfShown, shelfScroll, dt);
+            if (aDrop.IsSettled(to, 0.004)) { aDrop.Snap(to); return busy; }
             aDrop.Step(to, 22, 1.0, dt);
             return true;
         }
@@ -188,12 +205,19 @@ namespace MacDock
                 g.DrawString(dropOver ? "Drop to add" : "Drag files here", bodyFont, dropOver ? white : gray, area, center);
 
             float tw = area.Width / ShelfCols, icon = 36 * Ds;
-            for (int i = shelfScroll * ShelfCols; i < shelf.Count && i < (shelfScroll + ShelfRows) * ShelfCols; i++)
+            double pos = Math.Max(0, Math.Min(shelfShown.Value, rows - ShelfRows));
+            int first = (int)pos, shift = (int)Math.Round((pos - first) * ShelfTileH);
+            var view = Rectangle.Ceiling(area);
+            var clip = g.Save();
+            g.SetClip(area, CombineMode.Intersect);
+            for (int i = first * ShelfCols; i < shelf.Count && i < (first + ShelfRows + 1) * ShelfCols; i++)
             {
                 ShelfItem item = shelf[i];
-                int cell = i - shelfScroll * ShelfCols;
-                var r = new Rectangle((int)(area.Left + (cell % ShelfCols) * tw), (int)(area.Top + (cell / ShelfCols) * ShelfTileH), (int)tw, ShelfTileH);
-                bool hot = !dropOver && r.Contains(cur);
+                int cell = i - first * ShelfCols;
+                var r = new Rectangle((int)(area.Left + (cell % ShelfCols) * tw), (int)(area.Top + (cell / ShelfCols) * ShelfTileH) - shift, (int)tw, ShelfTileH);
+                var seen = Rectangle.Intersect(r, view);
+                if (seen.IsEmpty) continue;
+                bool hot = !dropOver && seen.Contains(cur);
                 if (hot)
                 {
                     using (var path = Layered.RoundedRect(Rectangle.Inflate(r, -2, -2), 12))
@@ -202,7 +226,7 @@ namespace MacDock
                     // Remove button; its hit comes before the tile so a press on it never starts a drag.
                     float d = 16 * Ds;
                     var x = new Rectangle((int)(r.Right - d - 4), r.Top + 3, (int)d, (int)d);
-                    hits.Add(new Hit { Rect = x, Click = () => ShelfRemove(item) });
+                    if (view.Contains(x)) hits.Add(new Hit { Rect = x, Click = () => ShelfRemove(item) });
                 }
                 Bitmap bmp = item.Icon;
                 if (bmp != null)
@@ -226,8 +250,9 @@ namespace MacDock
                         g.DrawLine(pen, bx + d - m, by + m, bx + m, by + d - m);
                     }
                 }
-                shelfRects.Add(new ShelfRect { Rect = r, Item = item });
+                shelfRects.Add(new ShelfRect { Rect = seen, Item = item });
             }
+            g.Restore(clip);
 
             double drop = Math.Max(0, Math.Min(1, aDrop.Value));
             if (drop > 0.01)

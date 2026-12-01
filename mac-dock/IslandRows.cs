@@ -258,7 +258,7 @@ namespace MacDock
                 return true;
             }, "Could not save the number of rows.");
             if (IslandStackRows.Limit < IslandStackRows.Requested)
-                Note("This screen fits " + IslandStackRows.Limit + (IslandStackRows.Limit == 1 ? " row" : " rows") + "; cards of the other rows join the last one shown.");
+                Note("This screen fits " + IslandStackRows.Limit + (IslandStackRows.Limit == 1 ? " row" : " rows") + "; extra rows join the last.");
         }
 
         void RowCardLists()

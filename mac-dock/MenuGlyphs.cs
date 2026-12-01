@@ -58,6 +58,12 @@ namespace MacDock
                 case "folder.open": Folder(g, p); Line(g, p, -8.5f, -1.5f, 8.5f, -1.5f); break;
                 case "folder.minus": Folder(g, p); Line(g, p, -3, 1.2f, 3, 1.2f); break;
                 case "folder.plus": Folder(g, p); Line(g, p, -3, 1.2f, 3, 1.2f); Line(g, p, 0, -1.8f, 0, 4.2f); break;
+                case "eye.slash":
+                    g.DrawBezier(p, -9, 0, -4.5f, -7.5f, 4.5f, -7.5f, 9, 0);
+                    g.DrawBezier(p, -9, 0, -4.5f, 7.5f, 4.5f, 7.5f, 9, 0);
+                    g.DrawEllipse(p, -2.6f, -2.6f, 5.2f, 5.2f);
+                    Line(g, p, -7.5f, -7.5f, 7.5f, 7.5f);
+                    break;
                 case "pin":
                 case "pin.slash":
                     Line(g, p, -3.5f, -8, 3.5f, -8);

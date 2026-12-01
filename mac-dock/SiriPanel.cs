@@ -280,7 +280,7 @@ namespace MacDock
                     using (var path = Layered.RoundedRect(entry, reply ? entry.Height / 2 - 0.5f : Math.Min(40 * s, entry.Height / 2 - 0.5f)))
                     using (var fill = new SolidBrush(Color.FromArgb((int)(240 * shownField), 6, 6, 9)))
                     using (var rim = new Pen(Color.FromArgb((int)(48 * shownField), 255, 255, 255), s))
-                    { g.FillPath(fill, path); g.DrawPath(rim, path); }
+                    { g.FillPath(fill, path); if (!GlassRim.Around(g, entry, reply ? entry.Height / 2 : Math.Min(40 * s, entry.Height / 2), (float)shownField, s)) g.DrawPath(rim, path); }
 
                 // a faint light spilling under the glass
                 Glow(g, cx, drop.Bottom, drop.Width * 0.9f, 34 * s, Color.FromArgb((int)(34 * orbW * grown), 190, 200, 235));

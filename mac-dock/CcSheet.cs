@@ -26,6 +26,7 @@ namespace MacDock
                 case "focus": return "focus";
                 case "cast": return "cast";
                 case "localsend": return "localsend";
+                case "airdrop": return "airdrop";
                 case "nightlight": return "nightlight";
                 case "battery": case "saver": return "battery";
                 case "accessibility": return "accessibility";
@@ -58,7 +59,7 @@ namespace MacDock
         int SheetHeight(List<PanelRow> list)
         {
             int h = Sx(52) + list.Skip(1).Sum(r => r.Height) + Sx(10);
-            int max = Screen.FromPoint(anchor).WorkingArea.Bottom - Top - Gutter * 2;
+            int max = DockForm.ClearBottom(Screen.FromPoint(anchor)) - Top - Gutter * 2;
             return Math.Max(Sx(120), Math.Min(h, max));
         }
 
@@ -173,6 +174,7 @@ namespace MacDock
                     case RowKind.Slider:
                         var track = new Rectangle(rc.Left + Sx(12), rc.Top + rc.Height / 2 - Sx(3), rc.Width - Sx(24), Sx(6));
                         MediaBar(g, track, r.Value, fg);
+                        SliderKnob.Draw(g, track, r.Value, v.Dragging == v.Bars.Count, PanelRow.Scale, fg, Color.FromArgb(62, fg), "sheet" + v.Bars.Count, () => { if (media != null) MediaRefresh(); });
                         v.Bars.Add(new DisplayBar { Track = track, Hit = Rectangle.Intersect(rc, area), Value = r.Value,Set = at => { r.Value = at; if (r.ValueChanged != null) r.ValueChanged(at); } });
                         break;
                     case RowKind.Separator:
@@ -225,7 +227,7 @@ namespace MacDock
             try { if (id != "localsend" && id != "battery") rows = CachedRows(id, panel); }
             catch (Exception ex) { Program.Log(ex); }
             if (rows != null) return rows;
-            string name = id == "wifi" ? "Wi-Fi" : id == "bluetooth" ? "Bluetooth" : id == "cast" ? "Screen Mirroring" : id == "localsend" ? "LocalSend"
+            string name = id == "wifi" ? "Wi-Fi" : id == "bluetooth" ? "Bluetooth" : id == "cast" ? "Screen Mirroring" : id == "localsend" ? "LocalSend" : id == "airdrop" ? "AirDrop"
                 : id == "nightlight" ? "Night Light" : id == "battery" ? "Battery" : id == "accessibility" ? "Accessibility Shortcuts" : id == "hearing" ? "Hearing" : "Focus";
             return new List<PanelRow> { PanelRow.Title(name), PanelRow.Info("Status", "Loading...") };
         }
@@ -238,6 +240,7 @@ namespace MacDock
                 case "bluetooth": Background(panel, () => BluetoothRows(panel)); break;
                 case "cast": Background(panel, () => CastRows(panel)); Task.Run(() => CastScan(panel, 25)); break;
                 case "localsend": Background(panel, () => LocalSendRows(panel)); break;
+                case "airdrop": AirDropLive(panel); break;
                 case "nightlight": Background(panel, () => { if (NightLight.NeedsRead) NightLight.ReadActual(); return NightLightRows(); }); break;
                 case "battery": Background(panel, BatteryRows); break;
                 case "accessibility": Background(panel, AccessibilityRows); break;

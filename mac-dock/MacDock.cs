@@ -28,11 +28,12 @@ namespace MacDock
         internal static bool QuitRequested; // set only by the deliberate "Quit MacDock" menu item
 
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetProcessWorkingSetSizeEx(IntPtr process, IntPtr min, IntPtr max, uint flags);
-        [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr process, int infoClass, ref int value, int size);
+        // Windows restarts the dock if it crashes or hangs (after 60 s of running); a deliberate Quit never does.
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int RegisterApplicationRestart(string args, int flags);
 
         [DllImport("user32.dll")] static extern void DisableProcessWindowsGhosting();
 
-        // Starts the replacement instance directly (no cmd.exe / schtasks chain). "--wait" lets this one exit first.
+        // Starts the replacement instance directly (no cmd.exe chain). "--wait" lets this one exit first.
         internal static bool Relaunch()
         {
             TaskbarControl.Handoff = true;
@@ -90,6 +91,16 @@ namespace MacDock
             catch { return false; }
         }
 
+        // Starts a console program in its own minimised window that does not take the focus (visible in the taskbar list).
+        internal static Process StartMinimized(string exe, string args)
+        {
+            var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.fl = 1; si.sw = 7; // STARTF_USESHOWWINDOW, SW_SHOWMINNOACTIVE
+            PROCINFO pi;
+            if (!CreateProcessW(exe, "\"" + exe + "\" " + args, IntPtr.Zero, IntPtr.Zero, false, 0x10, IntPtr.Zero, Path.GetDirectoryName(exe), ref si, out pi)) { Log("start " + Path.GetFileName(exe) + " failed " + Marshal.GetLastWin32Error()); return null; }
+            try { return Process.GetProcessById(pi.pid); } // held open by the handles below until .NET has its own
+            finally { CloseHandle(pi.hP); CloseHandle(pi.hT); }
+        }
+
         // True once another instance holds the single-instance mutex (waits up to 5 s).
         static bool DetachedUp()
         {
@@ -124,15 +135,39 @@ namespace MacDock
 
             if (args.Length == 2 && args[0].Equals("--weather-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = WeatherShot.Run(args[1]); return; }
             if (args.Length == 2 && args[0].Equals("--screentime-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = ScreenTimeShot.Run(args[1]); return; }
+            if (args.Length >= 2 && args[0].Equals("--sticky-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = StickyShot.Run(args[1]); return; }
             if (args.Length == 2 && args[0].Equals("--quicknote-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = QuickNoteShot.Run(args[1]); return; }
+            if (args.Length >= 2 && args[0].Equals("--avatar-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = AvatarArt.Shot(args[1]); return; }
             if (args.Length >= 5 && args[0].Equals("--tour-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = OnboardingForm.Shot(args.Skip(1).ToArray()); return; }
             if (args.Length == 6 && args[0].Equals("--whatsnew-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = WhatsNewForm.Shot(args.Skip(1).ToArray()); return; }
+            // "--update-banner <text>": the update banner alone on screen for 12 s, for visual checks. Writes no settings.
+            if (args.Length == 2 && args[0] == "--update-banner") { Typography.Configure(AppPaths.Config); Theme.Refresh(); Motion.Refresh(); UpdateToast.Post(args[1], 12); var end = new Timer { Interval = 13000 }; end.Tick += (s, e) => Application.ExitThread(); end.Start(); Application.Run(); return; }
             { int sb = Array.FindIndex(args, a => a.Equals("--scroll-bench", StringComparison.OrdinalIgnoreCase)); if (sb >= 0 && sb + 1 < args.Length) { Environment.ExitCode = SettingsForm.ScrollBench(args[sb + 1]); return; } }
 
             { int ib = Array.FindIndex(args, a => a.Equals("--island-bench", StringComparison.OrdinalIgnoreCase)); if (ib >= 0 && ib + 1 < args.Length) { Environment.ExitCode = IslandForm.Bench(args[ib + 1]); return; } }
 
             // "MacDock.exe --send <file>" (Explorer right-click verb): queue the file for the LocalSend panel in the running dock.
             if (args.Length >= 2 && args[0].Equals("--send", StringComparison.OrdinalIgnoreCase)) { LocalSend.QueueSend(args.Skip(1).ToArray()); return; }
+
+            if (AppPaths.TestProfile != null) { Environment.ExitCode = WidgetTest.Run(); return; } // widgets alone, on their own files
+
+            // "MacDock.exe --shortcut" (Install.bat): the Start Menu shortcut, so the script needs no PowerShell.
+            if (args.Length == 1 && args[0] == "--shortcut")
+            {
+                try
+                {
+                    dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                    dynamic lnk = sh.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "MacDock.lnk"));
+                    lnk.TargetPath = Application.ExecutablePath; lnk.WorkingDirectory = Path.GetDirectoryName(Application.ExecutablePath); lnk.Save();
+                }
+                catch (Exception ex) { Log(ex); Environment.ExitCode = 1; }
+                return;
+            }
+
+            // Launchpad's uninstall: the elevated cleanup step, a read-only report, and the throwaway-app self-test.
+            if (args.Length > 1 && args[0] == "--uninstall-cleanup") { Environment.ExitCode = UninstallFlow.Helper(args); return; }
+            if (args.Length == 2 && args[0] == "--uninstall-plan") { Environment.ExitCode = UninstallFlow.PlanAll(args[1]); return; }
+            if (args.Length == 2 && args[0] == "--uninstall-selftest") { Environment.ExitCode = UninstallFlow.SelfTest(args[1]); return; }
 
             // "MacDock.exe --quit" asks the running instance to exit for good (used for rebuilds).
             if (args.Any(a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase) || a.Equals("/quit", StringComparison.OrdinalIgnoreCase)))
@@ -144,6 +179,8 @@ namespace MacDock
             if (args.Any(a => a == "--typo-bench")) { var sw0 = Stopwatch.StartNew(); var lines = new List<string>(); Typography.Configure(AppPaths.Config); lines.Add("configure " + sw0.ElapsedMilliseconds); sw0.Restart(); Typography.Text(10f); lines.Add("text " + sw0.ElapsedMilliseconds); sw0.Restart(); Typography.Text(10f, Weight.Semibold); lines.Add("semibold " + sw0.ElapsedMilliseconds); sw0.Restart(); Typography.Text(10f, Weight.Medium); lines.Add("medium " + sw0.ElapsedMilliseconds); sw0.Restart(); var dd = new DockForm(); lines.Add("dockctor " + sw0.ElapsedMilliseconds); File.WriteAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "typobench.txt"), lines); return; }
             { int fb = Array.FindIndex(args, a => a.Equals("--fan-bench", StringComparison.OrdinalIgnoreCase)); if (fb >= 0 && fb + 1 < args.Length) { Environment.ExitCode = DownloadsFan.Bench(args[fb + 1]); return; } }
             if (args.Any(a => a.Equals("--ls-selftest", StringComparison.OrdinalIgnoreCase))) { Environment.ExitCode = LocalSendTest.Run(args); return; }
+            if (args.Any(a => a.Equals("--airdrop-selftest", StringComparison.OrdinalIgnoreCase))) { Environment.ExitCode = AirDropTest.Run(); return; }
+            Application.ApplicationExit += (s, e) => NekoDrop.Instance.Shutdown();
             if (args.Any(a => a.Equals("--airdrop-probe", StringComparison.OrdinalIgnoreCase))) { Environment.ExitCode = AirDropProbe.Run(); return; }
 
             // "--wait" (used by Restart): give the previous instance a moment to exit before taking the single-instance lock.
@@ -160,9 +197,6 @@ namespace MacDock
                     string self = Application.ExecutablePath;
                     if (File.Exists(self))
                     {
-                        // Prefer the guard task when it starts this exe (real path, outside any job); else break away from the job.
-                        string task = TaskGuard.Xml();
-                        if (task != null && task.IndexOf(System.Security.SecurityElement.Escape(self), StringComparison.OrdinalIgnoreCase) >= 0 && TaskGuard.Run() && DetachedUp()) { Log("DETACH ok via MacDockGuard task"); return; }
                         if (SpawnDetached(self) && DetachedUp()) { Log("DETACH ok via CreateProcess breakaway"); return; }
                         Log("DETACH failed; running in place");
                     }
@@ -178,6 +212,7 @@ namespace MacDock
                 Log("START pid=" + Process.GetCurrentProcess().Id + " parent=" + ParentName() + " args=" + string.Join(" ", args));
                 AppDomain.CurrentDomain.ProcessExit += (s, e) => { Log("EXIT (ProcessExit) QuitRequested=" + QuitRequested + " " + Environment.StackTrace); RunHealth.CleanExit(); StageManager.RestoreOnExit(); TaskbarControl.Restore(); };
                 RunHealth.Start();
+                SettingsStore.Start(); // protect damaged settings and back the others up before anything reads them
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log("UNHANDLED (terminating=" + e.IsTerminating + ") " + e.ExceptionObject);
                 System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => Log("UNOBSERVED " + e.Exception);
                 Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => Log("SessionEnding reason=" + e.Reason);
@@ -186,8 +221,7 @@ System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { var sw = Stopwatch.St
                 Wallpapers.Sync();
 try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { } // stay responsive while builds load the PC
             System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.AboveNormal; // the UI thread draws every animation frame: a busy PC or our own background work must not delay one
-            // The MacDockGuard task starts the dock with low disk (1) and memory (2) priority, and every app launched from it inherits both: restore normal.
-            try { IntPtr me = Process.GetCurrentProcess().Handle; int io = 2, page = 5; int a = NtSetInformationProcess(me, 33, ref io, 4), b = NtSetInformationProcess(me, 39, ref page, 4); Log("io/page priority normal: " + a + "/" + b); } catch (Exception ex) { Log(ex); }
+            try { RegisterApplicationRestart("--wait", 4 | 8); } catch (Exception ex) { Log(ex); } // not after Windows updates or reboots
             // Keep up to 150 MB resident (hard minimum, soft maximum) so builds cannot page the dock out to disk.
             try { bool ok = SetProcessWorkingSetSizeEx(Process.GetCurrentProcess().Handle, (IntPtr)(150L << 20), (IntPtr)(768L << 20), 1 | 8); Log("working set minimum 150 MB: " + (ok ? "set" : "failed " + Marshal.GetLastWin32Error())); } catch (Exception ex) { Log(ex); }
             SetUi.EnsureAutostart(); Program.T("autostart"); // only applies the choice made in the installer or Settings
@@ -263,7 +297,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                             if (IslandEntry.IsOpen || IslandSheet.IsOpen || ScreenCapture.Selecting) return; // re-raising would flash over the typing box or the screenshot picker
                             if (!dock.Visible) { dock.Show(); dock.Reassert(); }
                             else if (!PopAnim.Busy) DockForm.KeepOnTop(dock);
-                            if (!bar.Visible) bar.Show();
+                            if (!bar.Visible && bar.StaysVisible) bar.Show();
                             if (PopAnim.Busy) return; // re-ordering windows mid-animation delays a frame; the next tick does it
                             DockForm.KeepOnTop(bar);
                             if (IslandForm.Enabled) { if (!island.Visible) island.Show(); DockForm.KeepOnTop(island); }
@@ -363,7 +397,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                             if (sent - pong > 2000 && dumpedStall != stallStart && (lastDump == 0 || sent - lastDump > 10000)) { dumpedStall = stallStart; lastDump = sent; DumpUiStack(uiThread); }
                             string mk = Mark ?? ""; int c; seen.TryGetValue(mk, out c); seen[mk] = c + 1;
                             // Frozen for a full minute: restart cleanly instead of leaving a dead dock and bar on screen.
-                            if (sent - pong > 60000 && !QuitRequested) { Log("UI HUNG 60 s at mark=" + mk + ": restarting via MacDockGuard"); Relaunch(); try { TaskbarControl.Restore(); } catch { } Process.GetCurrentProcess().Kill(); } if (c == 0 && seen.Count > 1) Log("UI STALL still stuck, now at mark=" + mk);
+                            if (sent - pong > 60000 && !QuitRequested) { Log("UI HUNG 60 s at mark=" + mk + ": restarting"); Relaunch(); try { TaskbarControl.Restore(); } catch { } Process.GetCurrentProcess().Kill(); } if (c == 0 && seen.Count > 1) Log("UI STALL still stuck, now at mark=" + mk);
                         }
                         else if (logged) { logged = false; Log("UI STALL end after ~" + (sent - stallStart) + " ms; page faults " + unchecked(PageFaults() - faults0) + "; cpu: " + ThreadDelta(cpu0, uiId) + "; where: " + string.Join(", ", seen.OrderByDescending(k => k.Value).Take(4).Select(k => k.Key + " x" + k.Value).ToArray())); }
                         ui.BeginInvoke((Action)(() => { long now = Environment.TickCount; if (logged && now - lastPong > 0) { } lastPong = now; }));
@@ -410,7 +444,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         {
             try
             {
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacDock");
+                string dir = AppPaths.LogDir;
                 Directory.CreateDirectory(dir);
                 File.AppendAllText(Path.Combine(dir, "dock.log"), DateTime.Now + " " + ex + Environment.NewLine);
             }
@@ -728,12 +762,13 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         static int PadY { get { return Px(Tokens.Space2); } }
         static int BottomMargin { get { return Px(Tokens.Space2); } }     // space between dock and the bottom of the screen
         static int FormHeight { get { return (int)Math.Ceiling(BasePx * Math.Max(1.0, MaxScale)) + Px(66); } }
+        internal static int IconSourcePx { get { return IconSource; } }
         static int IconSource = 96;     // stored icon resolution; FitIconSource raises it so max zoom is never upscaled (blurry at 125%+ DPI)
-        // Stored size = largest drawn size (rest size x zoom x DPI), rounded up to 16 and kept within 96..192. True when it changed.
+        // Stored size = largest drawn size (rest size x zoom x DPI), rounded up to 16 and kept within 96..256. True when it changed.
         static bool FitIconSource()
         {
             int need = (int)Math.Ceiling(BaseSize * Sc * Math.Max(1.0, MaxScale));
-            need = Math.Max(96, Math.Min(192, (need + 15) / 16 * 16));
+            need = Math.Max(96, Math.Min(256, (need + 15) / 16 * 16));
             if (need == IconSource) return false;
             IconSource = need;
             return true;
@@ -767,7 +802,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
 
         static readonly Color LabelFill = Color.FromArgb(190, 28, 28, 32);
 
-        static readonly string[] DefaultConfig =
+        internal static readonly string[] DefaultConfig =
         {
             "# MacDock pins. One item per line. Lines starting with # are ignored.",
             "# Items: apps (.exe/.lnk), folders, files, websites (https://...), ms-settings:, shell: links, [start]",
@@ -873,6 +908,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             AutoHideOn = ah != null && SetCfg.GetBool("auto-hide-dock", false);
         }
 
+
         // The centre of the dock icon that belongs to this window's app (screen coordinates), for the genie effect.
         internal bool TryIconCenter(IntPtr hwnd, out Point center)
         {
@@ -917,6 +953,18 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             else ReleaseBottom();
         }
 
+        // The lowest y a bar panel or menu may reach on a screen: above the dock at its largest (magnified icons too),
+        // also while it auto-hides, and never below the work area.
+        internal static int ClearBottom(Screen s)
+        {
+            DockForm d = Instance;
+            int bottom = s.WorkingArea.Bottom;
+            if (d == null || !ShowDockOn || s.DeviceName != DockScreen.DeviceName) return bottom;
+            int baseline = d.hideTaskbar ? s.Bounds.Bottom : bottom + (d.dockReserved ? d.dockReservedHeight : 0);
+            int reach = BottomMargin + Math.Max(PillHeightConst, PadY + (int)Math.Ceiling(BasePx * MaxScale));
+            return Math.Min(bottom, baseline - reach - Px(Tokens.Space2));
+        }
+
         void ReserveBottom()
         {
             try
@@ -954,8 +1002,8 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             Win32.SHAppBarMessage(1, ref data); // ABM_REMOVE
         }
 
-        // Dock size / magnification, kept next to the exe in docksize.txt ("size=48" / "magnify=1.75").
-        static string SizeFile { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "docksize.txt"); } }
+        // Dock size / magnification, kept in docksize.txt ("size=48" / "magnify=1.75").
+        static string SizeFile { get { return AppPaths.Setting("docksize.txt"); } }
         static void LoadSize()
         {
             try
@@ -1034,7 +1082,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             CaptureCleanup.Start(); // auto delete of old captures
             Saver.Start(); // screensaver idle check
             // Test hook: a line in mac-dock\scratch\click.trigger names a dock item (part of its target); the dock clicks it, like the user would.
-            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
+            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@whatsnew") { WhatsNewForm.Open(); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
 
             Program.T("ctor-a"); LoadConfig(); Program.T("ctor-config");
             ApplyTaskbarSetting(); Program.T("ctor-taskbar");
@@ -1157,7 +1205,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         {
             if (m.Msg == 0x02E0) // WM_DPICHANGED: the window is laid out by FitCanvas, not by the suggested rectangle
             {
-                try { FitCanvas(); Redraw(); } catch { }
+                try { VsyncDriver.DisplaysChanged(); FitCanvas(); Redraw(); } catch { }
                 return;
             }
             if (m.Msg == 0x0312) { int id = m.WParam.ToInt32(); if (id == HK_TOGGLE) { if (kbIndex >= 0) KbExit(); else KbEnter(); } else KbKey(id); return; }
@@ -1232,13 +1280,14 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             // The live blur is the pill's exact shape, including its slide out of sight.
             RectangleF glass = pillRect; glass.Offset(0, (float)(hideSpring.Value * HideDistance));
             LiveBlur.Set(this, new GlassShape(RectangleF.Inflate(glass, -0.5f, -0.5f), PillRadius));
+            LiveBlur.Wide(this);
             surface.Present(Handle, Left, Top);
         }
 
         void DrawDock(Graphics g)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            // Icons are stored at 96px and drawn at 48-84px every animation frame. High-quality bilinear
+            // Icons are stored at IconSource px and pre-scaled per drawn size (DrawIcon). High-quality bilinear
             // pre-filters when shrinking and costs about half of bicubic, which keeps hover animation light.
             g.InterpolationMode = InterpolationMode.HighQualityBilinear;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -1255,7 +1304,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             {
                 g.FillPath(baseFill, pill);
                 g.FillPath(sheen, pill);
-                g.DrawPath(rim, pill);
+                if (!GlassRim.Around(g, pillRect, PillRadius, 1f, Sc)) g.DrawPath(rim, pill);
             }
 
             using (var dot = new SolidBrush(Color.FromArgb(220, 255, 255, 255)))
@@ -1330,7 +1379,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             using (GraphicsPath tp = RoundedRect(RectangleF.Inflate(r, -Px(3), -Px(3)), Px(Tokens.RadiusMd)))
             using (var fill = new SolidBrush(Color.FromArgb(235 * a / 255, 40, 40, 44)))
             using (var edge = new Pen(Color.FromArgb(60 * a / 255, 255, 255, 255), 1f))
-            { g.FillPath(fill, tp); g.DrawPath(edge, tp); }
+            { g.FillPath(fill, tp); if (!GlassRim.Around(g, RectangleF.Inflate(r, -Px(3), -Px(3)), Px(Tokens.RadiusMd), a / 255f, Sc)) g.DrawPath(edge, tp); }
             float cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2 + bob, w = r.Width * 0.14f;
             using (var pen = new Pen(Color.FromArgb(245 * a / 255, 255, 255, 255), Math.Max(2f, r.Width * 0.055f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                 g.DrawLines(pen, new[] { new PointF(cx - w, cy - w * 0.5f), new PointF(cx, cy + w * 0.5f), new PointF(cx + w, cy - w * 0.5f) });
@@ -1340,7 +1389,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         {
             if (it.Kind == Kind.Minimized && it.Handles.Count > 0 && MinimizedDock.Hidden(it.Handles[0])) return; // its window is flying
             int sz = (int)Math.Round(Math.Min(r.Width, r.Height));
-            if (it.Icon == null || sz < 4 || sz > 200) { if (it.Icon != null) g.DrawImage(it.Icon, r); return; }
+            if (it.Icon == null || sz < 4 || sz > 320) { if (it.Icon != null) g.DrawImage(it.Icon, r); return; }
             if (it.ScaledFrom != it.Icon) { it.Scaled.Clear(); it.ScaledFrom = it.Icon; }
             Bitmap b;
             if (!it.Scaled.TryGetValue(sz, out b))
@@ -1646,12 +1695,13 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                 return it.LaunchStart != DateTime.MinValue || focusPending; // keep ticking while waiting for the next round
             }
 
+            it.BounceHeight += (it.BounceVelocity - 0.5 * Gravity * dt) * dt; // exact arc: same height at every refresh rate
             it.BounceVelocity -= Gravity * dt;
-            it.BounceHeight += it.BounceVelocity * dt;
             if (it.BounceHeight <= 0)
             {
+                double impact = Math.Sqrt(Math.Max(0, it.BounceVelocity * it.BounceVelocity + 2 * Gravity * it.BounceHeight));
                 it.BounceHeight = 0;
-                it.BounceVelocity = -it.BounceVelocity * Restitution;
+                it.BounceVelocity = impact * Restitution;
                 if (it.BounceVelocity < MinBounceSpeed)
                 {
                     it.BounceVelocity = 0;
@@ -1914,7 +1964,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     }
                     if (it.Div) lines.Insert(at, "===");
                 }
-                File.WriteAllLines(configPath, lines);
+                SettingsStore.WriteLines(configPath, lines);
             }
             catch (Exception ex) { Program.Log(ex); }
         }
@@ -1957,7 +2007,29 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             }
             int width = Math.Min(area.Width, (int)Math.Ceiling(total + 2 * PadX + CanvasSlack));
             Rectangle bounds = new Rectangle(area.Left + (area.Width - width) / 2, area.Bottom - FormHeight, width, FormHeight);
-            if (Bounds != bounds) Bounds = bounds;
+            if (Bounds == bounds) return;
+            if (bounds.Y == Top && bounds.Height == Height) CarryPicture(bounds);
+            Bounds = bounds;
+        }
+
+        // The dock gets wider or narrower (a minimized window's tile, an app opening): Windows would show the old picture
+        // at the new left edge until the next Redraw, a visible jump. Move and resize it with the old picture kept where
+        // it is on screen, in one call.
+        void CarryPicture(Rectangle to)
+        {
+            if (surface == null || !IsHandleCreated || !Visible || surface.Width != Width || surface.Height != Height) return;
+            var next = new Surface(to.Width, to.Height);
+            using (Graphics g = next.Begin())
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.DrawImage(surface.Bitmap, new Rectangle(Left - to.Left, 0, Width, Height), 0, 0, Width, Height, GraphicsUnit.Pixel);
+            }
+            RectangleF glass = pillRect; glass.Offset(Left - to.Left, (float)(hideSpring.Value * HideDistance));
+            LiveBlur.Set(this, new GlassShape(RectangleF.Inflate(glass, -0.5f, -0.5f), PillRadius));
+            LiveBlur.Wide(this);
+            surface.Dispose();
+            surface = next;
+            surface.Present(Handle, to.Left, to.Top);
         }
 
         // ---------- items ----------
@@ -2066,6 +2138,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                         foreach (IntPtr h in kv.Value)
                             if ((NativeMethods.IsIconic(h) || MinimizedDock.Expected(h)) && !tiles.Contains(h) && !StageManager.Owns(h)) tiles.Add(h);
                     MinimizedDock.Keep(tiles);
+                    MinimizedDock.Fill(running.Values.SelectMany(v => v));
                     foreach (IntPtr h in tiles.OrderBy(MinimizedDock.Order).ToList())
                         {
                             Item owner = list.FirstOrDefault(x => x.Kind == Kind.App && x.Handles.Contains(h));
@@ -2462,6 +2535,12 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             if (!Genie.TryMinimize(h, go)) go();
         }
 
+        static bool IsSettingsGear(Item it)
+        {
+            return it.Target != null && (it.Target.Equals("ms-settings:", StringComparison.OrdinalIgnoreCase)
+                || it.Target.IndexOf("windows.immersivecontrolpanel_", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
         void Activate(Item it)
         {
             Program.Mark = "Activate";
@@ -2486,6 +2565,18 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 bool wasOpen = preview is DownloadsFan && previewItem != null && previewItem.Key == it.Key;
                 Program.Mark = "Activate:closing-preview"; if (preview != null) preview.Close(); Program.Mark = "Activate:preview-closed";
                 if (!wasOpen) { ShowPreview(it); if (preview is DownloadsFan) ((DownloadsFan)preview).Pinned = true; }
+                return;
+            }
+            // The Settings gear is MacDock Settings: it opens the window, minimizes it when in front, else brings it back.
+            // Windows Settings is in the gear's right-click menu.
+            if (IsSettingsGear(it))
+            {
+                if (preview != null) preview.Close();
+                MissionControl.DismissForLaunch();
+                IntPtr s = SettingsForm.Window;
+                if (s == IntPtr.Zero || !NativeMethods.IsWindowVisible(s)) SettingsForm.ShowSettings();
+                else if (s == Win32.GetForegroundWindow() && !NativeMethods.IsIconic(s)) Minimize(s);
+                else FocusWindow(s); // restores it, through the genie effect when on
                 return;
             }
             // Like the Windows taskbar: clicking an app with several windows shows its previews (pick one to bring it forward).
@@ -2579,15 +2670,21 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
 
         void LoadConfig()
         {
-            if (!File.Exists(configPath)) File.WriteAllLines(configPath, DefaultConfig);
-            configStamp = File.GetLastWriteTime(configPath);
+            // Never writes: a missing or blank file keeps what is on screen (the defaults, in memory only, at startup).
+            string[] text = SettingsStore.ReadSettled(configPath);
+            configStamp = File.Exists(configPath) ? File.GetLastWriteTime(configPath) : DateTime.MinValue;
+            if (text == null)
+            {
+                Program.Log("dock.txt is missing or blank: nothing is written over it");
+                if (entries != null) return;
+            }
 
             entries = new List<Entry>();
             hideTaskbar = true;
             int section = 0;
             bool pendingSep = false;
 
-            foreach (string raw in File.ReadAllLines(configPath))
+            foreach (string raw in text ?? DefaultConfig)
             {
                 string line = raw.Trim();
                 if (line.Length == 0 || line.StartsWith("#")) continue;
@@ -2645,7 +2742,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     if (sep < 0) lines.Add("---");
                     lines.Add(line);
                 }
-                File.WriteAllLines(configPath, lines);
+                SettingsStore.WriteLines(configPath, lines);
             }
             catch { }
             LoadConfig();
@@ -2662,7 +2759,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 if (i < 0) return;
                 if (i + 1 < lines.Count && lines[i + 1].Trim() == "===") return;
                 lines.Insert(i + 1, "===");
-                File.WriteAllLines(configPath, lines);
+                SettingsStore.WriteLines(configPath, lines);
             }
             catch { }
             LoadConfig();
@@ -2681,7 +2778,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     if (t == "===") { lines.RemoveAt(i); break; }
                     if (t.Length > 0 && !t.StartsWith("#")) break;
                 }
-                File.WriteAllLines(configPath, lines);
+                SettingsStore.WriteLines(configPath, lines);
             }
             catch { }
             LoadConfig();
@@ -2697,7 +2794,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 if (index >= 0)
                 {
                     lines.RemoveAt(index);
-                    File.WriteAllLines(configPath, lines);
+                    SettingsStore.WriteLines(configPath, lines);
                 }
             }
             catch { }
@@ -2762,6 +2859,12 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         {
             Entry entry = entries.FirstOrDefault(e => string.Equals(e.Target, target, StringComparison.OrdinalIgnoreCase));
             if (entry != null) RemovePin(entry.Raw);
+        }
+
+        // Every pin whose target is gone with an uninstalled app.
+        internal void RemovePinsWhere(Func<string, bool> gone)
+        {
+            foreach (string raw in entries.Where(e => e.Target != null && gone(e.Target)).Select(e => e.Raw).ToList()) RemovePin(raw);
         }
 
         void AddPath(string path)
@@ -2849,6 +2952,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             else if (it != null)
             {
                 list.Add(MenuEntry.Item(ItemNames.Display(it.Target, it.Label), null, null)); // header, greyed out
+                if (IsSettingsGear(it)) list.Add(MenuEntry.Item("Open Windows Settings", null, () => { try { Process.Start("ms-settings:"); } catch (Exception ex) { Program.Log(ex); } }));
 
                 if (it.Handles != null && it.Handles.Count > 0)
                 {
@@ -2951,6 +3055,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 list.Add(MenuEntry.Menu("View As", "grid", view));
             }
             if (looks.Count > 0) list.Add(MenuEntry.Menu("Customize", "pencil", looks));
+            Wallpapers.AddNext(list);
             list.Add(MenuEntry.Item("Edit Widgets...", null, () => DeskWidgets.OpenGallery()));
             list.Add(MenuEntry.Menu("Add to Dock", "dock", new List<MenuEntry>
             {
@@ -3227,6 +3332,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                         IconWorker.Request(this, key, it, disk, true, 0);
                     }
                 }
+                if (it.Kind == Kind.Folder && FolderArt.RetryDue(it.Target)) IconWorker.Request(this, key, it, false, true, 0);
                 return bmp;
             }
             // New icon: the worker loads it (disk cache first) or builds it. Wait a moment so it usually appears at once;
@@ -3240,6 +3346,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 iconStamp[key] = new KeyValuePair<long, DateTime>(DockScan.Stamp(it.Target), DateTime.UtcNow);
                 return bmp;
             }
+            if (it.Kind == Kind.Folder) return FolderColor.Apply(it.Target, FolderArt.Draw(IconSource));
             return placeholder ?? (placeholder = Tile(Logo()));
         }
         static Bitmap placeholder;
@@ -3282,7 +3389,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     return TrashIcon(DockScan.TrashFull()); // same state as the cache key
                 case Kind.Folder:
                     // Folders keep their own artwork, like the folder stacks in the macOS dock.
-                    return FolderColor.Apply(it.Target, LoadShellIcon(it.Target, 0, 0) ?? Logo());
+                    return FolderColor.Apply(it.Target, FolderArt.Load(it.Target));
                 case Kind.Url:
                     // Drawn here instead of asking Windows for the ".url" icon: that lookup runs the browser's icon
                     // handler, which tries to write to the Favorites folder and trips Controlled Folder Access.
@@ -3333,6 +3440,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         // Pulls the 256px shell icon so it stays sharp when zoomed.
         internal static Bitmap LoadShellIcon(string path, uint extraFlags, uint attrs)
         {
+            if (extraFlags == 0 && attrs == 0) { Bitmap own = ExeIcon(path); if (own != null) return own; }
             try
             {
                 var info = new NativeMethods.SHFILEINFO();
@@ -3356,6 +3464,24 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             }
             catch { }
             return null;
+        }
+
+        // The largest frame in the exe's own icon group, scaled to IconSource; null if not an exe or it has no icon.
+        // The shell's jumbo image list can hand back a stretched 32 px icon while its cache is cold (blurry dock icons).
+        static Bitmap ExeIcon(string path)
+        {
+            try
+            {
+                if (path == null || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return null;
+                var h = new IntPtr[1]; var id = new uint[1];
+                if (PrivateExtractIcons(path, 0, 256, 256, h, id, 1, 0) != 1 || h[0] == IntPtr.Zero) return null;
+                Bitmap big;
+                try { big = ShellIcons.FromHIcon(h[0]); } finally { DestroyIcon(h[0]); }
+                if (big == null) return null;
+                if (IsBlank(big)) { big.Dispose(); return null; }
+                return ScaleIcon(big);
+            }
+            catch { return null; }
         }
 
         // The macOS Trash (TrashArt.cs); the Windows shell icon is only the fallback.
@@ -3393,8 +3519,13 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             using (Graphics g = Graphics.FromImage(dst))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.Clear(Color.Transparent);
-                g.DrawImage(src, 0, 0, IconSource, IconSource);
+                using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    ia.SetWrapMode(WrapMode.TileFlipXY); // no faded half-pixel rim
+                    g.DrawImage(src, new Rectangle(0, 0, IconSource, IconSource), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
+                }
             }
             return dst;
         }

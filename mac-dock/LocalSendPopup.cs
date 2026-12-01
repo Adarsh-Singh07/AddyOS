@@ -192,7 +192,7 @@ namespace MacDock
             // footer buttons
             DrawPill(g, rescanRect, scanning ? "Scanning" : "Rescan", hoverBtn == 1, false);
             DrawPill(g, cancelRect, "Cancel", hoverBtn == 2, true);
-            if (!sending) DrawPill(g, phoneRect, "iPhone QR", hoverBtn == 3, false);
+            if (!sending) DrawPill(g, phoneRect, "QR Share", hoverBtn == 3, false);
         }
 
         // Static text (centred, never shifts) whose colour gently pulses while a scan is running; no changing characters, so the layout is fixed.

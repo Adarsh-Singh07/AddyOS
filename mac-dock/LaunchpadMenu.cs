@@ -17,6 +17,7 @@ namespace MacDock
                 list.Add(WithIcon("folder.open", MenuEntry.Item("Open Folder", null, () => ShowFolder(t.Folder))));
                 list.Add(pinRow);
                 list.Add(WithIcon("pencil", MenuEntry.Item("Rename", null, () => { string n = t.Folder; ShowFolder(n); renaming = true; renameBuffer = n; })));
+                list.Add(WithIcon("eye.slash", MenuEntry.Item("Hide Folder", null, () => HideFolder(t))));
                 list.Add(MenuEntry.Sep());
                 list.Add(WithIcon("folder.minus", MenuEntry.Item("Dissolve Folder", null, () => DissolveFolder(t))));
                 return list;
@@ -39,13 +40,13 @@ namespace MacDock
             foreach (string name in LaunchpadFolders.Names())
             {
                 string folder = name;
-                if (!string.Equals(folder, current, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(folder, current, StringComparison.OrdinalIgnoreCase) && !LaunchpadFolders.IsHidden(folder))
                     move.Add(WithIcon("folder", MenuEntry.Item(folder, null, () => MoveToFolder(t, folder))));
             }
             if (move.Count > 0) move.Add(MenuEntry.Sep());
             move.Add(WithIcon("folder.plus", MenuEntry.Item("New Folder", null, () => MoveToFolder(t, LaunchpadFolders.NewName()))));
             if (current != null) move.Add(WithIcon("folder.minus", MenuEntry.Item("Remove from Folder", null, () => MoveToFolder(t, null))));
-            list.Add(MenuEntry.Menu("Move to Folder", "folder", move));
+            if (LaunchpadFolders.Shown) list.Add(MenuEntry.Menu("Move to Folder", "folder", move));
 
             if (panelStyle)
             {
@@ -66,9 +67,8 @@ namespace MacDock
             foreach (MenuEntry e in icons) e.Text = e.Text.Trim();
             list.Add(MenuEntry.Menu("Icon", "photo", icons));
 
-            string family = StoreFamily(t.Target);
             list.Add(MenuEntry.Sep());
-            list.Add(WithIcon("trash", MenuEntry.Item("Uninstall", null, () => UninstallTile(t, family))));
+            list.Add(WithIcon("trash", MenuEntry.Item("Uninstall", null, () => UninstallTile(t))));
             return list;
         }
 

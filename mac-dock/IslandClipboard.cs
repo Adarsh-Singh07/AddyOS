@@ -37,7 +37,8 @@ namespace MacDock
         readonly List<ClipRect> clipRects = new List<ClipRect>();
         ClipEntry clipPressed;
         Point clipPressAt;
-        int clipScroll;
+        double clipScroll;              // rows; the drawn position follows it on a spring
+        Spring clipShown = new Spring(0);
 
         static bool ClipOn { get { return SetCfg.GetBool("island-clipboard", false); } }
         static int ClipRowH { get { return (int)(36 * Ds) + 6; } }
@@ -46,7 +47,7 @@ namespace MacDock
 
         bool StepClip(double dt)
         {
-            bool busy = false;
+            bool busy = clipTab && StepList(ref clipShown, clipScroll, dt);
             for (int i = clips.Count - 1; i >= 0; i--)
             {
                 if (!clips[i].Removing) continue;
@@ -294,12 +295,6 @@ namespace MacDock
             return true;
         }
 
-        void ClipWheel(int delta)
-        {
-            clipScroll += delta < 0 ? 1 : -1;
-            Wake();
-        }
-
         // ---------- drawing ----------
 
         void DrawClipboard(Graphics g, RectangleF pill, float y, Brush white, Brush gray, int alpha)
@@ -316,20 +311,27 @@ namespace MacDock
             Point cur = PointToClient(Cursor.Position);
             float d = 28 * Ds;
             float used = 0, limit = ClipMax * ClipRowH;
-            for (int i = clipScroll; i < clips.Count && used < limit - 0.5f; i++)
+            double pos = Math.Max(0, Math.Min(clipShown.Value, clips.Count - rows));
+            int first = (int)pos;
+            var view = Rectangle.Ceiling(new RectangleF(pill.Left, pill.Top + y + 2, pill.Width, limit - 2));
+            var clip = g.Save();
+            g.SetClip(view, CombineMode.Intersect);
+            if (first < clips.Count) used = -(float)Math.Round((pos - first) * ClipRowH);
+            for (int i = first; i < clips.Count && used < limit - 0.5f; i++)
             {
                 ClipEntry c = clips[i];
                 float keep = 1 - c.Gone;
                 int ra = (int)(alpha * keep);
                 var r = new Rectangle((int)pill.Left + 10, (int)(pill.Top + y + 2 + used), (int)pill.Width - 20, ClipRowH - 4);
                 used += keep * ClipRowH;
-                bool hot = !c.Removing && r.Contains(cur);
+                var seen = Rectangle.Intersect(r, view);
+                bool hot = !c.Removing && seen.Contains(cur);
                 float xd = 16 * Ds;
                 var x = new Rectangle((int)(r.Right - xd - 8), (int)(r.Top + (r.Height - xd) / 2f), (int)xd, (int)xd);
-                if (hot) hits.Add(new Hit { Rect = x, Click = () => c.Removing = true }); // hits win over the row, so it never copies or drags
+                if (hot && view.Contains(x)) hits.Add(new Hit { Rect = x, Click = () => c.Removing = true }); // hits win over the row, so it never copies or drags
                 var pin = new Rectangle((int)(x.Left - xd - 6), x.Top, x.Width, x.Height);
-                if (hot && ClipPinsOn) hits.Add(new Hit { Rect = pin, Click = () => ClipTogglePin(c) });
-                if (!c.Removing) clipRects.Add(new ClipRect { Rect = r, Item = c });
+                if (hot && ClipPinsOn && view.Contains(pin)) hits.Add(new Hit { Rect = pin, Click = () => ClipTogglePin(c) });
+                if (!c.Removing && !seen.IsEmpty) clipRects.Add(new ClipRect { Rect = seen, Item = c });
                 var state = g.Save();
                 if (c.Removing) g.SetClip(new RectangleF(r.Left, r.Top, r.Width, Math.Max(0, keep * ClipRowH - 4)), CombineMode.Intersect);
                 if (hot)
@@ -379,6 +381,7 @@ namespace MacDock
                 }
                 g.Restore(state);
             }
+            g.Restore(clip);
             float fy = pill.Top + y + 6 + Math.Min(used, limit), bh = 24 * Ds;
             g.DrawString(clips.Count > rows ? clips.Count + " items  ·  scroll" : "Click to copy  ·  drag out", nameFont, gray,
                 new RectangleF(pill.Left + 22, fy, pill.Width - 140 * Ds, bh), fmt);

@@ -16,10 +16,10 @@ See the [changelog](CHANGELOG.md) for what's new in v3.2.0.
 ### Single-file installer
 1. Download `MacDock-Setup.exe` from the [Releases page](https://github.com/gadgetcue/MacDock/releases/latest). Optionally check its SHA256 against the release notes: `certutil -hashfile MacDock-Setup.exe SHA256`.
 2. Double-click it and press **OK** on the prompt. The installer is not code-signed: if SmartScreen says "Windows protected your PC", click **More info > Run anyway**.
-3. Setup stops any running MacDock, installs to `%LOCALAPPDATA%\MacDock`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, sets the dock to use the integrated GPU, asks whether to start it at sign-in, and starts the dock. Start at login is off unless you say yes (or turn it on in MacDock Settings); only then is one at-logon task, `MacDockGuard`, created. There is no every-minute task.
+3. Setup stops any running MacDock, installs to `%LOCALAPPDATA%\MacDock`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, sets the dock to use the integrated GPU, asks whether to start it at sign-in, and starts the dock. Start at login is off unless you say yes (or turn it on in MacDock Settings); only then is one sign-in entry added (listed in Task Manager > Startup apps). There is no scheduled task.
 4. Silent install: `MacDock-Setup.exe /S`. It never turns start at login on by itself (an earlier choice is kept).
 ### Updating
-Download the newer `MacDock-Setup.exe` and run it over the existing install; your pins and settings are kept. (The in-app **Check for Updates** needs a `.zip` asset, which v3.2.0 does not ship.)
+Download the newer `MacDock-Setup.exe` and run it over the existing install; your pins and settings are kept. **Check for Updates** downloads that installer to your Downloads folder, checks its SHA-256, and runs it only if you click **Yes**.
 ### Start, restart, quit
 - **Start / restart:** open *MacDock* from the Start Menu, or run `%LOCALAPPDATA%\MacDock\bin\MacDock.exe`.
 - **Quit:** quitting from the MacDock menu restores the Windows taskbar. Closing, or force-closing, other apps never quits MacDock.
@@ -28,7 +28,7 @@ Download the newer `MacDock-Setup.exe` and run it over the existing install; you
 ### Uninstall
 - **Installed with `MacDock-Setup.exe`:** *Settings > Apps > Installed apps > MacDock > Uninstall*, or run `%LOCALAPPDATA%\MacDock\Setup.exe /uninstall` (add `/S` to skip the prompt).
 
-Either way, the taskbar is restored, MacDock is stopped, autostart, the `MacDockGuard` task and the Start Menu shortcut are removed, and the install folder is deleted. Your pins and settings in `%APPDATA%\MacDock` are kept until you delete that folder.
+Either way, the taskbar is restored, MacDock is stopped, the sign-in entry and the Start Menu shortcut are removed, and the install folder is deleted. Your pins and settings in `%APPDATA%\MacDock` are kept until you delete that folder.
 
 ## Why does Windows Defender flag MacDock?
 Short version: **it is a false positive**, but it is understandable why it happens.
@@ -117,7 +117,7 @@ cd mac-dock
 build.bat
 ```
 
-`build.bat` builds and deploys the live copy to `%LOCALAPPDATA%\MacDock\MacDock.exe` (flat folder, started by the `MacDockGuard` task); no exe stays in `mac-dock/`. To package the installer, run `installer\build-setup.ps1 -Exe <path to a built MacDock.exe>`. Run `restore-taskbar.bat` if the taskbar stays hidden.
+`build.bat` builds and deploys the live copy to `%LOCALAPPDATA%\MacDock\MacDock.exe` (flat folder); no exe stays in `mac-dock/`. To package the installer, run `installer\build-setup.ps1 -Exe <path to a built MacDock.exe>`. Run `restore-taskbar.bat` if the taskbar stays hidden.
 
 ## Configuration
 Edit `mac-dock/dock.txt`. Lines starting with `#` are ignored; `Label | target` sets a custom name; `---` starts the right-hand section; `@hide-taskbar on|off` toggles the taskbar.

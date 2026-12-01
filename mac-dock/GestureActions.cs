@@ -1,5 +1,6 @@
 // What each touchpad gesture does. Events come from the touchpad thread and run on the UI thread here.
-// Settings (dock.txt): mac-gestures (off by default), gesture-up/-down/-sides/-pinch/-spread/-edge, gesture-natural,
+// Settings (dock.txt): mac-gestures (off by default), gesture-up/-down/-apps/-sides/-pinch/-spread/-edge, gesture-natural,
+// gesture-apps-natural, gesture-apps-wrap, gesture-apps-fingers (three/four/both),
 // gesture-sensitivity (low/medium/high), gesture-edge-opens (notifications/control).
 
 using System;
@@ -12,7 +13,7 @@ namespace MacDock
 {
     static class GestureActions
     {
-        enum Mode { None, Overview, CloseOverview, Launchpad, CloseLaunchpad, OnLift }
+        enum Mode { None, Overview, CloseOverview, Launchpad, CloseLaunchpad, Apps, OnLift }
 
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
@@ -87,6 +88,7 @@ namespace MacDock
                 if (Interlocked.Exchange(ref posted, 1) == 0) Post(() => { Interlocked.Exchange(ref posted, 0); Change(Interlocked.CompareExchange(ref latest, 0, 0)); });
             };
             r.Ended += (commit, p) => Post(() => End(commit, p));
+            r.Missed += (fingers, travel) => ThreadPool.QueueUserWorkItem(_ => { if (Enabled) Program.Log("GESTURE missed: " + fingers + " fingers moved " + travel.ToString("0.00") + " but matched nothing"); });
             var glide = new PointerGlide(MovePointer);
             var drag = new ThreeFingerDrag(press =>
             {
@@ -96,6 +98,10 @@ namespace MacDock
             AppDomain.CurrentDomain.ProcessExit += (s, e) => drag.Release();
             AppDomain.CurrentDomain.UnhandledException += (s, e) => drag.Release();
             TouchpadReader.Start(r, drag, () => Configure(r, drag));
+            // The slide's wallpaper is read ahead, so even the first swipe shows it sharp.
+            var warm = new System.Windows.Forms.Timer { Interval = 8000 };
+            warm.Tick += (s, e) => { warm.Stop(); warm.Dispose(); if (Enabled && On("apps")) AppSlide.PrepareWallpaper(DockForm.DockScreen.Bounds.Size); };
+            warm.Start();
         }
 
         static void Post(Action a)
@@ -105,6 +111,13 @@ namespace MacDock
         }
 
         static bool On(string key) { return SetCfg.GetBool("gesture-" + key, true); }
+
+        // gesture-apps-fingers: four (default; five count too), three, or both. Desktop switching gets the other count.
+        static bool AppFingers(int fingers)
+        {
+            string s = SetCfg.Get("gesture-apps-fingers");
+            return s == "both" || (s == "three" ? fingers == 3 : fingers >= 4);
+        }
 
         // Test hook ("@gesture:SwipeUp" in click.trigger): plays one gesture as if four fingers made it, without a touchpad.
         public static void Trigger(string name)
@@ -153,6 +166,17 @@ namespace MacDock
                     break;
                 case GestureKind.SwipeLeft:
                 case GestureKind.SwipeRight:
+                    if (On("apps") && AppFingers(fingers))
+                    {
+                        if (ScreenCapture.Selecting) return;
+                        // Over Mission Control or Launchpad the swipe closes it, so the next one moves between apps.
+                        if (GestureOverview.IsOpen || MissionControl.IsOpen) { mode = Mode.OnLift; onLift = () => { GestureOverview.Dismiss(); MissionControl.Dismiss(); }; return; }
+                        // Natural: the apps follow the fingers, so swiping left brings in the one on the right.
+                        int side = (kind == GestureKind.SwipeLeft) == SetCfg.GetBool("gesture-apps-natural", true) ? 1 : -1;
+                        if (AppSlide.Begin(side)) mode = Mode.Apps;
+                        else Program.Log("GESTURE no app to swipe to on this screen");
+                        return;
+                    }
                     if (!On("sides")) return;
                     // Natural: the desktops follow the fingers, so swiping left brings in the one on the right.
                     bool toRight = (kind == GestureKind.SwipeLeft) == SetCfg.GetBool("gesture-natural", true);
@@ -184,6 +208,7 @@ namespace MacDock
                 case Mode.CloseOverview: GestureOverview.Drive(1 - Math.Max(0, p)); break;
                 case Mode.Launchpad: MissionControl.GestureDrive(p); break;
                 case Mode.CloseLaunchpad: MissionControl.GestureDrive(1 - Math.Max(0, p)); break;
+                case Mode.Apps: AppSlide.Drive(p); break;
             }
         }
 
@@ -196,6 +221,7 @@ namespace MacDock
                 case Mode.CloseOverview: GestureOverview.Settle(!commit); break;
                 case Mode.Launchpad: MissionControl.GestureEnd(commit); break;
                 case Mode.CloseLaunchpad: MissionControl.GestureEnd(!commit); break;
+                case Mode.Apps: AppSlide.Settle(commit); break;
                 case Mode.OnLift: if (commit && onLift != null) onLift(); break;
             }
             onLift = null;

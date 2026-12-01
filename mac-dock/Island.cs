@@ -345,6 +345,16 @@ namespace MacDock
             }
         }
 
+        // The pill's stretch of the top edge: resting the pointer there is for the island, not the auto-hidden status bar.
+        internal static bool OwnsTop(int screenX)
+        {
+            IslandForm f = live;
+            if (f == null || f.IsDisposed || !f.Visible) return false;
+            float s = IslandCfg.Scale;
+            double x = f.Left + (CanvasW - f.curW) / 2 * s;
+            return screenX >= x - 8 && screenX <= x + f.curW * s + 8;
+        }
+
         // Keeps the island above every other window, including other topmost ones (the bar, panels, menus, fullscreen apps).
         void Raise()
         {
@@ -402,7 +412,7 @@ namespace MacDock
             stepStart = IslandTime.Now;
             bool chores = !popping && ChoresDue(); // the bell fade owns the UI thread for its 0.2 s
             if (chores) Fullscreen.Update();
-            if (Fullscreen.Active || IslandEntry.IsOpen || IslandSheet.IsOpen || ScreenCapture.Selecting) // the typing box takes the island's place
+            if (Fullscreen.Active || IslandEntry.IsOpen || IslandSheet.TakesPill || ScreenCapture.Selecting) // the typing box takes the island's place
             {
                 if (Visible) Hide(); // step aside for the fullscreen app; the slow timer keeps polling
                 DropContentCache();
@@ -481,14 +491,14 @@ namespace MacDock
                     break;
             }
 
-            // Frame time: the measured vsync interval, unless a frame was genuinely dropped (then the real gap).
-            double vs = vsyncDt, dt;
+            // Frame time: real time, evened out to the refresh interval (VsyncDriver.Frame).
+            double dt;
             if (wasBusy)
             {
                 double real = clock.Next();
-                dt = real < vs * 1.6 ? vs : real;
+                dt = vd == null ? real : vd.Frame(real);
             }
-            else { clock.Reset(); dt = vs; } // first frame after idling
+            else { clock.Reset(); dt = vsyncDt; } // first frame after idling
 
             springW.Step(targetW, Omega, Zeta, dt);
             springH.Step(targetH, Omega, Zeta, dt);
@@ -680,8 +690,6 @@ namespace MacDock
 
                     using (var fill = new SolidBrush(Color.Black))
                         g.FillPath(fill, path);
-                    using (var rim = new Pen(Color.FromArgb(38, 255, 255, 255), 1f))
-                        g.DrawPath(rim, path);
                     DrawHubGlow(g, pill, radius);
                     g.Restore(whole);
 

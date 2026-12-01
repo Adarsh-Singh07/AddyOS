@@ -13,8 +13,9 @@ namespace MacDock
         public static bool HasSheet(string id) { IslandForm f = live; if (f == null || f.IsDisposed || !Enabled) return false; f.EnsureCards(); return IslandSheet.Has(id); }
 
         // The Island's view for a card, with all it can do, opening where the widget is.
-        public static bool OpenSheetFromDesk(string id, Rectangle tile)
+        public static bool OpenSheetFromDesk(string id, DeskWindow from)
         {
+            Rectangle tile = from.Bounds;
             if (!HasSheet(id)) return false;
             IslandForm f = live;
             float us = IslandCfg.Scale;
@@ -23,8 +24,9 @@ namespace MacDock
             IslandSheet.HandBack = null;
             IslandSheet.BackToStack = null;
             IslandSheet.DeskHome = tile;
+            IslandSheet.DeskFrom = from;
             try { return IslandSheet.Open(id, w, h, w, h, Ds) != null; }
-            finally { IslandSheet.DeskHome = Rectangle.Empty; }
+            finally { IslandSheet.DeskHome = Rectangle.Empty; IslandSheet.DeskFrom = null; }
         }
     }
 
@@ -99,7 +101,6 @@ namespace MacDock
                 case "battery": id = "battery"; break;
                 case "clock": case "digital": case "worldclock": id = "worldclock"; break;
                 case "timer": id = "multitimer"; break;
-                case "screentime": id = "screentime"; break;
                 case "activity": id = "rings"; break;
                 case "netdisk": id = "network"; break;
                 case "actions": id = "tools"; break;

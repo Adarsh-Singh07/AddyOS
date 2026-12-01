@@ -23,7 +23,7 @@ static class Setup
     static string logFile;
     // Every change is written to <install>\install.log (same idea as WacOS instalacao.log), so a user or a scanner can see exactly what was done.
     static void Log(string line) { try { if (logFile != null) File.AppendAllText(logFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + line + Environment.NewLine); } catch { } }
-    // Removes the per-user guard task through the Task Scheduler API (no schtasks.exe).
+    // Removes the guard task of older versions through the Task Scheduler API (no schtasks.exe).
     static void DeleteGuardTask()
     {
         try
@@ -48,6 +48,61 @@ static class Setup
                 e.ExtractToFile(t, true);
             }
     }
+    // Anything of the person's that older versions kept in the install folder is copied out before it is deleted:
+    // settings and downloaded wallpapers to %APPDATA%\MacDock (never over a newer file), captures to Videos and Pictures.
+    static bool KeepUserData(string dest)
+    {
+        try
+        {
+            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacDock");
+            foreach (string dir in new[] { dest, Path.Combine(dest, "bin") })
+            {
+                foreach (string name in new[] { "dock.txt", "iconmap.txt", "docksize.txt", "fanstyle.txt", "foldercolors.txt", "itemnames.txt", "launchpad-categories.txt", "launchpad-folders.txt", "launchpad-order.txt", "launchpad-pins.txt", "launchpad-sort.txt" })
+                {
+                    string from = Path.Combine(dir, name), to = Path.Combine(data, name);
+                    if (File.Exists(from) && !File.Exists(to)) { Directory.CreateDirectory(data); File.Copy(from, to); }
+                }
+                CopyTree(Path.Combine(dir, "online-wallpapers"), Path.Combine(data, "online-wallpapers"));
+                CopyTree(Path.Combine(dir, "Recordings"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "MacDock Recordings"));
+                CopyTree(Path.Combine(dir, "Screenshots"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MacDock Screenshots"));
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+    static void CopyTree(string from, string to)
+    {
+        if (!Directory.Exists(from)) return;
+        Directory.CreateDirectory(to);
+        foreach (string f in Directory.GetFiles(from))
+        {
+            string t = Path.Combine(to, Path.GetFileName(f));
+            for (int n = 2; File.Exists(t) && new FileInfo(t).Length != new FileInfo(f).Length; n++)
+                t = Path.Combine(to, Path.GetFileNameWithoutExtension(f) + " (" + n + ")" + Path.GetExtension(f));
+            if (!File.Exists(t)) File.Copy(f, t);
+        }
+        foreach (string d in Directory.GetDirectories(from)) CopyTree(d, Path.Combine(to, Path.GetFileName(d)));
+    }
+    // Downloaded Siri models must survive uninstalling: any still inside the install folder (older versions kept them
+    // there) are moved to %LOCALAPPDATA%\MacDockModels. False if one could not be moved.
+    static bool KeepModels(string dest)
+    {
+        try
+        {
+            string old = Path.Combine(dest, "ai"), keep = dest + "Models";
+            if (!Directory.Exists(old)) return true;
+            Directory.CreateDirectory(keep);
+            foreach (string from in Directory.GetFileSystemEntries(old))
+            {
+                string to = Path.Combine(keep, Path.GetFileName(from));
+                if (File.Exists(to) || Directory.Exists(to)) continue; // already kept
+                if (Directory.Exists(from)) Directory.Move(from, to); else File.Move(from, to);
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -60,7 +115,7 @@ static class Setup
             string self = Assembly.GetExecutingAssembly().Location;
             if (Array.IndexOf(args, "/final") < 0)
             {
-                if (!silent && MessageBox.Show("Remove MacDock? Your pins and settings in %APPDATA%\\MacDock are kept.", "MacDock Setup", MessageBoxButtons.OKCancel) != DialogResult.OK) return 1;
+                if (!silent && MessageBox.Show("Remove MacDock? Your pins and settings in %APPDATA%\\MacDock and downloaded Siri models in %LOCALAPPDATA%\\MacDockModels are kept.", "MacDock Setup", MessageBoxButtons.OKCancel) != DialogResult.OK) return 1;
                 // Run the removal from a temp copy so the install folder (and this exe) can be deleted normally: no cmd/timeout self-delete trick.
                 string tmp = Path.Combine(Path.GetTempPath(), "MacDock-Uninstall.exe");
                 File.Copy(self, tmp, true);
@@ -70,10 +125,11 @@ static class Setup
             string ex = Path.Combine(dest, "bin", "MacDock.exe");
             try { if (File.Exists(ex)) Process.Start(ex, "/restore").WaitForExit(5000); } catch { } // brings the Windows taskbar back
             foreach (var p in Process.GetProcessesByName("MacDock")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+            if (!KeepModels(dest)) { MessageBox.Show("MacDock was not removed: the downloaded Siri models could not be moved out of " + dest + ". Close programs using them and try again.", "MacDock Setup"); return 2; }
+            if (!KeepUserData(dest)) { MessageBox.Show("MacDock was not removed: your files in " + dest + " could not be copied out. Close programs using them and try again.", "MacDock Setup"); return 2; }
             DeleteGuardTask();
             try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) k.DeleteValue("MacDock", false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock", false); } catch { }
-            try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\MacDock", true)) k.DeleteValue("AutostartChoice", false); } catch { }
             try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences", true)) k.DeleteValue(ex, false); } catch { }
             try { File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "MacDock.lnk")); } catch { }
             for (int i = 0; i < 10 && Directory.Exists(dest); i++) { try { Directory.Delete(dest, true); } catch { Thread.Sleep(500); } }
@@ -90,8 +146,9 @@ static class Setup
         try
         {
             foreach (var p in Process.GetProcessesByName("MacDock")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+            DeleteGuardTask(); // older versions' 5-minute task: replaced by the one sign-in entry below
             Directory.CreateDirectory(dest);
-            logFile = Path.Combine(dest, "install.log"); Log("install " + Assembly.GetExecutingAssembly().GetName().Version + " to " + dest + " (per-user, no admin)");
+            logFile =Path.Combine(dest, "install.log"); Log("install " + Assembly.GetExecutingAssembly().GetName().Version + " to " + dest + " (per-user, no admin)");
             Extract(dest);
             Log("extracted payload to " + dest);
             string exe = Path.Combine(dest, "bin", "MacDock.exe");
@@ -114,9 +171,9 @@ static class Setup
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
             // Integrated GPU (power saving) for the dock, as Settings > System > Display > Graphics does.
-            try { using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) k.SetValue(exe, "GpuPreference=1;"); } catch { }
+            try { using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) { if (k.GetValue(exe) == null) k.SetValue(exe, "GpuPreference=1;"); } } catch { }
             // Start at login is opt-in. Silent installs keep an earlier choice and never enable it on their own.
-            // The answer is stored for the app, which creates its one at-logon task (MacDockGuard) only when it is 1.
+            // The answer is stored for the app, which keeps its one sign-in entry (the Run value) only when it is 1.
             bool auto;
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\MacDock"))
             {

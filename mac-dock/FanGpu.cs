@@ -94,7 +94,15 @@ namespace MacDock
         }
 
         // Builds the compositor and one window ahead of the first fan.
-        public static void Warm() { FanGpu f = Take(); if (f != null) spare.Push(f); }
+        public static void Warm() { Warm(1); }
+
+        // ... or until that many windows stand ready, so that none has to be made while something is moving.
+        public static void Warm(int ready)
+        {
+            var made = new List<FanGpu>();
+            while (made.Count < ready) { FanGpu f = Take(); if (f == null) break; made.Add(f); }
+            foreach (FanGpu f in made) spare.Push(f);
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         void Start()
@@ -132,11 +140,13 @@ namespace MacDock
 
         void Cloak(bool on) { int v = on ? 1 : 0; DwmSetWindowAttribute(window.Handle, 13, ref v, 4); }
 
-        public void Show(Rectangle bounds)
+        public void Show(Rectangle bounds, bool seen = true)
         {
             SetWindowPos(window.Handle, new IntPtr(-1), bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0010 | 0x0040);
-            Cloak(false);
+            Cloak(!seen);
         }
+
+        public void Seen(bool on) { Cloak(!on); }
 
         // Like Show, but just above one ordinary window instead of above everything (a desktop widget).
         public void ShowAbove(Rectangle bounds, IntPtr below)
@@ -194,6 +204,7 @@ namespace MacDock
                 Cloak(true);
                 SetWindowPos(window.Handle, IntPtr.Zero, -32000, -32000, 16, 16, 0x0010 | 0x0004 | 0x0080);
                 Root.Children.RemoveAll();
+                Root.Opacity = 1;
                 for (int i = owned.Count - 1; i >= 0; i--) owned[i].Dispose();
                 owned.Clear();
                 spare.Push(this);

@@ -167,7 +167,7 @@ impl Mission {
 
     pub fn tick(&mut self) {
         let now = std::time::Instant::now();
-        let dt = now.duration_since(self.last).as_secs_f32().min(0.05);
+        let dt = crate::clock::frame_dt(now.duration_since(self.last).as_secs_f32());
         self.last = now;
         let moving = self.open.step(dt, 230.0, 28.0);
         if !self.visible && self.open.v < 0.02 {

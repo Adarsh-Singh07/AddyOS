@@ -64,7 +64,7 @@ namespace MacDock
             using (GraphicsPath p = Layered.RoundedRect(r, radius))
             using (var fill = new SolidBrush(Color.FromArgb(LiveBlur.Supported && LiveBlur.On ? 150 : 236, 32, 32, 36)))
             using (var rim = new Pen(Color.FromArgb(60, 255, 255, 255), 1f))
-            { g.FillPath(fill, p); g.DrawPath(rim, p); }
+            { g.FillPath(fill, p); if (!GlassRim.Around(g, r, radius)) g.DrawPath(rim, p); }
         }
 
         public static Font FontAt(float points, float scale, Weight w = Weight.Medium)

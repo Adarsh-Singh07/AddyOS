@@ -230,7 +230,7 @@ namespace MacDock
             ChoiceRow(c, "Time format", "weather-clock", new[] { "auto", "12", "24" }, new[] { "Windows region", "12-hour", "24-hour" });
             Field(c, "World clock cities", SetCfg.Get("island-worldclock") ?? "London, New York, Tokyo", null, false, v => SetCfg.Set("island-worldclock", v.Length == 0 ? null : v, true));
             if (cityStatus != null) Note(cityStatus);
-            Note("Forecasts need \"Allow internet features\" and \"Fetch weather\" (under Island Internet). Open-Meteo.com receives only coordinates, or the name you type in Search city. Without a chosen city, Windows location is used if it is on for desktop apps, otherwise ipwho.is estimates it from your internet connection; if that is wrong, search for your city. Answers are kept for 15 minutes and fetched only while weather is on screen. The dock widget is in Settings > Widgets.");
+            Note("Forecasts come from Open-Meteo and need internet features.");
         }
 
         void SearchCity(string name)

@@ -543,7 +543,7 @@ namespace MacDock
 
             public override void Frame(double t, double w, double h)
             {
-                bool clock = State.Page == "clock", widgets = (State.Page == "widgets" && !State.Editing) || State.Page == "calendar" || State.Page == "weather";
+                bool clock = State.Page == "clock", widgets = (State.Page == "widgets" && !State.Editing) || State.Page == "pair";
                 double plug = State.ShowCharging ? t - State.PluggedAt : 99;
                 bool plugging = plug >= 0 && plug < 3.2;
                 int p; bool plugged;

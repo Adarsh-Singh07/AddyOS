@@ -9,7 +9,7 @@ namespace MacDock
 {
     static class IslandGlass
     {
-        const int Floor = 176; // alpha of the black shell when fully open
+        public const byte Floor = 176; // alpha of the black shell when fully open
 
         // "pill" and "radius" are in canvas units, "us" the canvas-to-pixel scale, "open" 0 (closed) to 1.
         public static void Apply(Control host, Surface surface, RectangleF pill, float radius, double open, float us)

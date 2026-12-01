@@ -158,7 +158,8 @@ impl TopBar {
             }
             self.sig.clear();
         }
-        let sig = format!("{}|{}|{}|{:.0}|{:.0}|{:.0}|{}|{}|{}|{:.0}|{}|{}|{}", clock, self.hover, self.app_name, st.cpu, st.ram, st.volume * 10.0, st.battery, st.charging, st.wifi, st.down_kbps / 10.0, st.muted, a.cfg.s.dark, st.ac) + if had_avatar { "|av" } else { "" };
+        let pv = crate::privacy::VERSION.load(std::sync::atomic::Ordering::Relaxed);
+        let sig = format!("p{}|{}|{}|{}|{:.0}|{:.0}|{:.0}|{}|{}|{}|{:.0}|{}|{}|{}", clock, self.hover, self.app_name, st.cpu, st.ram, st.volume * 10.0, st.battery, st.charging, st.wifi, st.down_kbps / 10.0, st.muted, a.cfg.s.dark, st.ac, pv = pv) + if had_avatar { "|av" } else { "" };
         if sig == self.sig {
             return;
         }
@@ -219,6 +220,29 @@ impl TopBar {
         let cy = hh / 2.0;
         for blk in order.iter() {
             match blk.as_str() {
+                "privacy" => {
+                    // macOS-style in-use dots: orange = microphone, green = camera. No room taken while unused.
+                    if !a.cfg.ob("bar-privacy", true) {
+                        continue;
+                    }
+                    let uses = crate::privacy::uses();
+                    let (mic, cam) = (uses.iter().any(|u| u.kind == 0), uses.iter().any(|u| u.kind == 1));
+                    if !mic && !cam {
+                        continue;
+                    }
+                    let edge = rx;
+                    for (on, col) in [(cam, argb(255, 48, 209, 88)), (mic, argb(255, 255, 159, 10))] {
+                        if on {
+                            rx -= 8.0 * s;
+                            g.fill_circle(rx + 4.0 * s, cy, 4.0 * s, col);
+                            rx -= 4.0 * s;
+                        }
+                    }
+                    rx += 4.0 * s;
+                    hl(&mut g, rx - 6.0 * s, edge + 6.0 * s, 34);
+                    self.hits.push(Hit { x0: rx - 6.0 * s, x1: edge + 6.0 * s, id: 34 });
+                    rx -= 12.0 * s;
+                }
                 "clock" => {
                     let clock = clock_text();
                     let cw = g.measure(&clock, fs, false) + pad;
@@ -406,6 +430,18 @@ impl TopBar {
         }
     }
 
+    /// TopBarPrivacy.cs: pointing at the dots names the apps using the microphone / camera.
+    fn privacy_tip(&self) {
+        if self.hover != 34 || !app().cfg.ob("bar-privacy-tip", true) {
+            crate::sec::shell::hide_tip();
+            return;
+        }
+        let text: Vec<String> = crate::privacy::uses().iter().filter(|u| u.kind < 2).map(|u| format!("{}: {}", if u.kind == 0 { "Microphone" } else { "Camera" }, u.app)).collect();
+        let w = self.hits.iter().find(|h| h.id == 34).map(|h| h.x1 - h.x0).unwrap_or(0.0);
+        let x = (self.scr.left as f32 + self.item_x(34) + w / 2.0) as i32;
+        crate::sec::shell::show_tip(&text.join("\n"), x, self.scr.top + self.h);
+    }
+
     fn click(&mut self, id: u32) {
         let a = app();
         let x = (self.scr.left as f32 + self.item_x(id)) as i32;
@@ -428,6 +464,7 @@ impl TopBar {
                 a.panel.toggle(kind, cx);
             }
             25 => a.spot.toggle(),
+            34 => privacy_menu(self.hwnd, x, y),
             27 | 28 => a.island.toggle_center(),
             40 => {
                 let c = a.cfg.ob("tray-collapsed", true);
@@ -649,11 +686,13 @@ pub unsafe fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, id: isize) -> LRESUL
                 }
                 b.hover = id;
                 b.draw();
+                b.privacy_tip();
             }
             LRESULT(0)
         }
         x if x == WM_MOUSELEAVE => {
             b.hover = 0;
+            crate::sec::shell::hide_tip();
             b.draw();
             LRESULT(0)
         }
@@ -661,6 +700,7 @@ pub unsafe fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, id: isize) -> LRESUL
             let (x, _) = win::lparam_xy(lp);
             let id = b.hit(x as f32);
             if id != 0 {
+                crate::sec::shell::hide_tip();
                 b.click(id);
             }
             LRESULT(0)
@@ -679,7 +719,7 @@ pub unsafe fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, id: isize) -> LRESUL
     }
 }
 
-pub const DEFAULT_ORDER: [&str; 13] = ["clock", "profile", "bell", "screenshot", "record", "control", "search", "battery", "wifi", "sound", "bluetooth", "stats", "tray"];
+pub const DEFAULT_ORDER: [&str; 14] = ["privacy", "clock", "profile", "bell", "screenshot", "record", "control", "search", "battery", "wifi", "sound", "bluetooth", "stats", "tray"];
 
 /// Saved order (@bar-order) with anything missing appended in the default order and unknown ids dropped.
 pub fn bar_order(cfg: &crate::config::Config) -> Vec<String> {
@@ -689,6 +729,9 @@ pub fn bar_order(cfg: &crate::config::Config) -> Vec<String> {
         if DEFAULT_ORDER.contains(&t.as_str()) && !res.contains(&t) {
             res.push(t);
         }
+    }
+    if !res.iter().any(|r| r == "privacy") {
+        res.insert(0, "privacy".to_string());
     }
     for id in DEFAULT_ORDER {
         if !res.iter().any(|r| r == id) {
@@ -706,4 +749,19 @@ fn slot(g: &mut Gfx, id: u32, hits: &mut Vec<Hit>, rx: &mut f32, icon_w: f32, hh
     }
     hits.push(Hit { x0: *rx, x1: *rx + icon_w, id });
     *rx + icon_w / 2.0
+}
+
+/// The apps using the microphone / camera; picking one opens its Windows privacy page.
+fn privacy_menu(owner: HWND, x: i32, y: i32) {
+    let uses = crate::privacy::uses();
+    let items: Vec<(u32, String, bool, bool)> = uses.iter().enumerate().filter(|(_, u)| u.kind < 2).map(|(i, u)| (1 + i as u32, format!("{}: {}", if u.kind == 0 { "Microphone" } else { "Camera" }, u.app), true, false)).collect();
+    if items.is_empty() {
+        return;
+    }
+    let r = crate::win::popup_menu(owner, x, y, &items);
+    if r > 0 {
+        if let Some(u) = uses.get(r as usize - 1) {
+            shell_open(if u.kind == 0 { "ms-settings:privacy-microphone" } else { "ms-settings:privacy-webcam" });
+        }
+    }
 }

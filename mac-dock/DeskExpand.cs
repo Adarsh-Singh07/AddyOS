@@ -16,7 +16,7 @@ namespace MacDock
     sealed partial class DeskExpand : Form
     {
         const int W = 520, H = 560;
-        const double OpenMs = 340, CloseMs = 240;
+        const double OpenMs = DeskGlide.OpenMs, CloseMs = DeskGlide.CloseMs;
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -26,11 +26,12 @@ namespace MacDock
 
         public static void Open(DeskWindow from)
         {
+            DeskWidgets.Used(from.Item.Face().Type);
             if (open != null && !open.IsDisposed) { bool same = open.from == from; open.Dismiss(); if (same) return; }
             try
             {
                 string sheet = DeskArt.SheetFor(from.Item.Face());
-                if (sheet != null && IslandForm.OpenSheetFromDesk(sheet, from.Bounds)) { Program.Log("Widget " + from.Item.Face().Type + " opened the Island view " + sheet); return; }
+                if (sheet != null && IslandForm.OpenSheetFromDesk(sheet, from)) { Program.Log("Widget " + from.Item.Face().Type + " opened the Island view " + sheet); return; }
                 open = new DeskExpand(from); open.Begin();
             }
             catch (Exception e) { Program.Log("Widget expand: " + e); if (open != null) open.Dispose(); open = null; }
@@ -65,10 +66,7 @@ namespace MacDock
             Rectangle a = Free(s), tile = w.Bounds;
             scale = Math.Min(Dpi.Of(s), Math.Min((a.Width - 16f) / W, (a.Height - 16f) / H));
             int wide = (int)(W * scale), high = (int)(H * scale);
-            // grows in place: it keeps the widget's own corner (the one nearest the screen edge), kept on the screen
-            int ax = tile.Left + tile.Width / 2 < a.Left + a.Width / 2 ? tile.Left : tile.Right - wide;
-            int ay = tile.Top + tile.Height / 2 < a.Top + a.Height / 2 ? tile.Top : tile.Bottom - high;
-            int x = Math.Max(a.Left + 8, Math.Min(a.Right - 8 - wide, ax)), y = Math.Max(a.Top + 8, Math.Min(a.Bottom - 8 - high, ay));
+            Point at = DeskGlide.Anchor(tile, a, wide, high);
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -76,18 +74,20 @@ namespace MacDock
             TopMost = true;
             KeyPreview = true;
             Text = "";
-            Bounds = new Rectangle(x, y, wide, high);
+            Bounds = new Rectangle(at.X, at.Y, wide, high);
             surface = new Surface(wide, high);
             frames = new FrameTimer(this);
             frames.Tick += (o, e) => Frame();
             live.Tick += (o, e) => { try { Live(); } catch (Exception ex) { Program.Log("Widget view: " + ex.Message); } };
             DeskArt.EditPins = false;
             DeskArt.MonthShift = 0;
+            DeskArt.ScreenDay = 0;
             DeskArt.ForgetUndo();
+            DeskArt.Sticky = item.Type == "stickies" ? new StickyEditor(item) : null;
         }
 
         // The monitor work area without the menu bar at the top and the dock at the bottom (neither reserves space).
-        static Rectangle Free(Screen s)
+        internal static Rectangle Free(Screen s)
         {
             Rectangle a = s.WorkingArea;
             int top = a.Top, bottom = a.Bottom;
@@ -104,13 +104,19 @@ namespace MacDock
         void Begin()
         {
             Render();
-            if (Motion.Reduced) { Show(); from.Veil(true); Settle(); return; }
+            if (Motion.Reduced) { Show(); DeskGlide.Hold(from, true); Settle(); return; }
             shown = 0;
+            // shown and drawn in full while still off screen, blur and all
+            IntPtr made = Handle; // the window must exist to be held
+            DeskGlide.Hold(this, true);
             Show();
+            Blur(new RectangleF(0, 0, Width, Height), DeskArt.PanelRadius * scale);
+            surface.Present(Handle, Left, Top);
             try { if (Glide(false)) return; }
             catch (Exception e) { FanGpu.Fail(e); Drop(); }
             Frame();          // the first picture already has its blur and tint
-            from.Veil(true);  // the tile is now the thing that grows
+            DeskGlide.Hold(this, false);
+            DeskGlide.Hold(from, true); // the tile is now the thing that grows
             clock.Reset(); frames.Start();
         }
 
@@ -119,9 +125,11 @@ namespace MacDock
         {
             if (closing) return;
             settled = true; shown = 1; settledAt = Environment.TickCount;
+            FanGpu g = gpu;
             Blur(new RectangleF(0, 0, Width, Height), DeskArt.PanelRadius * scale);
             surface.Present(Handle, Left, Top);
-            if (gpu != null) Later(16, Drop);
+            DeskGlide.Swap(g, false, this);
+            if (g != null) Later(50, () => { if (gpu == g) Drop(); });
             NetFeed feed = DeskNet.Of(item.Type);
             if (feed != null) feed.Want(false, true);
             Activate(); SetForegroundWindow(Handle);
@@ -140,20 +148,19 @@ namespace MacDock
             if (open == this) open = null;
             if (!from.IsDisposed) from.Refresh(true);
             if (Motion.Reduced || from.IsDisposed) { Finish(); return; }
+            if (!settled) DeskGlide.Hold(this, false); // closed on the way up
             Drop();
             try { if (Glide(true)) return; }
             catch (Exception e) { FanGpu.Fail(e); Drop(); }
+            DeskGlide.Hold(this, false);
             shown = Math.Max(0, Math.Min(1, shown));
             clock.Reset(); Frame(); frames.Start();
         }
 
         // The tile comes back before the view goes, so the glass never disappears in between.
-        void Finish() { if (!from.IsDisposed) from.Veil(false); Close(); }
+        void Finish() { DeskGlide.Hold(from, false); Close(); }
 
         // ---------- motion: one timing and curve for every widget ----------
-
-        // the Island's critically damped open spring (IslandTheme.OpenSpring) over the animation's length
-        static double Curve(double u) { double k = IslandTheme.OpenSpring * OpenMs / 1000; return (1 - Math.Exp(-k * u) * (1 + k * u)) / (1 - Math.Exp(-k) * (1 + k)); }
 
         // One step per screen refresh. The blur and tint are at full strength in every frame: only the shape and the
         // content move.
@@ -165,11 +172,11 @@ namespace MacDock
             if (closing && shown <= 0) { frames.Stop(); Finish(); return; }
             if (!closing && shown >= 1) { frames.Stop(); Settle(); return; }
             double u = Math.Max(0, Math.Min(1, shown));
-            float p = (float)(closing ? 1 - Curve(1 - u) : Curve(u));
+            float p = (float)(closing ? 1 - DeskGlide.Curve(1 - u, true) : DeskGlide.Curve(u, false));
             Rectangle t = from.Bounds, b = Bounds;
             var now = new RectangleF((t.X - b.X) * (1 - p), (t.Y - b.Y) * (1 - p), t.Width + (b.Width - t.Width) * p, t.Height + (b.Height - t.Height) * p);
             float small = DeskArt.Radius * from.Zoom, radius = small + (DeskArt.PanelRadius * scale - small) * p;
-            float mix = CrossOver(p); // from the tile's picture to the large one
+            float mix = DeskGlide.Mix(p); // from the tile's picture to the large one
             if (moving == null) moving = new Surface(surface.Width, surface.Height);
             using (Graphics g = moving.Begin())
             using (GraphicsPath clip = Layered.RoundedRect(now, radius))
@@ -199,8 +206,9 @@ namespace MacDock
 
         string Signature()
         {
-            string s = DeskArt.Signature(item) + DeskArt.ViewState + Theme.Light + DeskArt.MonthShift + DeskArt.EditPins;
+            string s = DeskArt.Signature(item) + DeskArt.ViewState + Theme.Light + DeskArt.MonthShift + "," + DeskArt.ScreenDay + DeskArt.EditPins;
             if (item.Type == "digital" || item.Type == "worldclock") s += DateTime.Now.Second;
+            if (Note != null) s += Note.State;
             if (item.Type == "timer") s += DeskArt.Clock(item).Value.ToString("0.0", CultureInfo.InvariantCulture);
             return s;
         }
@@ -233,6 +241,7 @@ namespace MacDock
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left || closing || !settled) return;
+            if (Note != null && Note.Up()) return; // the end of a text selection
             var at = new PointF(e.X / scale, e.Y / scale);
             for (int i = hits.Count - 1; i >= 0; i--)
                 if (hits[i].Key.Contains(at))
@@ -246,13 +255,6 @@ namespace MacDock
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Escape) { Dismiss(); return; }
-            DeskItem i = item;
-            if (i.Type != "stickies" || !e.Control || e.KeyCode != Keys.V) return;
-            int paper; string text;
-            DeskArt.StickyRead(i, out paper, out text);
-            try { text += Clipboard.GetText().Replace("\r", ""); } catch (Exception ex) { Program.Log(ex); }
-            DeskArt.StickyWrite(i, paper, text.Length > 2000 ? text.Substring(0, 2000) : text);
-            Again();
         }
 
         protected override void OnKeyPress(KeyPressEventArgs e)
@@ -268,16 +270,7 @@ namespace MacDock
                 else if (char.IsDigit(c) || "+.%()^".IndexOf(c) >= 0) DeskArt.CalcKey(i, c.ToString());
                 else return;
             }
-            else if (i.Type == "stickies")
-            {
-                int paper; string text;
-                DeskArt.StickyRead(i, out paper, out text);
-                if (c == '\b') { if (text.Length > 0) text = text.Substring(0, text.Length - 1); }
-                else if (c == '\r') text += "\n";
-                else if (!char.IsControl(c) && text.Length < 2000) text += c;
-                else return;
-                DeskArt.StickyWrite(i, paper, text);
-            }
+            else if (i.Type == "stickies" && Note != null) Note.Type(c);
             else return;
             e.Handled = true;
             Again();
@@ -298,7 +291,7 @@ namespace MacDock
             if (disposing)
             {
                 if (open == this) open = null;
-                if (!from.IsDisposed) from.Veil(false);
+                DeskGlide.Hold(from, false);
                 Drop();
                 live.Dispose(); step.Dispose(); frames.Dispose(); surface.Dispose();
                 if (moving != null) moving.Dispose();
@@ -548,21 +541,6 @@ namespace MacDock
             Pill(g, hits, new RectangleF(96, 58, 66, 28), "Copy", false, () => { if (v != null) try { Clipboard.SetText(v); } catch (Exception ex) { Program.Log(ex); } }, 12);
         }
 
-        static void ScreenView(Graphics g, DeskItem i, List<KeyValuePair<RectangleF, Action>> hits)
-        {
-            bool week = i.Data == "week";
-            ScreenPeriod p = ScreenUse.Read(week);
-            Segment(g, hits, new RectangleF(360, 18, 62, 28), "Day", !week, () => i.Data = null, 12);
-            Segment(g, hits, new RectangleF(428, 18, 64, 28), "Week", week, () => i.Data = "week", 12);
-            T(g, ScreenUse.Span(p.Total), 44, false, Ink, 26, 54, 300, 54);
-            T(g, week ? "Last 7 days, " + ScreenUse.Span(p.Total / Math.Max(1, p.Days)) + " a day" : "Today", 13, false, Dim, 28, 108, 400, 20);
-            Bars(g, p.Bars, new RectangleF(28, 136, 464, 110), Blue);
-            for (int k = 0; k < p.Bars.Length; k += week ? 1 : 6)
-                T(g, week ? DateTime.Today.AddDays(k - 6).ToString("ddd") : k.ToString("00"), 11, false, Dim, 28 + k * 464f / p.Bars.Length - (week ? 0 : 20), 250, week ? 464f / 7 : 48, 16, StringAlignment.Center);
-            if (p.Apps.Count == 0) T(g, ScreenUse.Enabled ? "Nothing counted yet" : "Counting is off in Settings", 14, false, Dim, 28, 380, 464, 22, StringAlignment.Center);
-            AppRows(g, p, 28, 282, 464, 7, 37);
-        }
-
         static void PinsView(Graphics g, DeskItem i, List<KeyValuePair<RectangleF, Action>> hits)
         {
             List<string> l = Pins(i);
@@ -613,19 +591,7 @@ namespace MacDock
 
         static void StickyView(Graphics g, DeskItem i, RectangleF r, List<KeyValuePair<RectangleF, Action>> hits)
         {
-            int paper; string text;
-            StickyRead(i, out paper, out text);
-            Fill(g, Papers[paper], r, PanelRadius);
-            var ink = Color.FromArgb(40, 34, 10);
-            Para(g, text + "|", 18, ink, new RectangleF(30, 30, 462, 456));
-            T(g, "Type to write", 12, false, Color.FromArgb(130, ink), 28, 512, 200, 24);
-            for (int k = 0; k < Papers.Length; k++)
-            {
-                int n = k; float cx = 320 + k * 40;
-                Dot(g, Color.FromArgb(70, 0, 0, 0), cx, 524, k == paper ? 17 : 14);
-                Dot(g, Papers[k], cx, 524, 13);
-                Hit(hits, new RectangleF(cx - 18, 506, 36, 36), () => StickyWrite(i, n, text));
-            }
+            (Sticky != null && Sticky.Item == i ? Sticky : new StickyEditor(i)).Draw(g, r, hits);
         }
 
         static void TimerView(Graphics g, DeskItem i, List<KeyValuePair<RectangleF, Action>> hits)

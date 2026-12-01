@@ -109,15 +109,15 @@ namespace MacDock
             finally { src.UnlockBits(data); }
         }
 
-        void DrawAt(Tex t, int off, float opacity)
+        void DrawAt(Tex t, int off, float opacity, float x = 0, float y = 0)
         {
             var src = new RectF { R = t.Source.Width, B = t.Source.Height };
-            var dst = new RectF { T = -off, R = t.Source.Width, B = t.Source.Height - off };
+            var dst = new RectF { L = x, T = y - off, R = x + t.Source.Width, B = y + t.Source.Height - off };
             target.DrawBitmap(t.Ptr, ref dst, opacity, 0, ref src);
         }
 
         // Draws "under" shifted up by off, then "over" on top with the given opacity. False = draw it with GDI+ instead.
-        public bool Draw(IntPtr window, int w, int h, Color back, Bitmap under, int off, Bitmap over, float alpha)
+        public bool Draw(IntPtr window, int w, int h, Color back, Bitmap under, int off, Bitmap over, float alpha, float overX = 0, float overY = 0)
         {
             if (!Usable || w < 1 || h < 1 || under == null) return false;
             try
@@ -127,7 +127,7 @@ namespace MacDock
                 var c = new ColorF { R = back.R / 255f, G = back.G / 255f, B = back.B / 255f, A = 1 };
                 target.Clear(ref c);
                 DrawAt(a, off, 1);
-                if (over != null) DrawAt(b, 0, Math.Max(0, Math.Min(1, alpha)));
+                if (over != null) DrawAt(b, 0, Math.Max(0, Math.Min(1, alpha)), overX, overY);
                 int hr = target.EndDraw(IntPtr.Zero, IntPtr.Zero);
                 if (hr == unchecked((int)0x8899000C)) { Release(); return false; } // device lost: new target next frame
                 if (hr < 0) { Release(); Fail("draw", hr); return false; }

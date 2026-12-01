@@ -10,6 +10,19 @@ namespace MacDock
 {
     sealed partial class SettingsForm
     {
+        // The row's one-line description: the first sentence, cut back to a clause when it is still long.
+        static string ShortDesc(string d)
+        {
+            string s = d.Split(new[] { ". " }, StringSplitOptions.None)[0].TrimEnd('.');
+            while (s.Length > 68)
+            {
+                int cut = new[] { ", ", "; ", ": ", " (" }.Max(m => s.LastIndexOf(m, StringComparison.Ordinal));
+                if (cut < 20) break;
+                s = s.Substring(0, cut);
+            }
+            return s + ".";
+        }
+
         void DesktopWidgetSettings()
         {
             Head("Region");
@@ -31,7 +44,7 @@ namespace MacDock
                 SetRow row = null;
                 row = Link(net, f.Name + ": refresh every", span(f.Minutes), () => { f.Minutes = f.Choices[(Array.IndexOf(f.Choices, f.Minutes) + 1) % f.Choices.Length]; row.Value = span(f.Minutes); row.Invalidate(); });
             }
-            Note("All off by default; each also needs \"Allow internet features\". They fetch only while the widget is on the desktop.");
+            Note("Off by default; each also needs \"Allow internet features\".");
         }
 
         void WidgetsPage()
@@ -53,7 +66,7 @@ namespace MacDock
                 foreach (DockWidget dw in group)
                 {
                     DockWidget wd = dw;
-                    var row = new SetRow(wd.Name) { Sub = wd.Desc };
+                    var row = new SetRow(wd.Name) { Sub = ShortDesc(wd.Desc) };
                     var t = new SetToggle { On = Widgets.On(wd) };
                     t.Changed += (s, e) => { Widgets.SetOn(wd, t.On); sync(); };
                     row.SetWidget(t);
@@ -74,7 +87,7 @@ namespace MacDock
                 head.SizeChanged += (s, e) => place();
                 place();
             }
-            Note("Widgets are live tiles at the right of the dock. Click one to open its panel; right-click for options.");
+            Note("Click a widget to open it; right-click for options.");
             CaptureLink();
             Head("AI assistants");
             SetCard ai = NewCard();

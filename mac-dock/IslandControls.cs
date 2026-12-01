@@ -120,11 +120,12 @@ namespace MacDock
         Rectangle ControlSlider(IslandCardContext c, RectangleF r, float top, string glyph, float value)
         {
             float s = c.Scale, h = 16 * s;
-            var track = new RectangleF(r.Left + 18, top, r.Width - 36, h);
-            Bar(c, track.X, track.Y, track.Width, h, Math.Max(0, value), Color.White);
-            CcGlyphs.Draw(c.G, glyph, track.X + h * 0.7f, top + h / 2, h / 34f, c.Fade(value > 0.04f ? Color.FromArgb(90, 90, 96) : Color.FromArgb(value < 0 ? 70 : 220, 255, 255, 255)));
+            var track = new RectangleF(r.Left + 40, top + h / 2 - 2.5f * s, r.Width - 58, 5 * s);
+            Bar(c, track.X, track.Y, track.Width, track.Height, Math.Max(0, value), Color.White);
+            CcGlyphs.Draw(c.G, glyph, r.Left + 18 + h / 2, top + h / 2, h / 34f, c.Fade(Color.FromArgb(value < 0 ? 70 : 220, 255, 255, 255)));
             if (value < 0) return Rectangle.Empty;
-            var hit = Rectangle.Round(RectangleF.Inflate(track, 0, 3 * s));
+            SliderKnob.Draw(c.G, track, value, ctlDrag == (glyph == "sun" ? 1 : 2), s * 0.75f, c.Fade(Color.White), c.Fade(Color.FromArgb(46, 255, 255, 255)), "card-" + glyph, () => { dragDirty = true; Wake(); });
+            var hit = Rectangle.Round(RectangleF.Inflate(track, 0, 8 * s));
             c.AddHit(hit, () => { });
             return hit;
         }
@@ -165,6 +166,7 @@ namespace MacDock
         {
             if (ctlDrag == 0) return false;
             ctlDrag = 0;
+            Wake(); // the knob goes back to its resting shape
             return true;
         }
 

@@ -78,6 +78,7 @@ namespace MacDock
         {
             More("siri", 21, () => SiriOn, DrawSiriCard);
             IslandSheet.Register("siri", () => new SiriView());
+            ThreadPool.QueueUserWorkItem(_ => Program.Log("Siri models folder: " + SiriModels.Dir)); // also moves files an older build left in the install folder
         }
 
         void DrawSiriCard(IslandCardContext c, RectangleF r)

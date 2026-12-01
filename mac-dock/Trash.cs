@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace MacDock
@@ -24,7 +25,31 @@ namespace MacDock
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBinW(IntPtr hwnd, string root, uint flags);
         [DllImport("shell32.dll")] static extern int SHGetStockIconInfo(int id, uint flags, ref SHSTOCKICONINFO info);
 
+        // SHQueryRecycleBin counts every deleted file on every drive (0.4 s of processor time per call with 950 of them,
+        // and the dock asks every 3 s). One deleted item in any drive's bin answers the question.
+        static string sid;
         public static bool IsFull()
+        {
+            try
+            {
+                if (sid == null) using (var me = System.Security.Principal.WindowsIdentity.GetCurrent()) sid = me.User.Value;
+                foreach (DriveInfo d in DriveInfo.GetDrives())
+                {
+                    if ((d.DriveType != DriveType.Fixed && d.DriveType != DriveType.Removable) || !d.IsReady) continue;
+                    string bin = Path.Combine(d.RootDirectory.FullName, "$Recycle.Bin", sid);
+                    if (!Directory.Exists(bin)) continue;
+                    foreach (string record in Directory.EnumerateFiles(bin, "$I*"))
+                    {
+                        string kept = Path.Combine(bin, "$R" + Path.GetFileName(record).Substring(2)); // a record without its file is left-over
+                        if (File.Exists(kept) || Directory.Exists(kept)) return true;
+                    }
+                }
+                return false;
+            }
+            catch { return Query(); }
+        }
+
+        static bool Query()
         {
             try
             {

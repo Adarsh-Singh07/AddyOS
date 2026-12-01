@@ -10,56 +10,86 @@ using System.Windows.Forms;
 namespace MacDock
 {
     // Shows a page snapshot (scrolled by Off) and, during a cross-fade, a second image on top. Borrows the bitmaps.
+    // Drawn into WinForms' back buffer, never a graphics-card surface of its own: a new or re-created surface showed
+    // an empty page until its first frame arrived.
     sealed class SetGpuView : Control
     {
         public Bitmap Under, Over;
         public int Off;
-        public float Alpha;
-        readonly GpuSurface gpu = new GpuSurface();
-        bool buffered;
+        public float Alpha, OverX, OverY; // OverX / OverY: how far "Over" still is from its place
+        public float UnderAlpha = 1, UnderX; // during a transition the old page fades out and moves away
 
         public SetGpuView()
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque, true);
-            SetBuffered(!GpuSurface.Usable);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
         }
 
-        // WinForms' back buffer would be blitted over the GPU frame, so it is only on for the CPU path.
-        void SetBuffered(bool on) { buffered = on; SetStyle(ControlStyles.OptimizedDoubleBuffer, on); DoubleBuffered = on; }
-
-        public void Clear() { Under = Over = null; gpu.DropTextures(); }
-
-        // A hidden view gives its graphics device back after a moment (kept briefly so back-to-back scrolls reuse it).
-        System.Windows.Forms.Timer release;
-        protected override void OnVisibleChanged(EventArgs e)
-        {
-            base.OnVisibleChanged(e);
-            if (release == null) { release = new System.Windows.Forms.Timer { Interval = 1500 }; release.Tick += (s, a) => { release.Stop(); if (!Visible) gpu.Dispose(); }; }
-            release.Stop(); if (!Visible) release.Start();
-        }
+        public void Clear() { Under = Over = null; Free(under); Free(over); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            if (GpuSurface.Usable)
-            {
-                if (buffered) { SetBuffered(false); Invalidate(); return; }
-                if (gpu.Draw(Handle, Width, Height, SetUi.Content, Under, Off, Over, Alpha)) { SettingsForm.SnapPaintCost(sw.Elapsed.TotalMilliseconds); return; }
-            }
-            if (!buffered) { SetBuffered(true); Invalidate(); return; }
             var g = e.Graphics;
-            g.Clear(SetUi.Content);
-            if (Under != null) g.DrawImageUnscaled(Under, 0, -Off);
-            if (Over != null)
-                using (var ia = new ImageAttributes())
-                {
-                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = Alpha });
-                    g.DrawImage(Over, new Rectangle(0, 0, Over.Width, Over.Height), 0, 0, Over.Width, Over.Height, GraphicsUnit.Pixel, ia);
-                }
+            if (Under == null) g.Clear(SetUi.Content);
+            else Blit(g);
             SettingsForm.SnapPaintCost(sw.Elapsed.TotalMilliseconds);
         }
 
-        protected override void Dispose(bool disposing) { if (disposing) { if (release != null) release.Dispose(); gpu.Dispose(); } base.Dispose(disposing); }
+        // Plain GDI copies keep up with high refresh rates, which GDI+ draws of a whole page do not. Each picture is
+        // turned into a GDI bitmap once, then every frame only copies (scroll) or blends (cross-fade) it.
+        [DllImport("msimg32.dll")] static extern bool AlphaBlend(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int sw, int sh, int blend);
+        [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateSolidBrush(int color);
+        [DllImport("user32.dll")] static extern int FillRect(IntPtr dc, ref RECT r, IntPtr brush);
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        sealed class Bits { public Bitmap Of; public IntPtr Handle; }
+        readonly Bits under = new Bits(), over = new Bits();
+
+        static void Load(Bits b, Bitmap picture)
+        {
+            if (b.Of == picture) return;
+            Free(b);
+            if (picture != null) { b.Handle = picture.GetHbitmap(SetUi.Content); b.Of = picture; }
+        }
+
+        static void Free(Bits b) { if (b.Handle != IntPtr.Zero) DeleteObject(b.Handle); b.Handle = IntPtr.Zero; b.Of = null; }
+
+        void Blit(Graphics g)
+        {
+            Load(under, Under); Load(over, Over);
+            // Parts of the view the page doesn't reach.
+            int bottom = Under.Height - Off;
+            if (bottom < Height || Under.Width < Width)
+                using (var back = new SolidBrush(SetUi.Content))
+                {
+                    if (bottom < Height) g.FillRectangle(back, 0, Math.Max(0, bottom), Width, Height - Math.Max(0, bottom));
+                    if (Under.Width < Width) g.FillRectangle(back, Under.Width, 0, Width - Under.Width, Math.Max(0, bottom));
+                }
+            IntPtr dc = g.GetHdc(), mem = CreateCompatibleDC(dc), old = SelectObject(mem, under.Handle);
+            if (Over == null) BitBlt(dc, 0, 0, Math.Min(Width, Under.Width), Math.Max(0, Math.Min(Height, bottom)), mem, 0, Off, 0x00CC0020);
+            else
+            {
+                // The old page may be part transparent and shifted: start from the plain background.
+                IntPtr brush = CreateSolidBrush(ColorTranslator.ToWin32(SetUi.Content));
+                var all = new RECT { R = Width, B = Height };
+                FillRect(dc, ref all, brush); DeleteObject(brush);
+                int a = (int)Math.Round(255 * Math.Max(0f, Math.Min(1f, UnderAlpha)));
+                if (a > 0) AlphaBlend(dc, (int)Math.Round(UnderX), 0, Under.Width, Under.Height, mem, 0, 0, Under.Width, Under.Height, a << 16);
+            }
+            if (Over != null)
+            {
+                SelectObject(mem, over.Handle);
+                int alpha = (int)Math.Round(255 * Math.Max(0f, Math.Min(1f, Alpha)));
+                if (alpha > 0) AlphaBlend(dc, (int)Math.Round(OverX), (int)Math.Round(OverY), Over.Width, Over.Height, mem, 0, 0, Over.Width, Over.Height, alpha << 16);
+            }
+            SelectObject(mem, old); DeleteDC(mem); g.ReleaseHdc(dc);
+        }
+
+        protected override void Dispose(bool disposing) { Free(under); Free(over); base.Dispose(disposing); }
     }
 
     sealed partial class SettingsForm
@@ -120,7 +150,8 @@ namespace MacDock
             int w = body.Width, h = body.Height;
             if (NoSnap || w < 1 || h <= viewport.Height || h > 14000) return null;
             var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            try { body.DrawToBitmap(bmp, new Rectangle(0, 0, w, h)); }
+            var took = System.Diagnostics.Stopwatch.StartNew();
+            try { body.DrawToBitmap(bmp, new Rectangle(0, 0, w, h)); if (took.ElapsedMilliseconds > 150) Program.Log("SET page snapshot " + took.ElapsedMilliseconds + " ms"); }
             catch { bmp.Dispose(); return null; }
             pageBmp = bmp; pageOf = body; pageStale = false;
             return bmp;

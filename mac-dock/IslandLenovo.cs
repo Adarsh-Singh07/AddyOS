@@ -218,8 +218,8 @@ namespace MacDock
             SetCard c = NewCard();
             HubToggle(c, "Shortcuts card (conservation mode, rapid charge)", "island-lenovo", Lenovo.Available);
             HubToggle(c, "Pop-up when the charge mode changes", "island-lenovo-pop", true);
-            Note(Lenovo.Available ? "Swipe the Smart Stack to the Shortcuts card. Conservation mode limits charging to protect the battery."
-                : "The Lenovo power driver was not found on this PC, so these controls are unavailable.");
+            Note(Lenovo.Available ? "Conservation mode limits charging to protect the battery."
+                : "Unavailable: no Lenovo power driver on this PC.");
         }
     }
 }

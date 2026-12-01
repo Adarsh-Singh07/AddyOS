@@ -602,6 +602,7 @@ namespace MacDock
             MediaBar(g, vol, v.Level, fg);
             if (v.Level >= 0) v.Volume = new Rectangle(vol.Left - Sx(4), y - Sx(12), vol.Width + Sx(8), Sx(24));
             CcGlyphs.Draw(g, "speakerwave", vol.Right + Sx(17), y, 0.75f * s, dim);
+            if (v.Level >= 0) SliderKnob.Draw(g, vol, v.Level, v.Voluming, s, fg, Color.FromArgb(62, fg), "media-volume", () => { if (media != null) MediaRefresh(); });
             float ax = f.Right - Sx(24) - Sx(15);
             MediaButtonAt(g, ax, y, Sx(32), fg, true, () => ShowOutputs(true));
             CcGlyphs.Draw(g, "airplayaudio", ax, y, 0.78f * s, fg);
@@ -620,6 +621,7 @@ namespace MacDock
             MediaBar(g, vol, v.Level, fg);
             if (v.Level >= 0) v.Volume = new Rectangle(vol.Left - Sx(4), y - Sx(12), vol.Width + Sx(8), Sx(24));
             CcGlyphs.Draw(g, "speakerwave", vol.Right + Sx(18), y, 0.75f * s, dim);
+            if (v.Level >= 0) SliderKnob.Draw(g, vol, v.Level, v.Voluming, s, fg, Color.FromArgb(62, fg), "media-volume", () => { if (media != null) MediaRefresh(); });
             MediaText(g, "Output", small, dim, new RectangleF(left, f.Top + Sx(94), w, Sx(20)), StringAlignment.Near);
             DrawOutputs(g, fg, dim, f.Top + Sx(122));
         }

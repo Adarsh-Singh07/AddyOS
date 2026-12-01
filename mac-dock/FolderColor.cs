@@ -22,7 +22,7 @@ namespace MacDock
             new KeyValuePair<string, Color>("Graphite", Color.FromArgb(142, 142, 147)),
         };
 
-        static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "foldercolors.txt"); } }
+        static string FilePath { get { return AppPaths.Setting("foldercolors.txt"); } }
 
         static Dictionary<string, string> Load()
         {
@@ -102,7 +102,7 @@ namespace MacDock
     // Custom display names for dock items, stored in itemnames.txt ("target=Name"). Files on disk are never renamed.
     static class ItemNames
     {
-        static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "itemnames.txt"); } }
+        static string FilePath { get { return AppPaths.Setting("itemnames.txt"); } }
         static Dictionary<string, string> cache;
 
         static Dictionary<string, string> Load()

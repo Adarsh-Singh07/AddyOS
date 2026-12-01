@@ -202,7 +202,7 @@ namespace MacDock
             using (var sf = Typography.Format())
             {
                 g.DrawString("The quick brown fox  9:41", big, text, new RectangleF(4, 0, Width - 8, Height / 2), sf);
-                g.DrawString("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789", small, dim, new RectangleF(4, Height / 2, Width - 8, Height / 2), sf);
+                g.DrawString("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz", small, dim, new RectangleF(4, Height / 2, Width - 8, Height / 2), sf);
             }
         }
     }
@@ -280,7 +280,7 @@ namespace MacDock
             CycleRow(c, "Text size", "font-scale", AppFont.Scales, 100, "%");
             Link(c, "Reset to default", null, () => ChooseFont(null, 100));
             RestartRow(c);
-            Note("Restart MacDock to apply the font everywhere. Imported fonts are copied into MacDock's data folder, not installed in Windows. SF Pro is used only if you have installed it yourself.");
+            Note("Restart MacDock to apply the font everywhere.");
         }
     }
 }

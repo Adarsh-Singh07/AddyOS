@@ -123,7 +123,7 @@ namespace MacDock
                 row.SetWidget(pick);
                 c.Add(row);
             }
-            Note("Claude, ChatGPT, Copilot and Perplexity open their desktop app when it is installed; everything else opens in your browser. A question you type is also copied, so you can paste it where a site doesn't fill it in. MacDock itself sends nothing.");
+            Note("Opens the desktop app if installed, otherwise your browser.");
         }
     }
 }

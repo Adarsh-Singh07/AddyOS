@@ -12,15 +12,20 @@ if exist "%DEST%\MacDock.exe" (
     pause & exit /b 1
 )
 echo Installing MacDock (open source, per-user, no admin) to %DEST%
-taskkill /f /im MacDock.exe >nul 2>&1
+rem Ask a running dock to quit (it restores the taskbar), and remove the 5-minute task older versions used.
+if exist "%DEST%\bin\MacDock.exe" ( "%DEST%\bin\MacDock.exe" --quit & timeout /t 4 /nobreak >nul )
+schtasks /Delete /TN MacDockGuard /F >nul 2>&1
 mkdir "%DEST%" 2>nul
 xcopy "%SRC%bin" "%DEST%\bin\" /E /I /Y /Q >nul
+if errorlevel 1 (
+    echo MacDock files could not be copied. Quit MacDock and run this again.
+    pause & exit /b 1
+)
 if exist "%SRC%icons" xcopy "%SRC%icons" "%DEST%\icons\" /E /I /Y /Q >nul
 if exist "%SRC%dark-icons" xcopy "%SRC%dark-icons" "%DEST%\dark-icons\" /E /I /Y /Q >nul
 copy /Y "%SRC%Uninstall.bat" "%DEST%\Uninstall.bat" >nul 2>&1
 echo Creating Start Menu shortcut...
-rem Start Menu shortcut
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs')+'\MacDock.lnk');$s.TargetPath='%DEST%\bin\MacDock.exe';$s.WorkingDirectory='%DEST%\bin';$s.Save()" >nul 2>&1
+"%DEST%\bin\MacDock.exe" --shortcut
 start "" "%DEST%\bin\MacDock.exe"
 echo MacDock installed to %DEST% and started. To start it at sign-in, turn on Open MacDock at login in Settings.
 pause

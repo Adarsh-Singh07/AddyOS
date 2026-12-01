@@ -358,13 +358,13 @@ fn do_send(fp: &str, dev: &Dev, files: &[String]) -> Result<(), String> {
 
 /// Explorer right-click "Send with LocalSend" for every file.
 fn ensure_verb() {
+    // Registry API directly (no reg.exe child processes).
     std::thread::spawn(|| {
-        use std::os::windows::process::CommandExt;
         let Ok(exe) = std::env::current_exe() else { return };
         let cmd = format!("\"{}\" --send \"%1\"", exe.display());
-        for key in ["HKCU\\Software\\Classes\\*\\shell\\MacDockLocalSend", "HKCU\\Software\\Classes\\Directory\\shell\\MacDockLocalSend"] {
-            let _ = std::process::Command::new("reg").args(["add", key, "/ve", "/d", "Send with LocalSend", "/f"]).creation_flags(0x08000000).status();
-            let _ = std::process::Command::new("reg").args(["add", &format!("{}\\command", key), "/ve", "/d", &cmd, "/f"]).creation_flags(0x08000000).status();
+        for key in ["Software\\Classes\\*\\shell\\MacDockLocalSend", "Software\\Classes\\Directory\\shell\\MacDockLocalSend"] {
+            crate::sys::reg_set_default(key, "Send with LocalSend");
+            crate::sys::reg_set_default(&format!("{}\\command", key), &cmd);
         }
     });
 }

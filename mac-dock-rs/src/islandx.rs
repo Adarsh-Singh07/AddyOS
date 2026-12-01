@@ -273,10 +273,10 @@ impl Island {
                 }
             }
         }
-        // privacy dots (registry, every 2 s)
+        // privacy dots (consent store + live audio sessions + camera monitor, scanned off-thread by privacy.rs)
         if now.duration_since(self.x.last_priv).as_secs() >= 2 {
             self.x.last_priv = now;
-            let (m, c) = (crate::status::capability_in_use("microphone"), crate::status::capability_in_use("webcam"));
+            let (m, c) = crate::privacy::mic_cam();
             if (m, c) != (self.x.mic_on, self.x.cam_on) && opt_b("island-privacy", true) {
                 self.x.mic_on = m;
                 self.x.cam_on = c;
@@ -289,6 +289,10 @@ impl Island {
             return;
         }
         self.x.last_slow = now;
+        if self.mode == Mode::Center && self.x.tab == 0 && self.stack.tick_cards() {
+            self.need = true;
+            self.kick_pub();
+        }
         if self.x.pomo != 0 && !self.x.paused && now >= self.x.pomo_end {
             unsafe {
                 let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK);
@@ -325,11 +329,25 @@ impl Island {
     }
 
     // ---------- sizes ----------
-    pub fn panel_size(&self) -> (f32, f32) {
+    fn max_panel(&self) -> f32 {
+        (self.scr.bottom - self.scr.top) as f32 - 12.0 * self.s
+    }
+
+    pub fn panel_size(&mut self) -> (f32, f32) {
         let s = self.s;
         let a = app();
         let media = a.media.get();
         let mut h = 52.0 + if media.active { 50.0 } else { 0.0 };
+        if self.stack.editing() {
+            return (440.0 * s, self.stack.edit_height(s).min(self.max_panel()));
+        }
+        if self.x.tab == 0 {
+            let n = a.notes.recent().into_iter().filter(|n| !self.x.dismissed.contains(&n.id)).count().min(5);
+            // rows that fit the screen, keeping room for at least one line of notifications
+            let notes = if n == 0 { 56.0 } else { 82.0 };
+            self.stack.fit(self.max_panel() - (h + notes + 8.0) * s, s);
+            h += self.stack.height(s) / s;
+        }
         match self.x.tab {
             0 => {
                 let n = a.notes.recent().into_iter().filter(|n| !self.x.dismissed.contains(&n.id)).count().min(5);
@@ -438,6 +456,12 @@ impl Island {
         let white = with_alpha(WHITE, al);
         let dim = with_alpha(argb(255, 160, 160, 168), al);
         self.x.hits.clear();
+        if self.stack.editing() {
+            let tw = 440.0 * s;
+            let area = ((self.w as f32 - tw) / 2.0, y, tw, _h);
+            self.stack.draw_edit(g, area, s);
+            return;
+        }
         // tabs
         let names = ["Notifications", "Clipboard", "Focus"];
         let tw = (w - 24.0 * s) / 3.0;
@@ -470,6 +494,11 @@ impl Island {
             self.x.hits.push((bx - 12.0 * s, by - 14.0 * s, 28.0 * s, 28.0 * s, Act::MediaPlay));
             self.x.hits.push((bx + 16.0 * s, by - 14.0 * s, 30.0 * s, 28.0 * s, Act::MediaNext));
             cy += 50.0 * s;
+        }
+        if self.x.tab == 0 {
+            // laid out at the panel's final width, so cards are not redrawn while it opens
+            let tw = 440.0 * s;
+            cy += self.stack.draw(g, (self.w as f32 - tw) / 2.0, cy, tw, y + _h, s, al);
         }
         match self.x.tab {
             0 => {
@@ -638,7 +667,16 @@ impl Island {
             self.x.left_since = Some(now);
         }
         let away = self.x.left_since.map(|t| now.duration_since(t).as_millis() > 1600).unwrap_or(false);
-        if outside_click || away {
+        if self.stack.editing() {
+            // the edit view stays until Done; a click outside finishes it, not the panel
+            if outside_click {
+                self.stack.close_edit();
+                self.kick_pub();
+            }
+            self.x.left_since = None;
+            return;
+        }
+        if outside_click || (away && !down) {
             self.mode = Mode::Idle;
             self.x.left_since = None;
             self.x.swipe = None;

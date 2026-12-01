@@ -21,10 +21,11 @@ namespace MacDock
     {
         public int Total, Days;                     // seconds; days that have anything counted
         public int[] Bars;                          // seconds per hour (one day) or per day (a week)
+        public int[] Stack, Cats;                   // one day only: per hour and category; per category
         public List<ScreenApp> Apps;                // most used first
     }
 
-    static class ScreenUse
+    static partial class ScreenUse
     {
         const int StepSeconds = 5, IdleMs = 120000, SaveSeconds = 60, KeepDays = 14;
 
@@ -38,7 +39,7 @@ namespace MacDock
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
-        sealed class Day { public readonly int[] Hours = new int[24]; public readonly Dictionary<string, int> Apps = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); }
+        sealed class Day { public readonly int[] Hours = new int[24], Cats = new int[96]; public readonly Dictionary<string, int> Apps = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); }
 
         static readonly object gate = new object(), fileGate = new object();
         static readonly Dictionary<string, Day> days = new Dictionary<string, Day>();
@@ -135,6 +136,7 @@ namespace MacDock
         {
             Day d = DayFor(Key(when));
             d.Hours[when.Hour] += seconds;
+            d.Cats[when.Hour * 4 + Category(key)] += seconds;
             int n; d.Apps.TryGetValue(key, out n); d.Apps[key] = n + seconds;
         }
 
@@ -272,6 +274,11 @@ namespace MacDock
                             Day d = DayFor(x[1]); string[] v = x[2].Split(',');
                             for (int i = 0; i < 24 && i < v.Length; i++) if (int.TryParse(v[i], out n)) d.Hours[i] = n;
                         }
+                        else if (x.Length == 3 && x[0] == "c")
+                        {
+                            Day d = DayFor(x[1]); string[] v = x[2].Split(',');
+                            for (int i = 0; i < 96 && i < v.Length; i++) if (int.TryParse(v[i], out n)) d.Cats[i] = n;
+                        }
                         else if (x.Length == 4 && x[0] == "a" && int.TryParse(x[3], out n)) DayFor(x[1]).Apps[x[2]] = n;
                     }
                 foreach (string key in apps)
@@ -298,6 +305,7 @@ namespace MacDock
                 foreach (var d in days.OrderBy(d => d.Key))
                 {
                     l.Add("h|" + d.Key + "|" + string.Join(",", d.Value.Hours));
+                    l.Add("c|" + d.Key + "|" + string.Join(",", d.Value.Cats));
                     foreach (var a in d.Value.Apps) l.Add("a|" + d.Key + "|" + a.Key + "|" + a.Value);
                 }
                 dirty = false; saved = DateTime.UtcNow;

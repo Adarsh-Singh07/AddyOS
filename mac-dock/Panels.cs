@@ -483,8 +483,8 @@ namespace MacDock
         Rectangle Track(PanelRow r)
         {
             if (!glass) return SliderTrack(r.Rect);
-            int right = r.Extra != null ? 92 : 44;
-            return new Rectangle(r.Rect.Left + 40, r.Rect.Top + 41, r.Rect.Width - 40 - right, 4);
+            int left = Sx(36), right = Sx(r.Extra != null ? 78 : 38);
+            return new Rectangle(r.Rect.Left + left, r.Rect.Top + 43 - Sx(3), r.Rect.Width - left - right, Sx(6));
         }
 
         void GlassBase(Graphics g, Rectangle rc, float radius, bool hot, int boost = 0)
@@ -495,9 +495,9 @@ namespace MacDock
 
         // Launchpad / All Apps glass: blurred backdrop, fixed dark tint (alpha 96), thin white rim. No sheen.
         internal static readonly Color LaunchpadTint = Color.FromArgb(96, 36, 38, 48);
-        internal static void DrawLaunchpadGlass(Graphics g, Rectangle rc, float radius, Bitmap backdrop, Point backdropOrigin)
-        { var swG = System.Diagnostics.Stopwatch.StartNew(); DrawLaunchpadGlass0(g, rc, radius, backdrop, backdropOrigin); Program.Slow("glass fill", swG); }
-        static void DrawLaunchpadGlass0(Graphics g, Rectangle rc, float radius, Bitmap backdrop, Point backdropOrigin)
+        internal static void DrawLaunchpadGlass(Graphics g, Rectangle rc, float radius, Bitmap backdrop, Point backdropOrigin, bool edge = true)
+        { var swG = System.Diagnostics.Stopwatch.StartNew(); DrawLaunchpadGlass0(g, rc, radius, backdrop, backdropOrigin, edge); Program.Slow("glass fill", swG); }
+        static void DrawLaunchpadGlass0(Graphics g, Rectangle rc, float radius, Bitmap backdrop, Point backdropOrigin, bool edge)
         {
             using (GraphicsPath pp = Layered.RoundedRect(rc, radius))
             {
@@ -508,7 +508,8 @@ namespace MacDock
                         g.FillPath(tex, pp);
                     }
                 using (var tint = new SolidBrush(backdrop != null || LiveBlur.On ? LaunchpadTint : Color.FromArgb(235, 30, 32, 40))) g.FillPath(tint, pp);
-                using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255))) g.DrawPath(rim, pp);
+                if (edge && !GlassRim.Around(g, rc, radius, 1f, PanelRow.Scale))
+                    using (var rim = new Pen(Color.FromArgb(46, 255, 255, 255))) g.DrawPath(rim, pp);
             }
         }
 
@@ -712,7 +713,8 @@ namespace MacDock
             float cy = tr.Top + tr.Height / 2f;
             float gs = PanelRow.Scale * 0.72f;
             CcGlyphs.Draw(g, r.Sun ? "sunmin" : "speaker", (rc.Left + tr.Left) / 2f + 1, cy, gs, fg);
-            CcGlyphs.DrawLevelIcon(g, r.Sun, tr.Right + 19, cy, gs * 1.1f, fg, r.Value);
+            CcGlyphs.DrawLevelIcon(g, r.Sun, tr.Right + Sx(18), cy, gs * 1.1f, fg, r.Value);
+            if (!r.Off) SliderKnob.Draw(g, tr, r.Value, dragging == r, PanelRow.Scale, light ? Color.FromArgb(215, 28, 28, 30) : Color.White, light ? Color.FromArgb(34, 0, 0, 0) : Color.FromArgb(56, 255, 255, 255), "row:" + r.Text, KnobFrame);
             if (r.Extra != null)
             {
                 r.ExtraRect = new Rectangle(rc.Right - 14 - 30, (int)cy - 15, 30, 30);
@@ -961,19 +963,15 @@ namespace MacDock
                 track = new Rectangle(track.Left, r.Rect.Top + 40, track.Width, 6);
                 if (!light) fillColor = Color.White;
             }
+            fillColor = light ? Color.FromArgb(215, 28, 28, 30) : Color.White; // one slider look everywhere
+            Color restColor = light ? Color.FromArgb(50, 0, 0, 0) : Color.FromArgb(60, 255, 255, 255);
             float rad = track.Height / 2f;
-            FillRound(g, track, rad, light ? Color.FromArgb(50, 0, 0, 0) : Color.FromArgb(60, 255, 255, 255));
+            FillRound(g, track, rad, restColor);
 
             int filled = r.Off ? 0 : (int)Math.Round(track.Width * Math.Max(0, Math.Min(1, r.Value)));
             if (filled > 0) FillRound(g, new Rectangle(track.Left, track.Top, Math.Max(track.Height, filled), track.Height), rad, fillColor);
 
-            if (!r.Card && !r.Off)
-            {
-                int kx = track.Left + filled - 8;
-                using (var shadow = new SolidBrush(Color.FromArgb(50, 0, 0, 0)))
-                    g.FillEllipse(shadow, kx, track.Top - 3, 17, 17);
-                g.FillEllipse(Brushes.White, kx, track.Top - 4, 17, 17);
-            }
+            if (!r.Off) SliderKnob.Draw(g, track, r.Value, dragging == r, PanelRow.Scale, fillColor, restColor, "row:" + r.Text, KnobFrame);
 
             float cy = track.Top + track.Height / 2f;
             Color glyph = light ? Color.FromArgb(120, 60, 60, 67) : Color.FromArgb(170, 235, 235, 245);
@@ -1254,6 +1252,8 @@ namespace MacDock
 
         // ---------- mouse ----------
 
+        void KnobFrame() { if (!IsDisposed && !closing) { RenderContent(); Compose(); } }
+
         void SetSlider(PanelRow r, int x)
         {
             Rectangle track = Track(r);
@@ -1358,6 +1358,8 @@ namespace MacDock
             {
                 dragging = null;
                 Capture = false;
+                RenderContent(); // the knob goes back to its resting shape
+                Compose();
                 return;
             }
             if (e.Button != MouseButtons.Left && !(glass && e.Button == MouseButtons.Right)) return;
@@ -1423,7 +1425,7 @@ namespace MacDock
 
         public static GlassPanel Create(string id, Point anchor, int barHeight, Action closed)
         {
-            PanelRow.Scale = Math.Max(1f, Dpi.Of(new Rectangle(anchor, new Size(1, 1))));
+            PanelRow.Scale = id == "control" ? CcScale(anchor) : Math.Max(1f, Dpi.Of(new Rectangle(anchor, new Size(1, 1))));
             PanelPerf perf = PanelPerf.Begin(id + " open");
             PopAnim.Touch(); // from the click on, slow housekeeping waits
             List<PanelRow> rows;
@@ -1435,6 +1437,7 @@ namespace MacDock
                 case "battery": rows = BatteryRows(); break;
                 case "control": rows = new List<PanelRow>(); break;
                 case "localsend": rows = new List<PanelRow> { PanelRow.Title("LocalSend"), PanelRow.Info("Status", "Looking for devices...") }; break;
+                case "airdrop": rows = AirDropRows(); break;
                 case "cast": rows = new List<PanelRow> { PanelRow.Title("Screen Mirroring"), PanelRow.Info("Status", "Looking for displays...") }; break;
                 case "nightlight": rows = NightLightRows(); break;
                 case "accessibility": rows = AccessibilityRows(); break;
@@ -1444,7 +1447,7 @@ namespace MacDock
             }
 
             var panel = new GlassPanel(id == "control" ? Sx(CcLayout.Width) : id == "weather" ? Sx(Width) : Width, rows, anchor, barHeight, closed);
-            if (id == "control") panel.EnableGlass();
+            if (id == "control") { PanelRow.Scale = CcScale(anchor); panel.EnableGlass(); } // the constructor set the screen's scale
             panel.Perf = perf; panel.PerfName = id;
 
             // Remembered values go in before the window shows, so its first frame is the full panel at its final size; the
@@ -1466,6 +1469,7 @@ namespace MacDock
             else if (id == "sound") live = () => Background(panel, () => SoundDeviceRows(panel));
             else if (id == "control") live = () => Background(panel, () => ControlRows(panel));
             else if (id == "localsend") live = () => Background(panel, () => LocalSendRows(panel));
+            else if (id == "airdrop") live = () => AirDropLive(panel);
             else if (id == "cast") live = () => { Background(panel, () => CastRows(panel)); Task.Run(() => CastScan(panel, 25)); };
             if (live != null) { if (full) panel.Landed = live; else live(); }
             return panel;
@@ -1507,7 +1511,7 @@ namespace MacDock
                     List<PanelRow> rows = id == "battery" ? BatteryRows() : id == "profile" ? ProfileRows() : id == "nightlight" ? NightLightRows() : new List<PanelRow>();
                     using (var panel = new GlassPanel(id == "control" ? Sx(CcLayout.Width) : id == "weather" ? Sx(Width) : Width, rows, at, barHeight, null))
                     {
-                        if (id == "control") panel.EnableGlass();
+                        if (id == "control") { PanelRow.Scale = CcScale(at); panel.EnableGlass(); }
                         List<PanelRow> cached = CachedRows(id, panel);
                         if (id == "clock") cached = panel.CalendarRows();
                         if (id == "worldclock") cached = panel.ClockRows();
@@ -1535,7 +1539,7 @@ namespace MacDock
         }
 
         // True for panels that are opened from another panel rather than from their own status icon.
-        public static bool IsSub(string id) { return id == "localsend" || id == "nightlight" || id == "cast" || id == "accessibility" || id == "hearing" || id == "worldclock"; }
+        public static bool IsSub(string id) { return id == "localsend" || id == "airdrop" || id == "nightlight" || id == "cast" || id == "accessibility" || id == "hearing" || id == "worldclock"; }
 
 
         static volatile Tuple<string, int> castSeen; // connected wireless display (or null), display topology

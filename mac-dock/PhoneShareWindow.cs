@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    // The iPhone Share card: QR code, progress, "Add files" (or drop files on it). Closing it stops the web page.
+    // The File Share card: QR code, progress, "Add files" (or drop files on it). Closing it stops the web page.
     sealed class PhoneShareWindow : Form
     {
         static PhoneShareWindow current;
@@ -81,7 +81,7 @@ namespace MacDock
         void Poll()
         {
             if (server == null) return;
-            if (!PhoneShareServer.Enabled || (!server.Busy && (DateTime.UtcNow - server.LastUse).TotalMinutes > 10)) { Close(); return; }
+            if (!PhoneShareServer.Enabled || (!server.Busy && (DateTime.UtcNow - server.LastUse).TotalMinutes > 5)) { Close(); return; }
             string now = server.Status + "|" + server.Summary;
             if (now != shown) { shown = now; Invalidate(); }
         }
@@ -92,7 +92,7 @@ namespace MacDock
             {
                 string[] picked;
                 using (var owner = new Form { TopMost = true, ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000), Size = new Size(1, 1) })
-                using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Send to iPhone", CheckFileExists = true })
+                using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Send files", CheckFileExists = true })
                 {
                     owner.Show();
                     if (dlg.ShowDialog(owner) != DialogResult.OK) return;
@@ -120,29 +120,37 @@ namespace MacDock
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Back);
             using (var p = new Pen(Line)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
-            using (Font f = Typography.Copy(13.5f, Weight.Semibold)) Label(g, "iPhone Share", f, 18, 28, Txt);
+            using (Font f = Typography.Copy(13.5f, Weight.Semibold)) Label(g, "File Share", f, 18, 28, Txt);
             using (Font f = Typography.Copy(10f))
             {
                 if (server == null)
                 {
                     bool off = !PhoneShareServer.Enabled;
-                    Label(g, off ? "iPhone Share is off" : problem, f, 200, 22, Txt);
+                    Label(g, off ? "File Share is off" : problem, f, 200, 22, Txt);
                     Label(g, "Opens a page on your Wi-Fi only while", f, 232, 20, Sub);
                     Label(g, "this window is open.", f, 252, 20, Sub);
                     DrawButton(g, midRect, off ? "Turn On" : "Try Again", 2, true);
                 }
                 else
                 {
-                    Label(g, "Scan with the iPhone camera (same Wi-Fi)", f, 48, 20, Sub);
+                    Label(g, "Scan with a phone camera (same Wi-Fi)", f, 48, 20, Sub);
                     DrawCode(g, new Rectangle(V(70), V(80), V(260), V(260)));
-                    Label(g, server.Url.Substring(7, server.Url.IndexOf('/', 7) - 7), f, 348, 20, Sub);
+                    Label(g, "or open " + server.Address + "   code " + server.Code, f, 348, 20, Sub);
                     Label(g, Typography.Safe(server.Summary), f, 378, 20, Txt);
                     Label(g, Typography.Safe(server.Status), f, 402, 20, Sub);
+                    int done = server.Progress;
+                    if (done >= 0)
+                    {
+                        var bar = new Rectangle(V(40), V(430), Width - V(80), V(6));
+                        using (var br = new SolidBrush(Pill)) g.FillRectangle(br, bar);
+                        bar.Width = bar.Width * done / 100;
+                        using (var br = new SolidBrush(Accent)) g.FillRectangle(br, bar);
+                    }
                     DrawButton(g, leftRect, "Add Files", 1, false);
                     DrawButton(g, midRect, "Open Received", 2, false);
                 }
             }
-            DrawButton(g, rightRect, "Done", 3, false);
+            DrawButton(g, rightRect, server != null ? "Stop" : "Close", 3, false);
         }
 
         void Label(Graphics g, string text, Font f, int y, int height, Color c)

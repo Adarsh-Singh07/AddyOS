@@ -1,7 +1,8 @@
 //! Hover window previews, laid out like the C# WindowPreview: 260x160 tiles (live DWM thumbnail scaled to fit, never
 //! enlarged) with a 26 px title, 12 px padding, 10 px gap, wrapping into centered rows, a hover highlight and a round
 //! close button (28 px, 8 px inset). Minimized windows show their app icon instead of a thumbnail. The popup stays open
-//! while the pointer is over it or in the 76 px band between it and the dock icon.
+//! while the pointer is over it or in the 76 px band between it and the dock icon. Settings: "window-preview-trigger"
+//! (hover / click) and "preview-multi-only" (apps with one window are not previewed), as in the C# dock.
 use crate::gfx::*;
 use crate::icons::pack_for;
 use crate::sys::*;
@@ -83,10 +84,67 @@ impl Preview {
             }
             return;
         }
+        if !Self::opens_on_hover(key) {
+            // moving straight to an icon without a hover preview closes the open one
+            self.pending = None;
+            unsafe {
+                let _ = KillTimer(Some(msg), T_PREVIEW);
+            }
+            self.hide();
+            return;
+        }
         self.pending = Some(key.to_string());
         unsafe {
             let _ = KillTimer(Some(msg), T_PREVIEW_HIDE);
             SetTimer(Some(msg), T_PREVIEW, if self.visible { 90 } else { 380 }, None);
+        }
+    }
+    fn click_mode() -> bool {
+        app().cfg.os("window-preview-trigger", "hover") == "click"
+    }
+    fn multi_only() -> bool {
+        app().cfg.ob("preview-multi-only", true)
+    }
+    /// (is an app tile, number of its windows)
+    fn app_windows(key: &str) -> (bool, usize) {
+        use crate::dock::Kind;
+        app().dock.items.iter().find(|i| i.key == key).map(|i| (matches!(i.kind, Kind::App | Kind::Running), i.wins.len())).unwrap_or((false, 0))
+    }
+    fn opens_on_hover(key: &str) -> bool {
+        let (is_app, n) = Self::app_windows(key);
+        !(is_app && (Self::click_mode() || (Self::multi_only() && n == 1)))
+    }
+    fn kill_timers() {
+        let msg = app().msg;
+        unsafe {
+            let _ = KillTimer(Some(msg), T_PREVIEW);
+            let _ = KillTimer(Some(msg), T_PREVIEW_HIDE);
+        }
+    }
+    /// A click on a dock item. True = the window strip is the answer to the click (an app with several windows, or one
+    /// window in "On click" mode with "multiple windows only" off), so the dock must not activate or minimize.
+    pub fn click_item(&mut self, key: &str) -> bool {
+        let (is_app, n) = Self::app_windows(key);
+        let need = if Self::click_mode() && !Self::multi_only() { 1 } else { 2 };
+        self.pending = None;
+        Self::kill_timers();
+        if is_app && n >= need && app().cfg.ob("window-previews", true) {
+            if self.visible && self.key == key {
+                return true;
+            }
+            self.hide();
+            self.show(key);
+            return self.visible;
+        }
+        self.hide();
+        false
+    }
+    /// A file drag resting on an app springs its window strip open.
+    pub fn drag_show(&mut self, key: &str) {
+        if app().cfg.ob("window-previews", true) {
+            self.pending = None;
+            Self::kill_timers();
+            self.show(key);
         }
     }
     pub fn on_show_timer(&mut self) {
@@ -128,7 +186,7 @@ impl Preview {
     fn show(&mut self, key: &str) {
         let a = app();
         let Some(it) = a.dock.items.iter().find(|i| i.key == key) else { return };
-        if it.wins.is_empty() || a.lp.visible || a.mc.visible || a.dock.dragging() || a.fan.visible {
+        if it.wins.is_empty() || it.kind == crate::dock::Kind::Minimized || a.lp.visible || a.mc.visible || a.dock.dragging() || a.fan.visible {
             return;
         }
         let wins: Vec<(isize, String, String, bool)> = it.wins.iter().filter_map(|h| a.wins.iter().find(|w| w.hwnd == *h).map(|w| (w.hwnd, w.title.clone(), w.exe.clone(), w.minimized))).take(12).collect();

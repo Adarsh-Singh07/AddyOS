@@ -95,6 +95,7 @@ namespace MacDock
         {
             if (!togDrag) return false;
             togDrag = false;
+            Wake();
             return true;
         }
 
@@ -141,17 +142,17 @@ namespace MacDock
             var mute = new Rectangle((int)s.X, (int)s.Y, (int)d, (int)d);
             hits.Add(new Hit { Rect = mute, Click = () => { try { Audio.Muted = !Audio.Muted; } catch { } } });
             togSlider = new Rectangle((int)(s.X + d), (int)s.Y, (int)(s.Width - d), (int)d);
-            using (var track = Layered.RoundedRect(s, d / 2f))
-            {
-                using (var b = new SolidBrush(A(Color.FromArgb(46, 255, 255, 255), alpha))) g.FillPath(b, track);
-                // white fill that starts behind the speaker, as in macOS Control Center
-                float level = togMuted ? 0 : Math.Max(0, Math.Min(1, togVolume));
-                var f = new RectangleF(s.X, s.Y, togSlider.Left - s.X + d / 2f + (togSlider.Width - d) * level + d / 2f, d);
-                using (var fp = Layered.RoundedRect(f, d / 2f))
-                using (var b = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), alpha))) g.FillPath(b, fp);
-            }
+            float level = togMuted ? 0 : Math.Max(0, Math.Min(1, togVolume));
+            var line = new RectangleF(togSlider.Left + d / 2f, s.Y + d / 2f - 3 * Ds, togSlider.Width - d, 6 * Ds);
+            Color rest = A(Color.FromArgb(46, 255, 255, 255), alpha), white = A(Color.White, alpha);
+            using (var path = Layered.RoundedRect(line, line.Height / 2))
+            using (var b = new SolidBrush(rest)) g.FillPath(b, path);
+            if (level > 0)
+                using (var path = Layered.RoundedRect(new RectangleF(line.X, line.Y, Math.Max(line.Height, line.Width * level), line.Height), line.Height / 2))
+                using (var b = new SolidBrush(white)) g.FillPath(b, path);
+            if (alpha >= 128) SliderKnob.Draw(g, line, level, togDrag, Ds, white, rest, "toggles", () => { dragDirty = true; Wake(); });
             string speaker = togMuted || togVolume <= 0.001f ? "mute" : togVolume < 0.34f ? "speakerwave1" : togVolume < 0.67f ? "speakerwave2" : "speakerwave";
-            CcGlyphs.Draw(g, speaker, s.X + d / 2f + 2, s.Y + d / 2f, d / 38f, A(Color.FromArgb(70, 70, 74), alpha));
+            CcGlyphs.Draw(g, speaker, s.X + d / 2f + 2, s.Y + d / 2f, d / 38f, white);
         }
     }
 }

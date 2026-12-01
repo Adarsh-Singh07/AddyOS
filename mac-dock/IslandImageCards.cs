@@ -9,7 +9,7 @@ namespace MacDock
 {
     sealed partial class IslandForm
     {
-        const int ActReduce = 3, ActConvert = 4; // drop tile numbers, after the built-in three
+        const int ActReduce = 3, ActConvert = 4, ActShare = 5; // drop tile numbers, after the built-in three
         static bool ImgReduceOn { get { return SetCfg.GetBool("island-imgreduce", false); } }
         static bool ImgConvertOn { get { return SetCfg.GetBool("island-imgconvert", false); } }
         static bool ImgCardsOn { get { return ImgReduceOn || ImgConvertOn; } }

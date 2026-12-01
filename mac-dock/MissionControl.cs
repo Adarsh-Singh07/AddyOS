@@ -522,10 +522,23 @@ namespace MacDock
             return string.Equals(LaunchpadFolders.Of(t.Target), folder, StringComparison.OrdinalIgnoreCase);
         }
 
+        // A folder was hidden or unhidden, or the folders switch changed: refill an open page, rebuild the hidden spare.
+        public static void FoldersChanged()
+        {
+            MissionControl sp = spare;
+            if (sp != null) { spare = null; try { sp.Close(); } catch { } PrewarmSoon(600); }
+            MissionControl mc = current;
+            if (mc == null || mc.IsDisposed || mc.disposedFlag) return;
+            mc.selected = -1; mc.hover = -1;
+            mc.ApplyFilter(); mc.LayoutAll(); mc.dirty = true; mc.lastStaticKey = int.MinValue; mc.Kick();
+        }
+
         // The main grid: apps not in a folder, with each folder shown as one tile where its first app would be.
-        // With a folder open, just that folder's apps.
+        // With a folder open, just that folder's apps. Hidden folders and their apps are left out.
         List<Tile> MainTiles()
         {
+            bool folders = LaunchpadFolders.Shown;
+            if (openFolder != null && (!folders || LaunchpadFolders.IsHidden(openFolder))) { openFolder = null; renaming = false; }
             if (openFolder != null)
             {
                 string open = openFolder;
@@ -540,7 +553,8 @@ namespace MacDock
             foreach (Tile t in allTiles)
             {
                 string f = LaunchpadFolders.Of(t.Target);
-                if (f == null) { if (!LaunchpadPins.Contains(t.Target)) result.Add(t); continue; } // pinned apps live in the top row
+                if (LaunchpadFolders.IsHidden(f)) continue;
+                if (f == null || !folders) { if (!LaunchpadPins.Contains(t.Target)) result.Add(t); continue; } // pinned apps live in the top row
                 if (!seen.Add(f)) continue;
                 if (LaunchpadPins.Contains("folder:" + f)) continue;
                 result.Add(new Tile { Name = f, Folder = f, Members = allTiles.Where(m => InFolder(m, f)).ToList() });
@@ -557,6 +571,7 @@ namespace MacDock
                 if (key.StartsWith("folder:", StringComparison.Ordinal))
                 {
                     string f = key.Substring(7);
+                    if (!LaunchpadFolders.Shown || LaunchpadFolders.IsHidden(f)) continue;
                     List<Tile> members = allTiles.Where(m => InFolder(m, f)).ToList();
                     if (members.Count > 0) list.Add(new Tile { Name = f, Folder = f, Members = members, PinRow = true });
                 }
@@ -574,7 +589,7 @@ namespace MacDock
             if (search.Length == 0 && category != "All" && openFolder == null)
             {
                 string cat = category;
-                tiles = SortTiles(allTiles.Where(t => AppCategories.Of(t.Target, t.Name) == cat).ToList());
+                tiles = SortTiles(allTiles.Where(t => !LaunchpadFolders.IsHidden(LaunchpadFolders.Of(t.Target)) && AppCategories.Of(t.Target, t.Name) == cat).ToList());
                 return;
             }
             if (search.Length == 0)
@@ -897,6 +912,7 @@ namespace MacDock
             if (scrolling) { moving = true; PopAnim.Touch(); } // vsync stays awake and no blocking collection mid-scroll
 
             if (InTransition) { moving = true; StepTransition(dt); }
+            if (StepHover(dt)) { moving = true; PopAnim.Touch(); } // icons lifting or settling (LaunchpadHover.cs)
 
             if (closing && prog <= 0.001)
             {
@@ -1264,7 +1280,7 @@ namespace MacDock
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     using (GraphicsPath rp = Layered.RoundedRect(rr, rr.Height / 2f))
                     using (var rim = new Pen(Color.FromArgb(95, 255, 255, 255), 1f))
-                        g.DrawPath(rim, rp);
+                        if (!GlassRim.Around(g, box, box.Height / 2f)) g.DrawPath(rim, rp);
                     g.SmoothingMode = rimSm;
                 }
                 float gs = box.Height * 0.34f / 440f, gx = box.Left + box.Height * 0.66f, gy = box.Top + box.Height / 2f;
@@ -1426,10 +1442,14 @@ namespace MacDock
             }
 
             // The hovered or selected tile is repainted live: clear its cell, draw the highlight, then the tile again.
+            // With the hover animation on, so is every tile still settling back.
+            bool motion = HoverMotion;
             for (int i = 0; i < tiles.Count; i++)
             {
-                if (i != hover && i != selected) continue;
                 Tile t = tiles[i];
+                Lift lift = null;
+                if (motion) { if (!lifts.TryGetValue(t, out lift)) continue; }
+                else if (i != hover && i != selected) continue;
                 Rectangle cell = t.Rect, icon = t.IconRect;
                 cell.Offset(0, -offset);
                 icon.Offset(0, -offset);
@@ -1438,15 +1458,18 @@ namespace MacDock
                 g.IntersectClip(cell); // nothing of the repaint may spill outside the cell the cache painted
                 DrawPanelBg(g, cell);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (GraphicsPath p = Layered.RoundedRect(Rectangle.Inflate(cell, ListView ? 0 : -6, -2), panelStyle ? Px(12) : 16))
-                using (var fill = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
-                    g.FillPath(fill, p);
+                if (lift != null) { DrawLiftPlate(g, lift, cell, icon); paintScale = LiftScale(lift, icon); paintLift = lift; }
+                else
+                    using (GraphicsPath p = Layered.RoundedRect(Rectangle.Inflate(cell, ListView ? 0 : -6, -2), panelStyle ? Px(12) : 16))
+                    using (var fill = new SolidBrush(Color.FromArgb(30, 255, 255, 255)))
+                        g.FillPath(fill, p);
                 using (StringFormat nf = Typography.Format(StringAlignment.Center))
                 using (var white = new SolidBrush(Color.White))
                 using (var placeholder = new SolidBrush(Color.FromArgb(22, 255, 255, 255)))
                 {
                     nf.LineAlignment = StringAlignment.Near;
                     PaintTile(g, t, cell, icon, nf, white, placeholder);
+                    paintScale = 1; paintLift = null;
                 }
                 g.Restore(state);
             }
@@ -1590,7 +1613,9 @@ namespace MacDock
         void PaintTile(Graphics g, Tile t, Rectangle cell, Rectangle icon, StringFormat nameFormat, Brush white, Brush placeholder)
         {
             if (t.Folder == null && t.Icon == null) CachedIcon(t);
-            if (t.Folder != null) DrawFolderIcon(g, t, icon);
+            // only the icon grows or dips, about its centre; the name below is drawn unscaled
+            if (paintScale != 1 && paintLift != null && (t.Folder != null || t.Icon != null)) DrawScaledIcon(g, t, icon);
+            else if (t.Folder != null) DrawFolderIcon(g, t, icon);
             else if (t.Icon != null) { long tq2 = System.Diagnostics.Stopwatch.GetTimestamp(); g.DrawImage(t.Icon, icon); double tm2 = (System.Diagnostics.Stopwatch.GetTimestamp() - tq2) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (tm2 > 80) Program.Log("SLOW tile icon " + tm2.ToString("0") + " ms: " + t.Shown); }
             else using (GraphicsPath p = Layered.RoundedRect(icon, icon.Width * 0.22f)) g.FillPath(placeholder, p);
             if (panelStyle) { PaintPanelTile(g, t, cell, icon, nameFormat, white); return; }
@@ -1608,7 +1633,7 @@ namespace MacDock
             using (var rim = new Pen(Color.FromArgb(60, 255, 255, 255)))
             {
                 g.FillPath(fill, p);
-                g.DrawPath(rim, p);
+                if (!GlassRim.Around(g, icon, icon.Width * 0.22f)) g.DrawPath(rim, p);
             }
             int pad = Math.Max(2, icon.Width / 10), cell = (icon.Width - pad * 2) / 3;
             for (int k = 0; k < Math.Min(9, t.Members.Count); k++)
@@ -1629,7 +1654,7 @@ namespace MacDock
             using (var text = new SolidBrush(Color.White))
             {
                 g.FillPath(fill, p);
-                g.DrawPath(rim, p);
+                if (!GlassRim.Around(g, back, 19)) g.DrawPath(rim, p);
                 string label = panelStyle ? "\u2039  Applications" : "\u2039  All Apps";
                 g.DrawString(label, Typography.FontFor(titleFont, label), text, back, Typography.Format(StringAlignment.Center));
             }
@@ -1753,6 +1778,7 @@ namespace MacDock
                 hoverAction = onButton;
                 segmentHover = seg;
                 dirty = true;
+                Kick(); // the lift starts on the next refresh, not on the next idle tick
             }
         }
 
@@ -1768,6 +1794,7 @@ namespace MacDock
             {
                 dragTile = tiles[index];
                 dragStart = e.Location;
+                pressedTile = tiles[index]; Kick();
             }
             if (!onButton) ArmPan(e.Location, index >= 0);
         }
@@ -1912,7 +1939,7 @@ namespace MacDock
             bool centre = fx >= 0.28 && fx <= 0.72;
             if (src.PinRow && (!centre || src.Folder != null)) { dropKind = DropKind.Unpin; return; } // onto the grid: back to it
 
-            if (centre && openFolder == null && src.Folder == null)
+            if (centre && openFolder == null && src.Folder == null && LaunchpadFolders.Shown)
             {
                 if (t.Folder != null) { dropKind = DropKind.IntoFolder; dropTile = t; return; }
                 dropKind = DropKind.MakeFolder; // an app dropped on another app
@@ -1990,6 +2017,7 @@ namespace MacDock
         {
             base.OnMouseUp(e);
             dragTile = null;
+            if (pressedTile != null) { pressedTile = null; Kick(); }
             if (e.Button == MouseButtons.Left && EndPan()) return; // a scroll drag is not a click
 
             for (int i = 0; i < 2; i++)
@@ -2106,7 +2134,8 @@ namespace MacDock
         {
             renaming = false;
             string name = renameBuffer.Trim().Replace('\t', ' ');
-            if (name.Length > 0 && openFolder != null && name != openFolder)
+            if (name.Length > 0 && openFolder != null && name != openFolder && !LaunchpadFolders.IsHidden(name)) // never merge into a hidden folder
+           
             {
                 LaunchpadFolders.Rename(openFolder, name);
                 LaunchpadPins.Rename("folder:" + openFolder, "folder:" + name);
@@ -2144,6 +2173,17 @@ namespace MacDock
             ApplyFilter();
             LayoutAll();
             dirty = true;
+        }
+
+        void HideFolder(Tile folderTile)
+        {
+            LaunchpadFolders.SetHidden(folderTile.Folder, true);
+            selected = -1;
+            hover = -1;
+            ApplyFilter();
+            LayoutAll();
+            dirty = true;
+            Kick();
         }
 
         void DissolveFolder(Tile folderTile)
@@ -2380,194 +2420,18 @@ namespace MacDock
 
         // ---------- uninstall ----------
 
-        // The package family of a Store app (its AppsFolder id is Family!AppId), or null for a desktop app.
-        static string StoreFamily(string target)
-        {
-            string id = target.Substring(ShellIcons.AppsFolderPrefix.Length);
-            int bang = id.IndexOf('!');
-            if (bang <= 0) return null;
-            string family = id.Substring(0, bang);
-            return System.Text.RegularExpressions.Regex.IsMatch(family, @"^[A-Za-z0-9._-]+$") ? family : null;
-        }
+        // Everything else is in Uninstaller.cs and UninstallFlow.cs.
+        void UninstallTile(Tile t) { UninstallFlow.Start(t.Name, t.Target); }
 
-        // The uninstall command of a desktop app, found by its display name in the Uninstall registry keys.
-        static string FindUninstallCommand(string name)
+        // After an uninstall: drop the tile at once; the Start Menu watcher re-reads the app list.
+        public static void ForgetTile(string target)
         {
-            List<string> targets = AppDirectory.TargetsFor(name); // the app's Start Menu shortcut target(s), to match by install location
-            Func<Microsoft.Win32.RegistryKey, bool> byLocation = app =>
+            lock (tileIconCache) tileIconCache.Remove(target);
+            foreach (MissionControl mc in new[] { current, spare })
             {
-                foreach (string v in new[] { "InstallLocation", "DisplayIcon" })
-                {
-                    string loc = (app.GetValue(v) as string ?? "").Trim('"');
-                    int comma = loc.LastIndexOf(',');
-                    if (v == "DisplayIcon" && comma > 0) loc = loc.Substring(0, comma).Trim('"');
-                    if (loc.Length < 6) continue;
-                    foreach (string tg in targets)
-                        if (string.Equals(tg, loc, StringComparison.OrdinalIgnoreCase) || tg.StartsWith(loc.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return true;
-                }
-                return false;
-            };
-            string byPath = null;
-            const string sub = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-            var keys = new[] {
-                new KeyValuePair<Microsoft.Win32.RegistryKey, string>(Microsoft.Win32.Registry.LocalMachine, sub),
-                new KeyValuePair<Microsoft.Win32.RegistryKey, string>(Microsoft.Win32.Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-                new KeyValuePair<Microsoft.Win32.RegistryKey, string>(Microsoft.Win32.Registry.CurrentUser, sub) };
-            string loose = null;
-            foreach (var k in keys)
-            {
-                try
-                {
-                    using (var root = k.Key.OpenSubKey(k.Value))
-                    {
-                        if (root == null) continue;
-                        foreach (string n in root.GetSubKeyNames())
-                            using (var app = root.OpenSubKey(n))
-                            {
-                                string display = app == null ? null : app.GetValue("DisplayName") as string;
-                                if (string.IsNullOrEmpty(display)) continue;
-                                if (app.GetValue("SystemComponent") is int && (int)app.GetValue("SystemComponent") == 1) continue;
-                                string cmd = (app.GetValue("QuietUninstallString") ?? app.GetValue("UninstallString")) as string;
-                                if (string.IsNullOrWhiteSpace(cmd) || !UninstallerExists(cmd)) continue; // a leftover entry whose uninstaller is gone
-                                if (string.Equals(display, name, StringComparison.OrdinalIgnoreCase)) return FixMsi(cmd);
-                                if (byPath == null && byLocation(app)) byPath = FixMsi(cmd);
-                                if (loose == null && Math.Min(display.Length, name.Length) >= 4 &&
-                                    (display.StartsWith(name, StringComparison.OrdinalIgnoreCase) || name.StartsWith(display, StringComparison.OrdinalIgnoreCase)))
-                                    loose = FixMsi(cmd);
-                            }
-                    }
-                }
-                catch { }
+                if (mc == null || mc.IsDisposed || mc.disposedFlag) continue;
+                try { mc.allTiles.RemoveAll(x => x.Target == target); mc.ApplyFilter(); mc.LayoutAll(); mc.dirty = true; mc.lastStaticKey = int.MinValue; } catch (Exception ex) { Program.Log(ex); }
             }
-            return byPath ?? loose ?? FolderUninstaller(targets);
-        }
-
-        // Apps like Sideloadly ship an Uninstall.exe / unins000.exe next to the app but register nothing: look in the shortcut target's folder.
-        static string FolderUninstaller(List<string> targets)
-        {
-            string bad = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            foreach (string tg in targets)
-            {
-                try
-                {
-                    string dir = System.IO.Path.GetDirectoryName(tg);
-                    if (string.IsNullOrEmpty(dir) || dir.Length < 8 || dir.StartsWith(bad, StringComparison.OrdinalIgnoreCase) || !System.IO.Directory.Exists(dir)) continue;
-                    foreach (string pat in new[] { "unins???.exe", "Uninstall*.exe", "uninst*.exe" })
-                        foreach (string f in System.IO.Directory.GetFiles(dir, pat))
-                            return "\"" + f + "\"";
-                }
-                catch { }
-            }
-            return null;
-        }
-
-        // False when the command starts with a full path to an executable that is not there.
-        static bool UninstallerExists(string cmd)
-        {
-            string c = cmd.Trim(), exe = null;
-            if (c.StartsWith("\"")) { int q = c.IndexOf('"', 1); if (q > 0) exe = c.Substring(1, q - 1); }
-            else { int e = c.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); if (e > 0) exe = c.Substring(0, e + 4); }
-            if (exe == null || exe.Length < 3 || exe[1] != ':') return true; // msiexec, rundll32 etc.: resolved by Windows
-            return System.IO.File.Exists(Environment.ExpandEnvironmentVariables(exe));
-        }
-
-        // MSI entries often say "msiexec /I{guid}" (modify); uninstalling needs /X.
-        static string FixMsi(string cmd)
-        {
-            if (cmd.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) < 0) return cmd;
-            cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"/I(?=\s*\{)", "/X", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            return cmd + " /passive /norestart";
-        }
-
-        void UninstallTile(Tile t, string family)
-        {
-            if (family != null)
-            {
-                // Store apps are removed from Windows' own Installed apps page (the dock never runs PowerShell).
-                try { Process.Start(new ProcessStartInfo("ms-settings:appsfeatures") { UseShellExecute = true }); }
-                catch (Exception ex) { Program.Log(ex); }
-                return;
-            }
-            string win32Cmd = FindUninstallCommand(t.Name);
-            if (win32Cmd == null)
-            {
-                // Portable app or a bare shortcut: nothing registered to run, and files are never deleted blindly.
-                MessageBox.Show(this, "No working uninstaller found for " + t.Name + " (its uninstall entry is missing or points at a deleted file). Nothing was changed.", "Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            if (MessageBox.Show(this, "Uninstall " + t.Name + "?", "Uninstall", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            if (Environment.GetEnvironmentVariable("MACDOCK_UNINSTALL_DRYRUN") == "1")
-            {
-                MessageBox.Show(this, "Dry run. Would run:\n" + win32Cmd, "Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                bool ok = false;
-                string error = null;
-                try
-                {
-                    ProcessStartInfo psi;
-                    {
-                        // Launch the uninstaller itself (not through cmd) so an elevation request surfaces as a UAC prompt.
-                        string exe = null, args = "";
-                        string c = win32Cmd.Trim();
-                        if (c.StartsWith("\""))
-                        {
-                            int q = c.IndexOf('"', 1);
-                            if (q > 0) { exe = c.Substring(1, q - 1); args = c.Substring(q + 1).Trim(); }
-                        }
-                        else
-                        {
-                            int e = c.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-                            if (e > 0) { exe = c.Substring(0, e + 4); args = c.Substring(e + 4).Trim(); }
-                        }
-                        if (exe == null)
-                        {
-                            int sp = c.IndexOf(' ');
-                            exe = sp > 0 ? c.Substring(0, sp) : c; args = sp > 0 ? c.Substring(sp + 1).Trim() : "";
-                        }
-                        psi = new ProcessStartInfo(exe, args) { UseShellExecute = true };
-                    }
-
-                    Process started;
-                    try { started = Process.Start(psi); }
-                    catch (System.ComponentModel.Win32Exception wx)
-                    {
-                        if (wx.NativeErrorCode != 740 || !psi.UseShellExecute) throw;
-                        psi.Verb = "runas"; // the uninstaller needs administrator rights: ask through UAC
-                        started = Process.Start(psi);
-                    }
-                    using (Process p = started)
-                    {
-                        p.WaitForExit();
-                        ok = p.ExitCode == 0 || p.ExitCode == 3010;
-                        if (!ok) error = "The uninstaller exited with code " + p.ExitCode + ".";
-                    }
-                }
-                catch (Exception ex) { error = ex.Message; } // includes a declined UAC prompt
-
-                try
-                {
-                    BeginInvoke(new Action(() =>
-                    {
-                        if (!ok) { MessageBox.Show(this, "Could not uninstall " + t.Name + ". " + error, "Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-                        allTiles.Remove(t);
-                        LaunchpadFolders.Set(t.Target, null);
-                        ApplyFilter();
-                        lock (AppDirectory.Names)
-                        {
-                            AppDirectory.Apps.RemoveAll(a => ShellIcons.AppsFolderPrefix + a.Value == t.Target);
-                            AppDirectory.Names.Remove(t.Target.Substring(ShellIcons.AppsFolderPrefix.Length));
-                        }
-                        lock (tileIconCache) tileIconCache.Remove(t.Target);
-                        LayoutAll();
-                        dirty = true;
-                    }));
-                }
-                catch { }
-            });
         }
 
         protected override void Dispose(bool disposing)
@@ -2587,7 +2451,7 @@ namespace MacDock
         static readonly Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         static bool loaded;
 
-        static string FilePath { get { return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launchpad-folders.txt"); } }
+        static string FilePath { get { return AppPaths.Setting("launchpad-folders.txt"); } }
 
         static void Load()
         {
@@ -2624,8 +2488,37 @@ namespace MacDock
             Load();
             if (target == null) return;
             if (folder == null) { if (!map.Remove(target)) return; }
-            else map[target] = folder;
+            else
+            {
+                if (!map.Values.Contains(folder, StringComparer.OrdinalIgnoreCase)) SetHidden(folder, false); // a new folder is never born hidden
+                map[target] = folder;
+            }
             Save();
+        }
+
+        // The "Show folders in Launchpad" switch. Off: folders are not drawn and their apps show on their own.
+        public static bool Shown { get { return SetCfg.GetBool("launchpad-folders", true); } }
+
+        // Folders the user hid, one name per line (launchpad-hidden.txt). Their apps only turn up in search.
+        static string HiddenPath { get { return AppPaths.Setting("launchpad-hidden.txt"); } }
+        static HashSet<string> hidden;
+
+        static HashSet<string> Hidden()
+        {
+            if (hidden != null) return hidden;
+            hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try { if (System.IO.File.Exists(HiddenPath)) hidden.UnionWith(System.IO.File.ReadAllLines(HiddenPath).Where(l => l.Length > 0)); }
+            catch (Exception ex) { Program.Log(ex); }
+            return hidden;
+        }
+
+        public static bool IsHidden(string folder) { return folder != null && Hidden().Contains(folder); }
+
+        public static void SetHidden(string folder, bool hide)
+        {
+            if (folder == null || !(hide ? Hidden().Add(folder) : Hidden().Remove(folder))) return;
+            try { System.IO.File.WriteAllLines(HiddenPath, Hidden().ToArray()); }
+            catch (Exception ex) { Program.Log(ex); }
         }
 
         public static List<string> Names()
@@ -2654,7 +2547,7 @@ namespace MacDock
     // What is pinned to Launchpad's top row, in order: an app's id, or "folder:<name>" for a folder (launchpad-pins.txt).
     static class LaunchpadPins
     {
-        static string FilePath { get { return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launchpad-pins.txt"); } }
+        static string FilePath { get { return AppPaths.Setting("launchpad-pins.txt"); } }
 
         static bool loaded;
         static List<string> keys = new List<string>();
@@ -2800,8 +2693,8 @@ namespace MacDock
     // dragged order of every app. Kept next to the exe in launchpad-sort.txt and launchpad-order.txt.
     static class LaunchpadOrder
     {
-        static string OrderPath { get { return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launchpad-order.txt"); } }
-        static string SortPath { get { return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launchpad-sort.txt"); } }
+        static string OrderPath { get { return AppPaths.Setting("launchpad-order.txt"); } }
+        static string SortPath { get { return AppPaths.Setting("launchpad-sort.txt"); } }
 
         static bool loaded;
         static string mode = "name-asc";

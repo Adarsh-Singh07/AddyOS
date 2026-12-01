@@ -689,8 +689,8 @@ namespace MacDock
         void Step()
         {
             float goal = groupHover ? 1f : 0f;
-            float k = (float)Math.Min(1.0, driver.Dt / 0.08); // ~80 ms ease
-            symbol += (goal - symbol) * Math.Max(k, 0.2f);
+            float k = (float)(1 - Math.Exp(-driver.Dt / 0.03)); // same speed at every refresh rate
+            symbol += (goal - symbol) * k;
             if (Math.Abs(goal - symbol) < 0.02f) { symbol = goal; driver.Sleep(); }
             Render();
         }

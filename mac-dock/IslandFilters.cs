@@ -125,11 +125,11 @@ namespace MacDock
                     string kind = IslandRules.Kinds[i];
                     Toggle(c, "Allow: " + IslandRules.KindNames[i], IslandRules.ModeAllows(mode, kind), v => IslandRules.SetAllows(mode, kind, v));
                 }
-            Note("A Focus mode chooses which island pop-ups appear. Notifications still collect in the island's list.");
+            Note("A Focus mode chooses which pop-ups appear.");
 
             Head("Apps allowed on the island");
             List<string> apps = IslandRules.SeenApps();
-            if (apps.Count == 0) { Note("Apps appear here after they send their first notification."); return; }
+            if (apps.Count == 0) { Note("Apps appear here after their first notification."); return; }
             c = NewCard();
             foreach (string a in apps)
             {

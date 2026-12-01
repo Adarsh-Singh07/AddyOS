@@ -23,7 +23,7 @@ namespace MacDock
         bool gestureVertical, gestureShut, gestureScrub, notifOut, gestureFlip;
         float gestureFrom;                  // stack position or scrub position at the start
         double gestureW, gestureH;          // pill size at the start of a vertical drag
-        int listSteps;
+        float listAt;                       // travel already given to the clipboard or shelf list
         Spring gestureX = new Spring(0), nudgeX = new Spring(0); // offsets of the tab body / popup, and of the media card
 
         static bool GesturesOn { get { return SetCfg.GetBool("island-gestures", true); } }
@@ -61,7 +61,7 @@ namespace MacDock
                 if (Math.Abs(delta) >= 120) return false; // a mouse wheel notch
                 if (gesture != Gesture.None) EndGesture();
                 gesture = Gesture.Pending;
-                gx = gy = 0; gestureV = 0; listSteps = 0;
+                gx = gy = 0; gestureV = 0; listAt = 0;
                 gestureFlip = GestureFlipped();
                 since = GestureQuiet;
             }
@@ -169,13 +169,7 @@ namespace MacDock
                     springW.Value = Math.Max(IdleW, gestureW + pull * 0.35); springW.Velocity = 0;
                     held = true; break;
                 case Gesture.List:
-                    int want = (int)(gy / (30 * Ds));
-                    while (listSteps != want)
-                    {
-                        int dir = Math.Sign(want - listSteps);
-                        if (clipTab) ClipWheel(dir); else shelfScroll -= dir;
-                        listSteps += dir; dragDirty = true;
-                    }
+                    if (gy != listAt) { ListWheel((listAt - gy) / (30 * Ds)); listAt = gy; }
                     held = true; break;
                 case Gesture.Rows: held = true; break;
             }

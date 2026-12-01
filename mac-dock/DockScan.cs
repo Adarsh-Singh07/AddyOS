@@ -94,7 +94,7 @@ namespace MacDock
                 var s = new Snap();
                 s.Running = DockForm.EnumerateRunningWindows();
                 long now = Environment.TickCount;
-                if (trashAt == 0 || now - trashAt > 3000) { trashFull = RecycleBin.IsFull(); trashAt = now == 0 ? 1 : now; } // SHQueryRecycleBin walks every drive
+                if (trashAt == 0 || now - trashAt > 3000) { trashFull = RecycleBin.IsFull(); trashAt = now == 0 ? 1 : now; } // looks at every drive, so not on every scan
                 s.TrashFull = trashFull;
                 s.Kinds = new Dictionary<string, Kind?>(StringComparer.OrdinalIgnoreCase);
                 s.Stamps = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);

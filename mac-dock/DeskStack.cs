@@ -16,16 +16,22 @@ namespace MacDock
         public static bool StacksOn { get { return SetCfg.GetBool("desktop-widget-stacks", true); } }
         public static bool SmartOn { get { return SetCfg.GetBool("desktop-widget-smartstack", true); } }
 
-        static DeskItem Copy(DeskItem c) { return new DeskItem { Id = c.Id, Type = c.Type, Size = c.Size, Screen = c.Screen, X = c.X, Y = c.Y, Data = c.Data }; }
+        static DeskItem Copy(DeskItem c) { return new DeskItem { Id = c.Id, Type = c.Type, Size = c.Size, Screen = c.Screen, Monitor = c.Monitor, X = c.X, Y = c.Y, Data = c.Data }; }
 
         // The widget under a dropped one that it may join: same size, and the centres close together.
-        static DeskWindow Under(DeskWindow w)
+        public static DeskWindow Under(DeskWindow w)
         {
             var c = new Point(w.Left + w.Width / 2, w.Top + w.Height / 2);
             return windows.Find(o => o != w && o.Item.Size == w.Item.Size && Rectangle.Inflate(o.Bounds, -o.Width / 4, -o.Height / 4).Contains(c));
         }
 
         public static bool TryStack(DeskWindow dropped)
+        {
+            try { return Merge(dropped); }
+            catch (Exception e) { Program.Log("Widget stack: " + e); return false; }
+        }
+
+        static bool Merge(DeskWindow dropped)
         {
             if (!StacksOn) return false;
             DeskWindow host = Under(dropped);
@@ -37,6 +43,9 @@ namespace MacDock
         static void Stack(DeskWindow host, DeskWindow dropped)
         {
             DeskItem h = host.Item, d = dropped.Item;
+            // how the two look now: they slide into each other, the one underneath stepping back
+            var under = new FlyCard { Picture = new Bitmap(host.Picture), From = host.Bounds, To = host.Bounds, ToScale = DeskFly.Depth, ToOpacity = 0 };
+            var over = new FlyCard { Picture = new Bitmap(dropped.Picture), From = dropped.Bounds, To = host.Bounds, MidScale = DeskFly.Depth };
             if (h.Cards == null)
             {
                 h.Cards = new List<DeskItem> { Copy(h) };
@@ -45,9 +54,10 @@ namespace MacDock
             h.Front = h.Cards.Count; // the widget just dropped comes to the front
             h.Cards.AddRange(d.Cards ?? new List<DeskItem> { Copy(d) });
             file.Widgets.Remove(d); windows.Remove(dropped);
-            dropped.Close();
             Save();
-            host.Refresh(true);
+            Action change = () => { DeskGlide.Hold(dropped, true); DeskGlide.Hold(host, true); host.Refresh(true); dropped.Close(); };
+            if (!DeskFly.Run(host, new List<FlyCard> { under, over }, DeskArt.Radius * host.Zoom, host.Handle, change, new Control[] { host }))
+            { dropped.Close(); host.Refresh(true); }
             Program.Log("Widget stack " + h.Id + ": " + string.Join(", ", h.Cards.Select(c => c.Type).ToArray()));
         }
 
@@ -56,6 +66,9 @@ namespace MacDock
         {
             DeskItem h = w.Item;
             if (h.Cards == null) return;
+            Bitmap before = new Bitmap(w.Picture); // the card on top as it is now
+            string front = h.Face().Id;
+            var arrived = new List<DeskWindow>();
             var leaving = all ? h.Cards.Skip(1).ToList() : new List<DeskItem> { h.Face() };
             foreach (DeskItem c in leaving) h.Cards.Remove(c);
             h.Front = 0;
@@ -66,13 +79,24 @@ namespace MacDock
             }
             foreach (DeskItem c in leaving)
             {
-                c.Size = h.Size; c.Screen = h.Screen;
+                c.Size = h.Size; c.Screen = h.Screen; c.Monitor = h.Monitor;
                 file.Widgets.Add(c);
                 FirstFree(c, ScreenOf(c));
-                Open(c, true);
+                arrived.Add(OpenHeld(c)); // drawn at its new place, not yet shown
             }
             Save();
-            w.Refresh(true);
+            // the cards come out from behind the stack, each to its slot, while the one that stays steps forward
+            var cards = new List<FlyCard> { new FlyCard { Picture = w.Preview(h.Face()), From = w.Bounds, To = w.Bounds, FromScale = all ? 1 : DeskFly.Depth } };
+            foreach (DeskWindow n in arrived)
+            {
+                bool top = n.Item.Id == front;
+                cards.Add(new FlyCard { Picture = new Bitmap(top ? before : n.Picture), From = w.Bounds, To = n.Bounds, FromScale = top ? 1 : DeskFly.Depth, MidScale = DeskFly.Depth });
+            }
+            before.Dispose();
+            var show = new List<Control> { w }; show.AddRange(arrived.ToArray());
+            Action change = () => { DeskGlide.Hold(w, true); w.Refresh(true); };
+            if (!DeskFly.Run(w, cards, DeskArt.Radius * w.Zoom, w.Handle, change, show))
+            { w.Refresh(true); foreach (Control c in show) DeskGlide.Hold(c, false); }
         }
     }
 
@@ -188,11 +212,29 @@ namespace MacDock
             DeskWidgets.Save();
         }
 
+        // A widget drawn at this tile's size, without showing it.
+        public Bitmap Preview(DeskItem c) { return Preview(c, Width, Height); }
+
+        // Drawn straight at the size it will be shown at: text and shapes stay sharp at any size.
+        public Bitmap Preview(DeskItem c, int wide, int high)
+        {
+            var b = new Bitmap(wide, high, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            c.Size = Item.Size; c.Screen = Item.Screen; c.Monitor = Item.Monitor;
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                Size z = DeskWidgets.Logical(Item.Size);
+                g.ScaleTransform(wide / (float)z.Width, high / (float)z.Height);
+                try { DeskArt.Draw(g, c, new RectangleF(PointF.Empty, z), new List<KeyValuePair<RectangleF, Action>>()); }
+                catch (Exception e) { Program.Log("Widget " + c.Type + ": " + e.Message); }
+            }
+            return b;
+        }
+
         Bitmap Page(int k)
         {
             if (pages[k] != null) return pages[k];
             var b = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            DeskItem c = Item.Cards[k]; c.Size = Item.Size; c.Screen = Item.Screen;
+            DeskItem c = Item.Cards[k]; c.Size = Item.Size; c.Screen = Item.Screen; c.Monitor = Item.Monitor;
             using (Graphics g = Graphics.FromImage(b))
             {
                 g.ScaleTransform(scale, scale);
@@ -299,10 +341,22 @@ namespace MacDock
         // Smart Stack: once per part of the day it moves to the first widget that suits it; scrolling afterwards stays.
         public void SmartTurn()
         {
-            if (Item.Cards == null || !Item.Smart || !DeskWidgets.SmartOn) { band = -1; return; }
+            if (Item.Cards == null || !(Item.Smart || Item.Suggest) || !DeskWidgets.SmartOn) { band = -1; return; }
             int hour = DateTime.Now.Hour, now = hour >= 5 && hour < 11 ? 0 : hour >= 11 && hour < 17 ? 1 : hour >= 17 && hour < 22 ? 2 : 3;
-            if (now == band || pressed || DeskExpand.Area != Rectangle.Empty) return;
-            band = now;
+            if (pressed || DeskEditMode.On || DeskExpand.Area != Rectangle.Empty || DeskStackEdit.Area != Rectangle.Empty) return;
+            if (now == band)
+            {
+                // Smart Rotate moves on every ten minutes
+                if (Item.Smart && unchecked(Environment.TickCount - rotated) > 600000) { rotated = Environment.TickCount; CrossTo((Item.Front + 1) % Item.Cards.Count); DeskWidgets.Save(); }
+                return;
+            }
+            band = now; rotated = Environment.TickCount;
+            int k = -1;
+            if (Item.Suggest) // what is opened most at this time of day
+            {
+                int most = 0;
+                for (int i = 0; i < Item.Cards.Count; i++) { int n = DeskWidgets.Uses(Item.Cards[i].Type); if (n > most) { most = n; k = i; } }
+            }
             string[][] suits =
             {
                 new[] { "weather", "agenda", "calendar", "reminders", "gold" },
@@ -310,25 +364,22 @@ namespace MacDock
                 new[] { "applemusic", "music", "photos", "activity", "cricket" },
                 new[] { "clock", "digital", "battery", "worldclock" },
             };
-            foreach (string type in suits[now])
-            {
-                int k = Item.Cards.FindIndex(c => c.Type == type);
-                if (k < 0) continue;
-                if (k != Item.Front) { CrossTo(k); DeskWidgets.Save(); }
-                return;
-            }
+            if (k < 0) foreach (string type in suits[now]) { k = Item.Cards.FindIndex(c => c.Type == type); if (k >= 0) break; }
+            if (k >= 0 && k != Item.Front) { CrossTo(k); DeskWidgets.Save(); }
         }
+
 
         void StackMenu(List<MenuEntry> list)
         {
             if (Item.Cards == null) return;
-            list.Add(MenuEntry.Sep());
+            list.Add(MenuEntry.Item("Edit Stack...", null, () => DeskStackEdit.Open(this)));
             list.Add(MenuEntry.Item("Next Widget", null, () => Turn(Item.Front + 1, 1)));
-            MenuEntry smart = MenuEntry.Item("Smart Stack", null, () => { Item.Smart = !Item.Smart; band = -1; DeskWidgets.Save(); SmartTurn(); });
+            MenuEntry smart = MenuEntry.Item("Smart Stack", null, () => { Item.Smart = !Item.Smart; DeskWidgets.Save(); SmartAgain(); });
             smart.Checked = Item.Smart;
             list.Add(smart);
             list.Add(MenuEntry.Item("Take This Widget Out", null, () => DeskWidgets.Unstack(this, false)));
             list.Add(MenuEntry.Item("Unstack All", null, () => DeskWidgets.Unstack(this, true)));
+            list.Add(MenuEntry.Sep());
         }
     }
 }

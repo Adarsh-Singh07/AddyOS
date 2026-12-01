@@ -31,6 +31,7 @@ namespace MacDock
 
         public static void Rim(Graphics g, RectangleF r, float radius)
         {
+            if (GlassRim.Around(g, r, radius)) return;
             using (GraphicsPath p = Layered.RoundedRect(RectangleF.Inflate(r, -0.5f, -0.5f), radius - 0.5f))
             using (var pen = new Pen(radius >= PanelRadius ? IslandTheme.PanelRim : IslandTheme.Rim, 1f)) g.DrawPath(pen, p);
         }

@@ -33,6 +33,7 @@ enum Act {
     Tour,
     TrayScan,
     TraySel(usize),
+    Ext(&'static str),
 }
 
 pub struct SettingsWin {
@@ -206,6 +207,8 @@ impl SettingsWin {
                 row(&mut g, &mut self.hits, &mut y, "Touchpad gestures", "Mission Control swipe (Ctrl+Alt+Up also works)", s_.gestures, Act::Gestures);
                 row(&mut g, &mut self.hits, &mut y, "Reduce motion", "Skip the genie effect", s_.reduce_motion, Act::Motion);
                 trow(&mut g, &mut self.hits, &mut y, "Match window title bars to the theme", "Dark or light title bars on every window", "windowtheme", false);
+                trow(&mut g, &mut self.hits, &mut y, "Use GPU rendering", "Dock glass and icons drawn by the graphics card (applies after restart)", "gpu-render", true);
+                prow(&mut g, &mut self.hits, &mut y, "Graphics chip (applies after restart)", "gpu-choice");
                 button(&mut g, &mut self.hits, &mut y, "Show the welcome tour", Act::Tour);
             }
             1 => {
@@ -241,6 +244,7 @@ impl SettingsWin {
                 trow(&mut g, &mut self.hits, &mut y, "Profile picture", "Your account at the right", "bar-profile", true);
                 trow(&mut g, &mut self.hits, &mut y, "Notification bell", "Opens the Dynamic Island list", "bar-bell", true);
                 trow(&mut g, &mut self.hits, &mut y, "Bluetooth icon", "Opens Bluetooth settings", "bar-bluetooth", true);
+                trow(&mut g, &mut self.hits, &mut y, "Microphone and camera in use", "Orange and green dots while an app uses them; click for the app names", "bar-privacy", true);
                 trow(&mut g, &mut self.hits, &mut y, "Screenshot button", "Win+Shift+S", "bar-screenshot", false);
                 trow(&mut g, &mut self.hits, &mut y, "Screen record button", "Win+Alt+R", "bar-record", false);
                 trow(&mut g, &mut self.hits, &mut y, "Show tray icons in the menu bar", "Notification-area icons", "tray-bar", false);
@@ -301,6 +305,18 @@ impl SettingsWin {
                 y += 84.0 * s;
                 button(&mut g, &mut self.hits, &mut y, "GitHub: gadgetcue", Act::Link(0));
                 button(&mut g, &mut self.hits, &mut y, "YouTube: GadgetCue", Act::Link(1));
+            }
+        }
+        // rows contributed by the parity-port sections (src/ext.rs, src/sec/*.rs)
+        for r in crate::ext::settings_rows(self.page) {
+            match r {
+                crate::ext::Row::Header(t) => {
+                    g.text(t, cx, y + 4.0 * s, cw, 22.0 * s, 13.0 * s, true, 0, true, false, fg);
+                    y += 30.0 * s;
+                }
+                crate::ext::Row::Toggle { label, sub, key, def } => trow(&mut g, &mut self.hits, &mut y, label, sub, key, def),
+                crate::ext::Row::Pick { label, key } => prow(&mut g, &mut self.hits, &mut y, label, key),
+                crate::ext::Row::Button { label, id } => button(&mut g, &mut self.hits, &mut y, label, Act::Ext(id)),
             }
         }
         g.unclip();
@@ -444,6 +460,7 @@ impl SettingsWin {
             }
             Act::Link(0) => shell_open("https://github.com/gadgetcue"),
             Act::Link(_) => shell_open("https://www.youtube.com/@GadgetCue"),
+            Act::Ext(id) => crate::ext::button(id),
         }
         self.draw();
     }
@@ -653,7 +670,8 @@ fn pick_default(key: &str) -> &'static str {
         "island-stand-every" => "45",
         "island-pomo-focus" => "25",
         "island-pomo-break" => "5",
-        _ => "",
+        "gpu-choice" => "auto",
+        _ => crate::ext::pick_default(key),
     }
 }
 fn pick_opts(key: &str) -> &'static [(&'static str, &'static str)] {
@@ -672,7 +690,8 @@ fn pick_opts(key: &str) -> &'static [(&'static str, &'static str)] {
         "island-stand-every" => &[("30", "30 min"), ("45", "45 min"), ("60", "60 min"), ("90", "90 min")],
         "island-pomo-focus" => &[("15", "15 min"), ("20", "20 min"), ("25", "25 min"), ("30", "30 min"), ("45", "45 min"), ("60", "60 min")],
         "island-pomo-break" => &[("3", "3 min"), ("5", "5 min"), ("10", "10 min"), ("15", "15 min")],
-        _ => &[],
+        "gpu-choice" => &[("auto", "Let Windows decide"), ("integrated", "Integrated"), ("high", "High performance")],
+        _ => crate::ext::pick_opts(key),
     }
 }
 
@@ -680,6 +699,7 @@ fn pick_opts(key: &str) -> &'static [(&'static str, &'static str)] {
 fn option_changed(key: &str) {
     let a = app();
     a.cfg.reload();
+    crate::ext::option_changed(key);
     if key.starts_with("bar-") || key.starts_with("stats-") || key.starts_with("tray-") {
         a.bar.relayout(a.scale);
     }
@@ -693,6 +713,7 @@ fn option_changed(key: &str) {
         }
     }
     match key {
+        "gpu-choice" => set_gpu_preference(match a.cfg.os("gpu-choice", "auto").as_str() { "integrated" => 1, "high" => 2, _ => 0 }),
         "island" => a.island.set_enabled(a.cfg.s.island_on),
         "show-dock" => a.dock.set_disabled(!a.cfg.ob("show-dock", true)),
         "show-start-icon" | "minimize-to-dock" => crate::refresh_windows(),
@@ -715,5 +736,34 @@ impl SettingsWin {
         let max = (self.content_h - view).max(0.0);
         self.scroll = (self.scroll - delta as f32 / 120.0 * 48.0 * s).clamp(0.0, max);
         self.draw();
+    }
+}
+
+/// Windows' own per-app graphics preference (the entry Settings > System > Display > Graphics writes), as C#
+/// GpuChoice.cs: HKCU\Software\Microsoft\DirectX\UserGpuPreferences, value named after the exe path,
+/// "GpuPreference=N;" (0 Windows decides, 1 power saving, 2 high performance). Other options in the value are kept.
+fn set_gpu_preference(n: u32) {
+    use windows::Win32::System::Registry::*;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let name = wide(&exe.to_string_lossy());
+    unsafe {
+        let mut h = HKEY::default();
+        let k = wide("Software\\Microsoft\\DirectX\\UserGpuPreferences");
+        if RegCreateKeyExW(HKEY_CURRENT_USER, pw(&k), None, windows::core::PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, None, &mut h, None).is_err() {
+            return;
+        }
+        let mut buf = [0u16; 512];
+        let mut sz = (buf.len() * 2) as u32;
+        let old = if RegQueryValueExW(h, pw(&name), None, None, Some(buf.as_mut_ptr() as *mut u8), Some(&mut sz)).is_ok() {
+            String::from_utf16_lossy(&buf[..(sz as usize / 2)]).trim_end_matches('\0').to_string()
+        } else {
+            String::new()
+        };
+        let mut parts: Vec<String> = old.split(';').filter(|p| !p.is_empty() && !p.starts_with("GpuPreference=")).map(|p| p.to_string()).collect();
+        parts.insert(0, format!("GpuPreference={}", n));
+        let v = parts.join(";") + ";";
+        let bytes: Vec<u8> = wide(&v).iter().flat_map(|c| c.to_le_bytes()).collect();
+        let _ = RegSetValueExW(h, pw(&name), None, REG_SZ, Some(&bytes));
+        let _ = RegCloseKey(h);
     }
 }

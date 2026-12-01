@@ -385,8 +385,9 @@ namespace MacDock
                         if (f > 0.005f)
                         {
                             var fr = new RectangleF(tr.X, tr.Y, Math.Max(tr.Height, tr.Width * f), tr.Height);
-                            using (var p = Round(fr, tr.Height / 2)) using (var b = new SolidBrush(r.Col)) g.FillPath(b, p);
+                            using (var p = Round(fr, tr.Height / 2)) using (var b = new SolidBrush(r.OnFrac != null ? Color.White : r.Col)) g.FillPath(b, p);
                         }
+                        if (r.OnFrac != null) SliderKnob.Draw(g, tr, f, dragBar == r, sc, Color.White, Color.FromArgb(40, 255, 255, 255), "widget:" + r.Text, () => { if (!IsDisposed) Invalidate(); });
                         if (r.OnFrac != null) bars.Add(new KeyValuePair<Rectangle, WidgetRow>(Rectangle.Round(new RectangleF(rc.X, rc.Y + rc.Height * 0.4f, rc.Width, rc.Height * 0.6f)), r));
                         break;
                     }
@@ -510,7 +511,7 @@ namespace MacDock
                 dragBar.Frac = f; Invalidate();
             }
         }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragBar = null; }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (dragBar != null) { dragBar = null; Invalidate(); } }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {

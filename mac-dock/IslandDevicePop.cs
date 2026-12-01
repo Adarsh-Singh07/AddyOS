@@ -96,7 +96,7 @@ namespace MacDock
             HubToggle(c, "Low battery on devices", "island-devpop-battery", true);
             HubToggle(c, "Audio output switched", "island-devpop-audio", true);
             HubToggle(c, "Device battery levels", "island-battery", true);
-            Note("The island pops open when headphones or other Bluetooth devices connect, when one drops to 20% or less, and when Windows switches to another speaker or headset. Battery levels come from Bluetooth devices that report one to Windows.");
+            Note("Pops open for new devices, low batteries and audio changes.");
             MorePopupSettings();
         }
     }

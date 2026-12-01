@@ -29,7 +29,7 @@ namespace MacDock
             NetToggle(c, "Translate and currency card", "island-online-translate");
             NetToggle(c, "Stocks and crypto watchlist", "island-stocks");
             Field(c, "Watchlist symbols (up to 3)", SetCfg.Get("island-stock-symbols") ?? string.Join(", ", Watchlist.Symbols), null, false, v => SetCfg.Set("island-stock-symbols", v.Length == 0 ? null : v.Replace("=", ""), false));
-            Note("All off by default, and each needs \"Allow internet features\" too. Weather sends coordinates (or a searched city name) to Open-Meteo; calendar links are downloaded from their address; translation sends the typed text to MyMemory; rates come from open.er-api.com; the watchlist asks Yahoo Finance for the symbols. The main switch also covers dock widgets, menu bar weather and website icons.");
+            Note("Off by default; each also needs \"Allow internet features\".");
         }
 
         void NetToggle(SetCard c, string label, string key)

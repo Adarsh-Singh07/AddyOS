@@ -56,7 +56,7 @@ namespace MacDock
                 styles.Add(new KeyValuePair<string, string>(Path.GetFileNameWithoutExtension(p), AppStyles.Colors[1]));
                 AppStyles.Save(styles); BuildPage(current);
             });
-            Note("The island glows in the app's colour while it plays media or is the active window. Click an app to step through colours; the step after the last colour removes it.");
+            Note("Click an app to change its glow colour or remove it.");
         }
 
         void HubToggle(SetCard c, string label, string key, bool def)

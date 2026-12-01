@@ -807,7 +807,7 @@ namespace MacDock
 
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
-        // Client side of `--send`: queue the path, wake the running dock (or ask the guard task to start it).
+        // Client side of `--send`: queue the path, wake the running dock (or start it).
         public static void QueueSend(params string[] paths)
         {
             try
@@ -828,7 +828,7 @@ namespace MacDock
                 if (EventWaitHandle.TryOpenExisting("MacDockSendEvent", out wake)) { using (wake) wake.Set(); return; }
                 Mutex running;
                 if (Mutex.TryOpenExisting("MacDockSingleInstance", out running)) { running.Dispose(); return; } // still starting: it reads the queue when ready
-                TaskGuard.Run();
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = false }); // it detaches itself and reads the queue
             }
             catch (Exception ex) { Program.Log("localsend wake: " + ex.Message); }
         }

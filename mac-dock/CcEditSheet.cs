@@ -40,7 +40,7 @@ namespace MacDock
 
         void CreateSheet(int gridLeft)
         {
-            float fit = Math.Min(1f, (screen.Bottom - barBottom - Px(30)) / (float)Px(SheetH));
+            float fit = Math.Min(1f, (floor - barBottom - Px(16)) / (float)Px(SheetH));
             int w = Px(SheetW), h = (int)(Px(SheetH) * fit);
             // The sheet never reaches the tiles: with too little room the gap narrows to 16, then the sheet does.
             int tileLeft = gridLeft + Px(Pad), tileRight = tileLeft + Px(CcLayout.Width), edge = screen.Left + Px(8), minW = Px(SideW + 340);
@@ -307,7 +307,7 @@ namespace MacDock
                         RectangleF r = SideRect(i);
                         if (r.Bottom > all.Height - Px(6)) break;
                         if (Categories[i] == category && query.Length == 0) CcPaint.Fill(g, r, Px(10), Color.FromArgb(36, 255, 255, 255));
-                        var ic = new RectangleF(r.X + Px(10), r.Y + Px(8), Px(26), Px(26));
+                        var ic = new RectangleF(r.X + Px(10), r.Y + (r.Height - Px(26)) / 2, Px(26), Px(26));
                         if (i > 0) CcPaint.Fill(g, ic, Px(7), CategoryColor(Categories[i]));
                         CcGlyphs.Draw(g, CategoryGlyph(Categories[i]), ic.X + ic.Width / 2, ic.Y + ic.Height / 2, (i > 0 ? 0.7f : 0.95f) * s, Color.White);
                         g.DrawString(Categories[i], Typography.Body(), white, new RectangleF(r.X + Px(50), r.Y, r.Width - Px(54), r.Height), left);

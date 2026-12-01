@@ -96,6 +96,7 @@ namespace MacDock
                         p.Color = Lit(c, t, 1); Arc(g, p, 0, 6.8f, 8.1f, 225, 90);
                         p.Color = Lit(c, t, 2); Arc(g, p, 0, 6.8f, 13.2f, 225, 90);
                         break;
+                    case "airdrop":
                     case "localsend": // AirDrop: a ripple runs out through the rings
                     {
                         using (var dot = new SolidBrush(Lit(c, t, 0))) g.FillEllipse(dot, -1.2f, -1.2f, 2.4f, 2.4f);

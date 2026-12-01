@@ -196,6 +196,13 @@ namespace MacDock
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int index);
         [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
 
+        // A Direct3D exclusive-fullscreen app (a game): nothing of ours may be drawn over it.
+        public static bool Exclusive()
+        {
+            try { int st; return SHQueryUserNotificationState(out st) == 0 && st == 3; }
+            catch { return false; }
+        }
+
         static readonly uint self = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         static int lastTick = Environment.TickCount - 1000;
         static int streak; // consecutive samples that disagree with Active (debounce: a transition never flickers)

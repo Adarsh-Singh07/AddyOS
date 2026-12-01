@@ -131,7 +131,7 @@ namespace MacDock
         {
             Head("Places");
             string net = IslandPlaces.Network();
-            if (net.Length == 0) { Note("Reopen this page while connected to a network to choose a card for that place."); return; }
+            if (net.Length == 0) { Note("Reopen this page while connected to a network."); return; }
             SetCard c = NewCard();
             string[] places = { "calendar", "reminders", "weather", "media", "controls", "multitimer", "rings", "countdown", "note", "recentfiles" };
             string cur = IslandPlaces.CardFor(net);
@@ -141,7 +141,7 @@ namespace MacDock
                 IslandPlaces.Set(net, p + 1 < places.Length ? places[p + 1] : null);
                 BuildPage(current);
             });
-            Note("Place cards are used by Smart Rotate (under Smart Stack card order, above), after music, activities and meetings.");
+            Note("Used by Smart Rotate, after music and meetings.");
         }
     }
 }

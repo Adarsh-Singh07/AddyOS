@@ -67,6 +67,7 @@ pub struct Drag {
 pub struct Dock {
     pub hwnd: HWND,
     pub glass: Option<win::Glass>,
+    pub cglass: Option<crate::compglass::CompGlass>,
     pub tip: HWND,
     pub items: Vec<Item>,
     gfx: Option<Gfx>,
@@ -115,6 +116,7 @@ pub struct Dock {
     disabled: bool,
     fan_pending: Option<String>,
     logged: bool,
+    hit_key: (i32, i32, i32, i32, i32, i32, i32, i32),
     logged_n: i32,
     anchors: Vec<(String, f32, f32)>, // key, screen x center, screen y top (for genie targets)
 }
@@ -204,6 +206,7 @@ impl Dock {
         Dock {
             hwnd: HWND::default(),
             glass: None,
+            cglass: None,
             tip: HWND::default(),
             items: vec![],
             gfx: None,
@@ -249,6 +252,7 @@ impl Dock {
             tip_pos: (0, 0),
             shown: true,
             logged: false,
+            hit_key: (0, 0, 0, 0, 0, 0, 0, 0),
             disabled: false,
             fan_pending: None,
             logged_n: 0,
@@ -258,8 +262,13 @@ impl Dock {
     }
 
     pub fn create(&mut self, scale: f32, cfg: &Config) {
-        self.glass = Some(win::Glass::new(0x5A1E1E1E));
+        // GPU compositor glass and icons start after the dock is first shown (enable_gpu, from the background
+        // services timer) so they never delay startup; the acrylic window stack is the fallback without them.
+        if !Self::gpu_wanted() {
+            self.glass = Some(win::Glass::new(0x5A1E1E1E));
+        }
         self.hwnd = win::create(ID_DOCK, true, true, true, false, 0, 0, 10, 10);
+        crate::clock::pace_by(self.hwnd);
         self.tip = win::create(ID_TIP, true, true, true, true, 0, 0, 10, 10);
         unsafe {
             DragAcceptFiles(self.hwnd, true);
@@ -267,6 +276,31 @@ impl Dock {
         self.relayout_all(scale, cfg);
         self.apply_theme();
         win::show_noactivate(self.hwnd);
+    }
+
+    fn gpu_wanted() -> bool {
+        app().cfg.ob("gpu-render", true) && std::env::var_os("MACDOCK_NOGPU").is_none()
+    }
+
+    /// Switches the dock to the GPU compositor path (glass, icons, dots, separators). Falls back to the acrylic
+    /// window stack and CPU drawing when the compositor or Direct3D is unavailable.
+    pub fn enable_gpu(&mut self) {
+        if self.cglass.is_some() || !Self::gpu_wanted() {
+            return;
+        }
+        let t = std::time::Instant::now();
+        self.cglass = crate::compglass::CompGlass::new(0x5A1E1E1E);
+        if self.cglass.is_some() {
+            if let Some(mut g) = self.glass.take() {
+                g.hide();
+            }
+            log(&format!("GPU dock path ready in {} ms", t.elapsed().as_millis()));
+        } else if self.glass.is_none() {
+            self.glass = Some(win::Glass::new(0x5A1E1E1E));
+        }
+        self.hit_key = (0, 0, 0, 0, 0, 0, 0, 0);
+        self.apply_theme();
+        self.dirty();
     }
 
     pub fn dirty(&mut self) {
@@ -661,6 +695,7 @@ impl Dock {
         if fs {
             win::hide(self.hwnd);
             if let Some(g) = self.glass.as_mut() { g.hide(); }
+            if let Some(g) = self.cglass.as_mut() { g.hide(); }
             self.shown = false;
         } else if !self.disabled {
             win::show_noactivate(self.hwnd);
@@ -748,32 +783,7 @@ impl Dock {
             prev = Some(it.section);
             first = false;
         }
-        // Anchor the magnified row so the point under the cursor stays under the cursor (as in macOS): without this the
-        // row slides as its total width changes, the icon under the pointer changes, and the scales feed back (jiggle).
-        let mut shift = 0.0f32;
-        if self.max_scale > 1.001 && self.anchor_x >= 0.0 && !self.items.is_empty() {
-            let k = self.items.iter().map(|i| i.scale.v - 1.0).fold(0.0f32, f32::max) / (self.max_scale - 1.0);
-            let k = k.clamp(0.0, 1.0);
-            if k > 0.001 {
-                let bc = self.base_centers();
-                let cur: Vec<f32> = self.items.iter().map(|i| i.x + i.sz / 2.0).collect();
-                let m = self.anchor_x;
-                let mapped = if m <= bc[0] {
-                    cur[0] - (bc[0] - m)
-                } else if m >= bc[bc.len() - 1] {
-                    cur[cur.len() - 1] + (m - bc[bc.len() - 1])
-                } else {
-                    let j = bc.windows(2).position(|w| m >= w[0] && m <= w[1]).unwrap_or(0);
-                    let t = (m - bc[j]) / (bc[j + 1] - bc[j]).max(0.001);
-                    cur[j] + (cur[j + 1] - cur[j]) * t
-                };
-                shift = (m - mapped) * k;
-                for it in self.items.iter_mut() {
-                    it.x += shift;
-                }
-            }
-        }
-        let left = left + shift;
+        // C# LayoutItems: the pill is simply centred (no anchor shift; it fed back into the scales and jiggled).
         self.pill_rect = (left, self.win_h as f32 - self.margin - self.pill_h(), pill_w, self.pill_h());
     }
 
@@ -836,8 +846,25 @@ impl Dock {
     // ---------- animation ----------
     pub fn tick(&mut self) {
         let now = std::time::Instant::now();
-        let dt = now.duration_since(self.last).as_secs_f32().min(0.05);
+        let real = now.duration_since(self.last).as_secs_f32();
+        let dt = crate::clock::frame_dt(real);
         self.last = now;
+        if std::env::var_os("MACDOCK_PERF").is_some() && real < 0.25 {
+            // frame pacing stats: gaps vs the monitor's refresh interval
+            thread_local!(static GAPS: std::cell::RefCell<(u32, u32, f32, f32)> = const { std::cell::RefCell::new((0, 0, 0.0, 0.0)) });
+            GAPS.with(|g| {
+                let mut g = g.borrow_mut();
+                let v = crate::clock::dt();
+                g.0 += 1;
+                if real > v * 1.6 { g.1 += 1; }
+                g.2 += real;
+                g.3 = g.3.max(real);
+                if g.0 >= 240 {
+                    log(&format!("dock frames: vsync {:.2} ms, gap avg {:.2} max {:.1} ms, missed {}/{}", v * 1000.0, g.2 / g.0 as f32 * 1000.0, g.3 * 1000.0, g.1, g.0));
+                    *g = (0, 0, 0.0, 0.0);
+                }
+            });
+        }
         let mut moving = false;
         let centers = self.base_centers();
         let dragging = self.drag.is_some();
@@ -915,6 +942,9 @@ impl Dock {
     // ---------- drawing ----------
     fn draw(&mut self) {
         if self.fullscreen || self.disabled {
+            return;
+        }
+        if self.draw_gpu() {
             return;
         }
         self.layout();
@@ -1001,6 +1031,133 @@ impl Dock {
         self.update_tip();
     }
 
+    /// GPU path (compositor sprites, see compglass.rs): per frame only visual properties change; the dock window
+    /// itself only carries the near-invisible hit area and is redrawn when that area changes. False = not available.
+    fn draw_gpu(&mut self) -> bool {
+        if !self.cglass.as_ref().map(|g| g.icons.is_some()).unwrap_or(false) {
+            return false;
+        }
+        let t0 = std::time::Instant::now();
+        self.layout();
+        self.update_hover();
+        let dark = app().cfg.s.dark;
+        let s = self.s;
+        let (pl, pt, pw_, ph) = self.pill_rect;
+        let rr = (ph * self.round_k).max(6.0 * s);
+        // sheen + rim, drawn once per height/radius/theme and stretched by a nine-grid brush
+        let inset = (rr + 6.0 * s).ceil();
+        let key = (ph.round() as i32, rr.round() as i32, dark, self.glass_style);
+        if self.cglass.as_ref().map(|g| g.sheen_key != key).unwrap_or(false) {
+            let (iw, ih) = ((2.0 * inset + 8.0) as i32, ph.round() as i32);
+            let gs = self.glass_style;
+            let img = Gfx::new(iw, ih).and_then(|mut cg| {
+                cg.clear(0);
+                let (w, h, r) = (iw as f32, ih as f32, rr.round());
+                match gs {
+                    1 => cg.stroke_round(0.5, 0.5, w - 1.0, h - 1.0, r, 1.0, if dark { argb(46, 255, 255, 255) } else { argb(90, 255, 255, 255) }),
+                    2 => cg.liquid_glass(0.0, 0.0, w, h, r, dark, 0.7),
+                    _ => cg.liquid_glass(0.0, 0.0, w, h, r, dark, 1.0),
+                }
+                Img::from_gfx(&cg)
+            });
+            if let (Some(img), Some(g)) = (img, self.cglass.as_mut()) {
+                g.set_sheen(key, &img, inset);
+            }
+        }
+        let (wx, wy, ww, wh) = (self.win_x(), self.win_y(), self.win_w, self.win_h);
+        // separators
+        let mut lines = vec![];
+        let mut prev: Option<u8> = None;
+        for it in self.items.iter() {
+            if prev.is_some() && self.show_div && (prev != Some(it.section) || it.sep_before) && it.appear.v > 0.5 {
+                let x = it.x - (self.gap + self.group_gap) / 2.0;
+                lines.push((x, pt + ph * 0.2, pt + ph * 0.8, 1.0, if dark { argb(60, 255, 255, 255) } else { argb(70, 0, 0, 0) }));
+            }
+            prev = Some(it.section);
+        }
+        // icons and running dots
+        let tops: Vec<f32> = self.items.iter().map(|it| self.icon_top(it)).collect();
+        let drag = self.drag.as_ref().map(|d| (d.idx_key.clone(), d.x, d.out));
+        let mut dots = vec![];
+        let c = if dark { argb(215, 255, 255, 255) } else { argb(200, 30, 30, 30) };
+        for it in self.items.iter() {
+            if self.show_ind && !it.wins.is_empty() && it.appear.v > 0.6 && !matches!(it.kind, Kind::Minimized | Kind::Split) && it.sz >= 1.0 {
+                let cx = it.x + it.sz / 2.0;
+                let cy = pt + ph - self.pad_y * 0.5 + 1.0 * s;
+                dots.push((cx, cy, 2.0 * s, if it.minimized_only { with_alpha(c, 0.5) } else { c }));
+            }
+        }
+        let my = self.mouse_y;
+        let list: Vec<crate::compglass::IconDraw> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.sz >= 1.0)
+            .map(|(i, it)| {
+                let mut d = crate::compglass::IconDraw { key: &it.key, img: it.icon.as_ref(), x: it.x, y: tops[i], size: it.sz, opacity: it.appear.v.clamp(0.0, 1.0), on_top: false };
+                if let Some((k, dx, out)) = &drag {
+                    if *k == it.key {
+                        d.x = dx - it.sz / 2.0;
+                        if *out {
+                            d.y = my - it.sz / 2.0;
+                            d.opacity *= 0.8;
+                        }
+                        d.on_top = true;
+                    }
+                }
+                d
+            })
+            .collect();
+        let (base, big) = (self.base, self.base * self.max_scale.max(1.0) * 1.08);
+        if let Some(g) = self.cglass.as_mut() {
+            g.place((wx, wy, ww, wh), (pl, pt, pw_, ph), rr, self.hwnd);
+            g.place_sheen(pl, pt, pw_, ph, true);
+            if let Some(layer) = g.icons.as_mut() {
+                layer.update(&list, base, big);
+                layer.set_dots(&dots);
+                layer.set_lines(&lines);
+            }
+        }
+        drop(list);
+        let t1 = std::time::Instant::now();
+        // hit area (alpha 1): the pill, plus the magnified zone above it while the cursor is inside; quantized to
+        // 8 px so the dock window is re-presented only a few times while the pill grows or shrinks
+        let q = |v: f32, up: bool| -> i32 { let v = v.max(0.0); if up { ((v / 8.0).ceil() * 8.0) as i32 } else { ((v / 8.0).floor() * 8.0) as i32 } };
+        let up = if self.inside { (self.max_scale - 1.0) * self.base + 6.0 * s } else { 0.0 };
+        let hk = (q(pl, false), q(pt - up, false), q(pl + pw_, true), q(pt + ph, true), wx, wy, ww, wh);
+        if hk != self.hit_key {
+            self.hit_key = hk;
+            if let Some(mut g) = self.gfx.take() {
+                g.clear(0);
+                g.fill_round(pl, pt, pw_, ph, rr, argb(1, 0, 0, 0));
+                if up > 0.0 {
+                    g.fill_rect(hk.0 as f32, pt - up, (hk.2 - hk.0) as f32, up + rr, argb(1, 0, 0, 0));
+                }
+                g.fill_rect(hk.0 as f32, pt, (hk.2 - hk.0) as f32, ph, argb(1, 0, 0, 0));
+                g.present_layered(self.hwnd, wx, wy, 255);
+                self.gfx = Some(g);
+            }
+        }
+        if !self.logged {
+            self.logged = true;
+            log(&format!("dock win {},{} {}x{} scr {:?} lift {} (GPU icons)", wx, wy, self.win_w, self.win_h, (self.scr.left, self.scr.top, self.scr.right, self.scr.bottom), self.lift));
+        }
+        self.draw_ms.0 += t0.elapsed().as_secs_f64() * 1000.0;
+        self.draw_ms.1 += 1;
+        self.seg_ms.0 += (t1 - t0).as_secs_f64() * 1000.0;
+        self.seg_ms.2 += t1.elapsed().as_secs_f64() * 1000.0;
+        if self.draw_ms.1 >= 120 {
+            if std::env::var_os("MACDOCK_PERF").is_some() {
+                let n = self.draw_ms.1 as f64;
+                log(&format!("dock draw avg {:.2} ms (gpu: scene {:.2} hit-area {:.2})", self.draw_ms.0 / n, self.seg_ms.0 / n, self.seg_ms.2 / n));
+                self.seg_ms = (0.0, 0.0, 0.0);
+            }
+            self.draw_ms = (0.0, 0);
+        }
+        self.update_tip();
+        true
+    }
+
     fn draw_item(&self, g: &mut Gfx, i: usize, x: f32, dark: bool) {
         let top = self.icon_top(&self.items[i]);
         self.draw_item_at(g, i, x, top, dark, 1.0);
@@ -1028,6 +1185,12 @@ impl Dock {
     fn position_pill(&mut self, pr: (f32, f32, f32, f32), rr: f32) {
         let (x, y, w_, h_) = (pr.0.round() as i32, pr.1.round() as i32, pr.2.round() as i32, pr.3.round() as i32);
         let above = self.hwnd;
+        let (wx, wy, ww, wh) = (self.win_x(), self.win_y(), self.win_w, self.win_h);
+        if let Some(g) = self.cglass.as_mut() {
+            // GPU glass: property changes only, so it follows every frame with no throttling.
+            g.place((wx, wy, ww, wh), (pr.0 - wx as f32, pr.1 - wy as f32, pr.2, pr.3), rr, above);
+            return;
+        }
         // Moving the acrylic pieces costs ~12 ms: while animating, refresh them at most every ~16 ms and
         // make sure the final rect is applied once the animation settles (tick re-draws while pending).
         let now = std::time::Instant::now();
@@ -1050,6 +1213,9 @@ impl Dock {
         let a = ((base_a as f32 * self.glass_mul * clear).round() as u32).clamp(8, 0xE0);
         let tint = (a << 24) | rgb;
         if let Some(g) = self.glass.as_mut() {
+            g.set_tint(tint);
+        }
+        if let Some(g) = self.cglass.as_mut() {
             g.set_tint(tint);
         }
     }
@@ -1717,6 +1883,9 @@ impl Dock {
         if d {
             win::hide(self.hwnd);
             if let Some(g) = self.glass.as_mut() {
+                g.hide();
+            }
+            if let Some(g) = self.cglass.as_mut() {
                 g.hide();
             }
             self.shown = false;

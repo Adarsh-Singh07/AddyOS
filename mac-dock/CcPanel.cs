@@ -210,7 +210,7 @@ namespace MacDock
                     var st = new CcState();
                     if (id == "airplane") { st.Wifi = DeviceFeed.RadioOn("WiFi"); st.Bluetooth = DeviceFeed.RadioOn("Bluetooth"); }
                     PanelRow r = CcCatalog.First(c => c.Id == id).Build(st)[0];
-                    Action act = id == "cast" || id == "localsend" || id == "nightlight" || id == "accessibility" || id == "hearing" ? () => openPanel(id) : r.Click;
+                    Action act = id == "cast" || id == "localsend" || id == "airdrop" || id == "nightlight" || id == "accessibility" || id == "hearing" ? () => openPanel(id) : r.Click;
                     if (act == null) return;
                     DockForm dock = DockForm.Instance;
                     if (dock != null && dock.IsHandleCreated) dock.BeginInvoke(act);
@@ -234,6 +234,22 @@ namespace MacDock
             OutputList.Refresh(true); // sizes the expanded Sound panel
             Task.Run(() => CcFocus.Resume());
             if (CcHas("cast")) Task.Run(() => { try { CastRows(null); } catch { } });
+        }
+
+        // Control Center's drawing scale: the screen's, shrunk a little when the column would otherwise reach the dock.
+        internal static float CcScale(Point anchor)
+        {
+            float dpi = Math.Max(1f, Dpi.Of(new Rectangle(anchor, new Size(1, 1))));
+            List<CcItem> items = CcLayout.Load();
+            items.RemoveAll(i => (i.Id == "shot" && !ScreenCapture.TileShot) || (i.Id == "rec" && !ScreenCapture.TileRec));
+            int screens = Math.Max(1, Displays.Shown().Count);
+            foreach (CcItem i in items) if (i.Id == "display") i.H = screens;
+            int rows = CcLayout.Pack(items).Select(c => c.Bottom).DefaultIfEmpty(0).Max();
+            int high = rows * (CcLayout.Unit + CcLayout.Gap) + 28; // the tiles, then the Edit Controls button
+            if (CcPrivacy.On && CcPrivacy.Last.Count > 0) high += 28 + CcLayout.Gap;
+            if (items.Any(i => i.Id == "display") && Displays.Shown().Count(d => d.Supported) > 1) high += 28 + CcLayout.Gap;
+            float room = DockForm.ClearBottom(System.Windows.Forms.Screen.FromPoint(anchor)) - (anchor.Y + 6) - 2;
+            return Math.Min(dpi, Math.Max(dpi * 0.75f, room / high));
         }
 
         static List<PanelRow> ControlRows(GlassPanel panel, bool quick = false)

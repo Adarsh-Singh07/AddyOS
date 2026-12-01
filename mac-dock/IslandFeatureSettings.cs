@@ -34,6 +34,9 @@ namespace MacDock
                 });
             }
 
+            Head("Features");
+            SubPageCard("island-widgets", "island-nowplaying", "island-alerts", "island-popups", "island-gestures", "island-siri", "island-internet", "island-advanced");
+
             IslandTabBarSettings();
 
             IslandFeelSettings();
@@ -76,16 +79,16 @@ namespace MacDock
             CycleRow(c, "Daily water goal", "island-water-goal", new[] { 4, 6, 8, 10, 12 }, 8, " glasses");
             CycleRow(c, "Water reminder every", "island-water-every", new[] { 30, 45, 60, 90, 120 }, 60, " min");
             CycleRow(c, "Stand-up reminder every", "island-stand-every", new[] { 30, 45, 60, 90 }, 45, " min");
-            Note("Hover the island and open the Focus tab for the Pomodoro timer and water and stand-up trackers; click a row's value to step through presets.");
+            Note("Open the Focus tab for the timer and trackers.");
 
             Head("Calendar");
             c = NewCard();
             HubToggle(c, "Next meeting with Join button", "island-calendar", true);
             Field(c, "Calendar link or .ics file", SetCfg.Get("island-ics"), null, true, v => SetCfg.Set("island-ics", v.Length == 0 ? null : v, true));
-            Note("Paste the secret iCal address from Google Calendar or Outlook on the web, or the path to an .ics file. Classic Outlook is read too when it is open.");
+            Note("Paste a secret iCal address or the path to an .ics file.");
             c = NewCard();
             CalendarRegionSettings(c);
-            Note("Tap the calendar card in the island for the month view. Holidays are worked out on this PC; India's festival dates cover 2025 to 2027 and can move by a day.");
+            Note("Tap the calendar card for the month view.");
 
             Head("Media");
             c = NewCard();
@@ -101,14 +104,14 @@ namespace MacDock
             HubToggle(c, "Quick toggles (Wi-Fi, Bluetooth, Night Light, volume)", "island-toggles", true);
             ControlsCardToggle(c);
             HubToggle(c, "Calculator and converter", "island-calc", true);
-            Note("Calculator currency and translation need the switches under Island Internet.");
+            Note("Currency and translation need Island Internet switches.");
 
             OnlineAndSearchSettings();
 
             Head("Shelf and clipboard");
             c = NewCard();
             HubToggle(c, "File shelf (drag files onto the island)", "island-shelf", true);
-            HubToggle(c, "Drop actions (LocalSend, zip, copy path)", "island-actions", true);
+            HubToggle(c, "Drop actions (File Share, LocalSend, zip, copy path)", "island-actions", true);
             HubToggle(c, "Clipboard shelf (recent text, images and files)", "island-clipboard", false);
 
             ImageToolsSettings();
@@ -137,7 +140,7 @@ namespace MacDock
             c = NewCard();
             HubToggle(c, "Show lyrics in the expanded card", LyricsFeed.Key, true);
             HubToggle(c, "Show lyrics in the playing pill", LyricsFeed.PillKey, true);
-            Note("Lyrics come from lrclib.net (the song's title, artist, album and length are sent) and need \"Allow internet features\" under Island Internet.");
+            Note("Sends song details to lrclib.net; needs internet features.");
             c = NewCard();
             Link(c, "Internet features", null, () => GoTo("island-internet", true));
         }
@@ -155,7 +158,7 @@ namespace MacDock
             Info(c, "Quick reply", "Unavailable");
             Link(c, "Windows notification settings", null, () => SetUi.OpenTarget("ms-settings:notifications"));
             Link(c, "Focus settings", null, () => SetUi.OpenTarget("ms-settings:quiethours"));
-            Note("The island shows notifications, media and power events, and follows your Windows notification and Focus settings.");
+            Note("Follows your Windows notification and Focus settings.");
 
             Head("Live activities");
             c = NewCard();
@@ -164,7 +167,7 @@ namespace MacDock
             HubToggle(c, "Download tracker", "island-downloads", true);
             HubToggle(c, "Meeting controls", "island-meeting", true);
             HubToggle(c, "Screen recording controls", "island-capture", true);
-            Note("Meeting mute switches the Windows microphone; camera and leave appear for apps with a keyboard shortcut for them. Download rings spin because browsers don't publish the total size.");
+            Note("Meeting mute switches the Windows microphone.");
 
             FocusModeSettings();
         }

@@ -12,18 +12,18 @@ namespace MacDock
             Head("Screenshots");
             SetCard c = NewCard();
             FolderRows(c, "screenshots", ShotFolder.Current, ShotFolder.Default, ShotFolder.Choose, ShotFolder.Reset, ShotFolder.Open);
-            Note("Used by the island, both screenshot widgets, the menu bar and Control Center. If the folder can't be written to, the shot is saved in %LOCALAPPDATA%\\MacDock\\Screenshots and you are told.");
+            Note("Used by every MacDock screenshot tool.");
 
             Head("Screen recording");
             c = NewCard();
             FolderRows(c, "recordings", RecordFolder.Current, RecordFolder.Default, RecordFolder.Choose, RecordFolder.Reset, RecordFolder.Open);
-            Note("If the folder can't be written to, the recording is saved in %LOCALAPPDATA%\\MacDock\\Recordings.");
+            Note("Falls back to %LOCALAPPDATA%\\MacDock\\Recordings.");
             RecordingRows();
 
             Head("Auto delete");
             c = NewCard();
             Link(c, "Delete old screenshots and recordings", CaptureCleanup.Label, () => { CaptureCleanup.Cycle(); BuildPage(current); });
-            Note("Moves MacDock's captures older than this from the two folders above to the Recycle Bin, a minute after you change it, at startup and every hour. Other files are never touched.");
+            Note("Older MacDock captures go to the Recycle Bin.");
         }
 
         void RecordingRows()
@@ -51,7 +51,7 @@ namespace MacDock
             Toggle(c, "Remember last selection", RecCfg.Remember, v => RecCfg.Remember = v);
             Toggle(c, "Shortcut Ctrl+Alt+Shift+R", RecCfg.Hotkey, v => RecCfg.Hotkey = v);
             Link(c, "Open recording toolbar", null, ScreenCapture.ToggleRecord);
-            Note("Window recordings don't show click rings. Pause and Stop are in the menu bar and the Dynamic Island.");
+            Note("Window recordings don't show click rings.");
         }
 
         void FolderRows(SetCard c, string what, string folder, string standard, Func<string, string> choose, Action reset, Action open)

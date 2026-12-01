@@ -149,6 +149,8 @@ dependencies = [
  "socket2",
  "ureq",
  "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

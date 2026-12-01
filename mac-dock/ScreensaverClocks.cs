@@ -95,7 +95,8 @@ namespace MacDock
         Ellipse halo;
         WxPlace place;
 
-        public StandByClock(StandByState s) : base(s) { }
+        readonly int slot;
+        public StandByClock(StandByState s, int slot) : base(s) { this.slot = slot; }
 
         void Build(double w, double h)
         {
@@ -184,10 +185,11 @@ namespace MacDock
         public override void Frame(double t, double w, double h)
         {
             DateTime now = DateTime.Now;
-            if (face != State.Face || colour != State.Colour || w != bw || h != bh)
+            int showing = State.FaceAt[slot];
+            if (face != showing || colour != State.Colour || w != bw || h != bh)
             {
-                if (face >= 0 && face != State.Face && State.Animate) changed = t;
-                face = State.Face; colour = State.Colour; bw = w; bh = h;
+                if (face >= 0 && face != showing && State.Animate) changed = t;
+                face = showing; colour = State.Colour; bw = w; bh = h;
                 Build(w, h);
             }
             // A new face slides in the way the wheel or swipe went.

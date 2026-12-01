@@ -1,49 +1,39 @@
-// Settings text: same call shapes as TextRenderer, but drawn with GDI+ grayscale anti-aliasing (no ClearType colour fringes),
-// matching the rest of MacDock's text (see Typography.Prepare).
+// Settings text: the dock font (Inter) drawn with GDI ClearType (TextRenderer), so it stays crisp.
+// Only for opaque surfaces: GDI text writes no alpha, so layered windows draw their own text with GDI+.
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.Windows.Forms;
 
 namespace MacDock
 {
     static class SetText
     {
-        static StringFormat Fmt(TextFormatFlags f)
+        static TextFormatFlags Fix(TextFormatFlags f)
         {
-            var sf = new StringFormat(StringFormat.GenericTypographic);
-            sf.Alignment = (f & TextFormatFlags.HorizontalCenter) != 0 ? StringAlignment.Center : (f & TextFormatFlags.Right) != 0 ? StringAlignment.Far : StringAlignment.Near;
-            sf.LineAlignment = (f & TextFormatFlags.VerticalCenter) != 0 ? StringAlignment.Center : (f & TextFormatFlags.Bottom) != 0 ? StringAlignment.Far : StringAlignment.Near;
-            sf.Trimming = (f & TextFormatFlags.EndEllipsis) != 0 ? StringTrimming.EllipsisCharacter : StringTrimming.None;
-            sf.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-            if ((f & TextFormatFlags.WordBreak) == 0) sf.FormatFlags |= StringFormatFlags.NoWrap;
-            sf.HotkeyPrefix = (f & TextFormatFlags.NoPrefix) != 0 ? System.Drawing.Text.HotkeyPrefix.None : System.Drawing.Text.HotkeyPrefix.Show;
-            return sf;
+            f |= TextFormatFlags.NoPadding;
+            // GDI centres or bottom-aligns a single line only.
+            if ((f & TextFormatFlags.WordBreak) == 0) f |= TextFormatFlags.SingleLine;
+            return f;
         }
 
         public static void DrawText(Graphics g, string text, Font font, Rectangle r, Color c, TextFormatFlags f)
         {
-            if (string.IsNullOrEmpty(text)) return;
+            if (string.IsNullOrEmpty(text) || r.Width <= 0 || r.Height <= 0) return;
+            // TextRenderer takes its anti-aliasing from this hint.
             var old = g.TextRenderingHint;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            using (var sf = Fmt(f)) using (var b = new SolidBrush(c)) g.DrawString(text, font, b, r, sf);
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            TextRenderer.DrawText(g, text, font, r, c, Fix(f) | TextFormatFlags.PreserveGraphicsClipping | TextFormatFlags.PreserveGraphicsTranslateTransform);
             g.TextRenderingHint = old;
         }
         public static void DrawText(Graphics g, string text, Font font, Rectangle r, Color c, Color back, TextFormatFlags f) { DrawText(g, text, font, r, c, f); }
 
-        public static Size MeasureText(Graphics g, string text, Font font, Size box, TextFormatFlags f)
-        {
-            if (string.IsNullOrEmpty(text) || font == null) return Size.Empty;
-            using (var sf = Fmt(f))
-            {
-                SizeF s = g.MeasureString(text, font, new SizeF(box.Width == int.MaxValue ? 100000 : Math.Max(1, box.Width), box.Height <= 0 ? 100000 : box.Height), sf);
-                return new Size((int)Math.Ceiling(s.Width), (int)Math.Ceiling(s.Height));
-            }
-        }
+        public static Size MeasureText(Graphics g, string text, Font font, Size box, TextFormatFlags f) { return MeasureText(text, font, box, f); }
         public static Size MeasureText(string text, Font font, Size box, TextFormatFlags f)
         {
-            using (var bmp = new Bitmap(1, 1)) using (var g = Graphics.FromImage(bmp)) return MeasureText(g, text, font, box, f);
+            if (string.IsNullOrEmpty(text) || font == null) return Size.Empty;
+            var limit = new Size(box.Width == int.MaxValue ? 100000 : Math.Max(1, box.Width), box.Height <= 0 ? 100000 : box.Height);
+            // An ellipsis flag would clamp the measured width to the box: measure the text itself.
+            return TextRenderer.MeasureText(text, font, limit, Fix(f) & ~TextFormatFlags.EndEllipsis);
         }
     }
 }

@@ -415,23 +415,6 @@ namespace MacDock
             compositor.RequestCommitAsync().Completed = (a, status) => committed = mine;
         }
 
-        // Moves and sizes the still picture to another rectangle over ms.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public void Move(Rectangle from, Rectangle to, double ms)
-        {
-            Strip s = strips[0];
-            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.32f, 0.0f), new Vector2(0.18f, 1.0f));
-            var offset = compositor.CreateVector3KeyFrameAnimation();
-            var scale = compositor.CreateVector3KeyFrameAnimation();
-            offset.InsertKeyFrame(0, new Vector3(from.Left - screen.Left, from.Top - screen.Top, 0));
-            offset.InsertKeyFrame(1, new Vector3(to.Left - screen.Left, to.Top - screen.Top, 0), ease);
-            scale.InsertKeyFrame(0, Vector3.One);
-            scale.InsertKeyFrame(1, new Vector3((float)to.Width / from.Width, (float)to.Height / from.Height, 1), ease);
-            offset.Duration = scale.Duration = TimeSpan.FromMilliseconds(ms);
-            s.Visual.StartAnimation("Offset", offset);
-            s.Visual.StartAnimation("Scale", scale);
-        }
-
         // Takes the picture off the screen and lets the copy go.
         [MethodImpl(MethodImplOptions.NoInlining)]
         public void Hide()

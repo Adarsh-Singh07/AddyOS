@@ -13,7 +13,7 @@ namespace MacDock
 {
     sealed partial class DeskGallery
     {
-        const double OpenMs = 300, CloseMs = 200;
+        const double OpenMs = 340, CloseMs = 220;
         FanGpu gpu;
         PointF origin; // window pixels
 
@@ -29,34 +29,47 @@ namespace MacDock
 
         void Drop() { if (gpu != null) { gpu.Release(); gpu = null; } }
 
+        // The panel and its blur are one thing on the compositor, so the blur is there from the first picture and moves
+        // and fades with it. The real window is drawn beforehand and swapped in by show and hide only.
         [MethodImpl(MethodImplOptions.NoInlining)]
         bool Glide(bool back, Action done)
         {
             var cost = Stopwatch.StartNew();
             gpu = FanGpu.Take();
             if (gpu == null) return false;
-            SpriteVisual v = gpu.Compositor.CreateSpriteVisual();
-            v.Brush = gpu.Upload(surface.Bitmap);
-            var linear = gpu.Compositor.CreateLinearEasingFunction();
-            var at = gpu.Compositor.CreateVector3KeyFrameAnimation();
-            var size = gpu.Compositor.CreateVector2KeyFrameAnimation();
-            var seen = gpu.Compositor.CreateScalarKeyFrameAnimation();
-            const int Samples = 40;
+            Compositor c = gpu.Compositor;
+            ContainerVisual holder = c.CreateContainerVisual();
+            holder.Size = new Vector2(Width, Height);
+            holder.CenterPoint = new Vector3(origin.X, origin.Y, 0);
+            CompositionRoundedRectangleGeometry shape = c.CreateRoundedRectangleGeometry();
+            shape.Size = holder.Size; shape.CornerRadius = new Vector2(DeskArt.PanelRadius * scale, DeskArt.PanelRadius * scale);
+            holder.Clip = c.CreateGeometricClip(shape);
+            SpriteVisual blur = null;
+            if (LiveBlur.On) { blur = c.CreateSpriteVisual(); blur.Size = holder.Size; blur.Brush = gpu.Backdrop(); holder.Children.InsertAtTop(blur); }
+            SpriteVisual v = c.CreateSpriteVisual(); v.Size = holder.Size; v.Brush = gpu.Upload(surface.Bitmap);
+            holder.Children.InsertAtTop(v);
+            var linear = c.CreateLinearEasingFunction();
+            var size = c.CreateVector3KeyFrameAnimation();
+            var seen = c.CreateScalarKeyFrameAnimation();
+            var glass = c.CreateScalarKeyFrameAnimation();
+            const int Samples = 90;
             for (int n = 0; n <= Samples; n++)
             {
                 float t = n / (float)Samples;
-                float p = (float)(back ? 1 - Curve(t) : Curve(t)), k = 0.86f + 0.14f * p, alpha = Math.Min(1, p * 1.6f);
-                var o = new Vector3(origin.X * (1 - k), origin.Y * (1 - k), 0);
-                var z = new Vector2(Width * k, Height * k);
-                if (n == 0) { v.Offset = o; v.Size = z; v.Opacity = alpha; }
-                at.InsertKeyFrame(t, o, linear); size.InsertKeyFrame(t, z, linear); seen.InsertKeyFrame(t, alpha, linear);
+                float p = (float)(back ? 1 - Curve(t) : Curve(t)), k = 0.86f + 0.14f * p, alpha = Math.Min(1, p * 2.2f), frost = back ? Math.Min(1, p * 4) : 1; // the blur is whole from the first picture
+                if (n == 0) { holder.Scale = new Vector3(k, k, 1); v.Opacity = alpha; if (blur != null) blur.Opacity = frost; }
+                size.InsertKeyFrame(t, new Vector3(k, k, 1), linear); seen.InsertKeyFrame(t, alpha, linear); glass.InsertKeyFrame(t, frost, linear);
             }
-            at.Duration = size.Duration = seen.Duration = TimeSpan.FromMilliseconds(back ? CloseMs : OpenMs);
-            gpu.Root.Children.InsertAtTop(v);
-            v.StartAnimation("Offset", at); v.StartAnimation("Size", size); v.StartAnimation("Opacity", seen);
-            gpu.Show(Bounds);
+            size.Duration = seen.Duration = glass.Duration = TimeSpan.FromMilliseconds(back ? CloseMs : OpenMs);
+            size.DelayTime = seen.DelayTime = glass.DelayTime = TimeSpan.FromMilliseconds(DeskGlide.Start);
+            gpu.Root.Children.InsertAtTop(holder);
+            holder.StartAnimation("Scale", size); v.StartAnimation("Opacity", seen);
+            if (blur != null) blur.StartAnimation("Opacity", glass);
+            gpu.Show(Bounds, false);
+            FanGpu g = gpu;
+            Later(DeskGlide.Lead, () => { if (!IsDisposed && gpu == g) DeskGlide.Swap(g, true, this); });
+            Later(DeskGlide.Start + (int)(back ? CloseMs : OpenMs) + 16, () => { if (!IsDisposed && gpu == g) done(); });
             Program.Log("Widget gallery " + (back ? "close" : "open") + " started in " + cost.Elapsed.TotalMilliseconds.ToString("0.0") + " ms (compositor animation)");
-            Later((int)(back ? CloseMs : OpenMs) + 30, () => { if (!IsDisposed) done(); });
             return true;
         }
     }

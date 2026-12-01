@@ -169,7 +169,7 @@ impl ControlCenter {
 
     pub fn tick(&mut self) {
         let now = std::time::Instant::now();
-        let dt = now.duration_since(self.last).as_secs_f32().min(0.05);
+        let dt = crate::clock::frame_dt(now.duration_since(self.last).as_secs_f32());
         self.last = now;
         let moving = self.open.step(dt, 380.0, 32.0);
         if !self.visible && self.open.v < 0.03 {
@@ -322,13 +322,15 @@ impl ControlCenter {
         tile(&mut g, &mut self.hits, 1, rows(1), Id::Bluetooth, "Bluetooth", "Settings", true, Glyph::Bluetooth, true);
         tile(&mut g, &mut self.hits, 0, rows(2), Id::Share, "LocalSend", "", false, Glyph::Share, false);
         tile(&mut g, &mut self.hits, 1, rows(2), Id::Focus, "Focus", "Off", false, Glyph::Focus, false);
-        tile(&mut g, &mut self.hits, 0, rows(3), Id::Night, "Night Light", "Settings", false, Glyph::Sun, false);
+        let night = crate::sec::shell::nightlight::is_on();
+        tile(&mut g, &mut self.hits, 0, rows(3), Id::Night, "Night Light", match night { Some(true) => "On", Some(false) => "Off", None => "Settings" }, night == Some(true), Glyph::Sun, false);
         tile(&mut g, &mut self.hits, 1, rows(3), Id::Project, "Project", "", false, Glyph::Project, false);
         tile(&mut g, &mut self.hits, 0, rows(4), Id::Screenshot, "Screenshot", "Capture screen", false, Glyph::Camera, false);
         tile(&mut g, &mut self.hits, 1, rows(4), Id::Record, "Record", if crate::capture::recording() { "Stop" } else { "Start" }, crate::capture::recording(), Glyph::Record, false);
         tile(&mut g, &mut self.hits, 0, rows(5), Id::Dark, "Dark Mode", if self.dark_mode { "On" } else { "Off" }, self.dark_mode, Glyph::Dark, false);
         tile(&mut g, &mut self.hits, 1, rows(5), Id::Lock, "Lock Screen", "", false, Glyph::Lock, false);
-        tile(&mut g, &mut self.hits, 0, rows(6), Id::Saver, "Battery Saver", if st.saver { "On" } else { "Off" }, st.saver, Glyph::Saver, false);
+        let saver = st.saver || crate::sec::shell::batterysaver::is_on();
+        tile(&mut g, &mut self.hits, 0, rows(6), Id::Saver, "Battery Saver", if saver { "On" } else { "Off" }, saver, Glyph::Saver, false);
         tile(&mut g, &mut self.hits, 1, rows(6), Id::Airplane, "Airplane", "Settings", false, Glyph::Plane, false);
         let mut sy = rows(7);
         // slider tiles
@@ -424,8 +426,11 @@ impl ControlCenter {
                     a.lspick.open(vec![p]);
                 }
             }
-            Id::Night => shell_open("ms-settings:nightlight"),
-            Id::Saver => shell_open("ms-settings:batterysaver"),
+            Id::Night => match crate::sec::shell::nightlight::is_on() {
+                Some(on) => crate::sec::shell::nightlight::set_async(!on),
+                None => shell_open("ms-settings:nightlight"),
+            },
+            Id::Saver => crate::sec::shell::batterysaver::set_async(!crate::sec::shell::batterysaver::is_on()),
             Id::Airplane => shell_open("ms-settings:network-airplanemode"),
             Id::Project => {
                 self.close();

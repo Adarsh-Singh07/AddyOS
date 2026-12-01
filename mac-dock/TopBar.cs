@@ -92,6 +92,7 @@ namespace MacDock
             this.closed = closed;
             this.barHeight = barHeight;
             this.anchor = anchor;
+            if (barHeight > 0) bottomLimit = Math.Min(bottomLimit, DockForm.ClearBottom(Screen.FromPoint(anchor))); // menus from the bar end above the dock
             this.bottomLimit = bottomLimit;
             PopAnim.Touch();
 
@@ -324,8 +325,16 @@ namespace MacDock
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Typography.Prepare(g);
 
-                GlassPanel.DrawLaunchpadGlass(g, new Rectangle(0, 0, box.Width - 1, box.Height - 1), Radius, backdrop, Point.Empty);
-                if (GlassRim.On) GlassRim.Draw(g, new RectangleF(0.5f, 0.5f, box.Width - 2f, box.Height - 2f), Radius, 1f, false);
+                GlassPanel.DrawLaunchpadGlass(g, new Rectangle(0, 0, box.Width - 1, box.Height - 1), Radius, backdrop, Point.Empty, !GlassRim.On);
+                // Menus get a soft rim (owner's pick): the glass rim once at low strength, plus a faint dark hairline in light mode.
+                if (GlassRim.On)
+                {
+                    var edge = new RectangleF(0.5f, 0.5f, box.Width - 2f, box.Height - 2f);
+                    if (light)
+                        using (GraphicsPath ep = Layered.RoundedRect(edge, Radius))
+                        using (var pen = new Pen(Color.FromArgb(20, 0, 0, 0))) g.DrawPath(pen, ep);
+                    GlassRim.Draw(g, edge, Radius, 1f, false, null, GlassRim.Soft);
+                }
 
                 var left = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
                 var right = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap };
@@ -435,6 +444,7 @@ namespace MacDock
             Rectangle screen = BarScreen().Bounds;
             Bounds = new Rectangle(screen.Left, screen.Top, screen.Width, BarHeight);
 
+            InitVisibility();
             Theme.Refresh();
             SystemInfo.UpdateFast();
             SystemInfo.UpdateNet();
@@ -564,6 +574,7 @@ namespace MacDock
         // Registers the bar as a screen-edge toolbar so maximized windows start below it.
         void ReserveScreenSpace()
         {
+            if (barMode != BarMode.Always) return; // off or auto-hidden: windows get the whole screen
             try
             {
                 Rectangle screen = BarScreen().Bounds;
@@ -600,6 +611,7 @@ namespace MacDock
             if (disposing)
             {
                 timer.Dispose();
+                DisposeVisibility();
                 if (popup != null) popup.Close();
                 if (panel != null) panel.Close();
                 ReleaseScreenSpace();
@@ -616,7 +628,7 @@ namespace MacDock
         {
             Rectangle screen = BarScreen().Bounds;
             var want = new Rectangle(screen.Left, screen.Top, screen.Width, BarHeight);
-            if (Bounds == want) return;
+            if (Left == want.Left && Top == want.Top && Width == want.Width) return; // the height shrinks while sliding
             ReleaseScreenSpace();
             Bounds = want;
             ReserveScreenSpace();
@@ -628,21 +640,9 @@ namespace MacDock
             tick++;
             if (BarScreen().Bounds.Width != Width || BarScreen().Bounds.Left != Left) Reposition();
 
+            SyncVisibility();
             // Step aside while a fullscreen app is in front (the dock does the same).
-            bool away = Fullscreen.Active;
-            if (away && Visible)
-            {
-                CloseMenu();
-                ClosePanel();
-                Hide();
-            }
-            else if (!away && !Visible)
-            {
-                Show();
-                lastKey = null;
-                Redraw();
-            }
-            if (!Visible) return;
+            if (FullscreenStep()) return;
 
             // While a panel, menu or Search is moving: no polling and no repaint between its frames (they cost 5-15 ms).
             bool moving = PopAnim.Busy;
@@ -690,13 +690,13 @@ namespace MacDock
                     if (titleRects[i].Contains(local.X, local.Y)) { hover = i; break; }
             }
             hoverTitle = hover;
-            HoverPrivacy(local);
+            if (Visible) HoverPrivacy(local);
             if (popup != null && hover >= 0 && hover != openMenu) OpenMenu(hover); // slide between menus like macOS
 
             string key = string.Join("|", DateTime.Now.ToString("ddd d MMM h:mm tt"), appName, hoverTitle, openMenu,
                 SystemInfo.Cpu, SystemInfo.Ram, SetCfg.GetBool("stats-cpu", true), SetCfg.GetBool("stats-ram", true), SystemInfo.BatteryPercent, SystemInfo.Charging, SystemInfo.OnAc,
                 SystemInfo.Net, ScreenCapture.RecKey, ExtraStatsKey(), Feed.Unread, volumePercent, TrayIcons.BarOn ? TrayIcons.Cached.Count : -1, TrayIcons.Arrow, TrayIcons.Collapsible, TrayIcons.Collapsed, BtState, StatusKey(), PrivacyText(), weatherKey);
-            if (key != lastKey)
+            if (key != lastKey && (Visible || barMode == BarMode.Always))
             {
                 lastKey = key;
                 Redraw();
@@ -789,8 +789,7 @@ namespace MacDock
                 Typography.Prepare(g);
                 DrawBar(g);
             }
-            LiveBlur.Set(this, new GlassShape(new RectangleF(0, 0, Width, BarHeight), 0));
-            surface.Present(Handle, Left, Top);
+            Present(); // nothing while slid away; the hit rects above stay current for panels opened by gesture
         }
 
         void DrawBar(Graphics g)
@@ -1338,6 +1337,7 @@ namespace MacDock
                     m.Add(MenuEntry.Sep());
                     m.Add(MenuEntry.Item("MacDock Settings...", null, () => SettingsForm.ShowSettings()));
                     m.Add(MenuEntry.Item("Edit Widgets...", null, () => DeskWidgets.OpenGallery()));
+                    Wallpapers.AddNext(m, false);
                     m.Add(MenuEntry.Item("Check for Updates...", null, () => Updater.Run()));
                     m.Add(MenuEntry.Item((DockForm.AutoHideOn ? "✓ " : "    ") + "Auto-hide Dock", null, () =>
                     {
@@ -1367,7 +1367,7 @@ namespace MacDock
                     string exe = targetExe;
                     m.Add(MenuEntry.Item("Show " + appName + " in Folder", null, !hasApp || exe == null ? null : (Action)(() => Process.Start("explorer.exe", "/select,\"" + exe + "\""))));
                     m.Add(MenuEntry.Sep());
-                    m.Add(MenuEntry.Item("Hide " + appName, "Win+Down", !hasApp ? null : (Action)(() => NativeMethods.ShowWindowAsync(win, 6))));
+                    m.Add(MenuEntry.Item("Hide " + appName, "Win+Down", !hasApp ? null : (Action)(() => MinimizeOne(win))));
                     m.Add(MenuEntry.Item("Hide Others", null, !hasApp ? null : (Action)(() => HideOthers(exe))));
                     m.Add(MenuEntry.Item("Show All", null, ShowAll));
                     m.Add(MenuEntry.Sep());
@@ -1410,7 +1410,7 @@ namespace MacDock
                 case 5:
                     IntPtr w = target;
                     bool any = w != IntPtr.Zero;
-                    m.Add(MenuEntry.Item("Minimize", "Win+Down", !any ? null : (Action)(() => NativeMethods.ShowWindowAsync(w, 6))));
+                    m.Add(MenuEntry.Item("Minimize", "Win+Down", !any ? null : (Action)(() => MinimizeOne(w))));
                     m.Add(MenuEntry.Item(any && Win32.IsZoomed(w) ? "Restore" : "Zoom", "Win+Up",
                         !any ? null : (Action)(() => NativeMethods.ShowWindowAsync(w, Win32.IsZoomed(w) ? 9 : 3))));
                     m.Add(MenuEntry.Item("Close Window", "Alt+F4", !any ? null : (Action)(() => Win32.PostMessage(w, WinUtil.WM_CLOSE, IntPtr.Zero, IntPtr.Zero))));
@@ -1442,6 +1442,13 @@ namespace MacDock
                     break;
             }
             return m;
+        }
+
+        // Through the dock's own minimize, so the Genie effect plays here too.
+        static void MinimizeOne(IntPtr h)
+        {
+            Action go = () => NativeMethods.ShowWindowAsync(h, 6);
+            if (!Genie.TryMinimize(h, go)) go();
         }
 
         static void HideOthers(string exe)

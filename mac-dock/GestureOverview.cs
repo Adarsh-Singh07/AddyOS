@@ -21,6 +21,7 @@ namespace MacDock
 
         [DllImport("dwmapi.dll")] static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr src, out IntPtr thumb);
         [DllImport("dwmapi.dll")] static extern int DwmUnregisterThumbnail(IntPtr thumb);
+        [DllImport("dwmapi.dll")] static extern int DwmFlush();
         [DllImport("dwmapi.dll")] static extern int DwmUpdateThumbnailProperties(IntPtr thumb, ref ThumbProps props);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out Rc r, int size);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rc r);
@@ -339,6 +340,7 @@ namespace MacDock
         {
             if (gone) return;
             gone = true;
+            SetLayeredWindowAttributes(Handle, 0, 0, 2); DwmFlush(); // invisible before the thumbnails go, or the bare backdrop shows for a frame
             Close();
         }
 

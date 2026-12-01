@@ -1,5 +1,5 @@
 // Drop actions: while files are dragged onto the island, tiles under the file shelf's drop zone take them to
-// LocalSend, a zip, or the clipboard (paths). Dropping anywhere else still adds them to the shelf.
+// File Share (QR / browser), LocalSend, a zip, or the clipboard (paths). Dropping anywhere else still adds them to the shelf.
 // Originals are never changed, moved or deleted. Setting (dock.txt): island-actions.
 
 using System;
@@ -65,9 +65,9 @@ namespace MacDock
     sealed partial class IslandForm
     {
         const int ToastAction = 40;
-        static readonly string[] ActionNames = { "LocalSend", "Zip", "Copy path", "Reduce size", "Convert" };
-        static readonly string[] ActionGlyphs = { "localsend", "doc.zipper", "doc.on.doc", "", "" };
-        readonly Rectangle[] actionRects = new Rectangle[5];
+        static readonly string[] ActionNames = { "LocalSend", "Zip", "Copy path", "Reduce size", "Convert", "File Share" };
+        static readonly string[] ActionGlyphs = { "localsend", "doc.zipper", "doc.on.doc", "", "", "iphone" };
+        readonly Rectangle[] actionRects = new Rectangle[6];
         int dropAction = -1; // tile under the dragged files
 
         static bool FileActionsOn { get { return SetCfg.GetBool("island-actions", true); } }
@@ -105,6 +105,7 @@ namespace MacDock
                 else if (at == 1) ZipDropped(files);
                 else if (at == 2) CopyPaths(files);
                 else if (at == ActReduce) ImageJobs.Reduce(files);
+                else if (at == ActShare) PhoneShareWindow.Open(files);
                 else ImageJobs.Convert(files);
             });
             Wake();
@@ -154,7 +155,7 @@ namespace MacDock
         {
             if (!DropActionsShown) return;
             var ids = new List<int>();
-            if (FileActionsOn) ids.AddRange(new[] { 0, 1, 2 });
+            if (FileActionsOn) ids.AddRange(new[] { ActShare, 0, 1, 2 });
             if (dragReduce) ids.Add(ActReduce);
             if (dragConvert) ids.Add(ActConvert);
             Array.Clear(actionRects, 0, actionRects.Length);
@@ -170,7 +171,7 @@ namespace MacDock
                 using (var path = Layered.RoundedRect(shown, 14))
                 using (var fb = new SolidBrush(A(hot ? Color.FromArgb(10, 132, 255) : Color.FromArgb(40, 255, 255, 255), alpha)))
                     g.FillPath(fb, path);
-                if (i >= ActReduce) ImageToolUi.Glyph(g, i == ActConvert, r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
+                if (i == ActReduce || i == ActConvert) ImageToolUi.Glyph(g, i == ActConvert, r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
                 else CcGlyphs.Draw(g, ActionGlyphs[i], r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
                 g.DrawString(ActionNames[i], nameFont, white, new RectangleF(r.Left, shown.Bottom - 22 * Ds, r.Width, 18 * Ds), center);
             }

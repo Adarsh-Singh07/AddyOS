@@ -23,6 +23,13 @@ namespace MacDock
             open.Begin();
         }
 
+        // Drawn once off screen after start: fonts, previews and code are then ready for the first open.
+        public static void Warm()
+        {
+            if (open != null) return;
+            using (var g = new DeskGallery()) { IntPtr made = g.Handle; g.Render(); }
+        }
+
         public static void Shut() { if (open != null && !open.IsDisposed) open.Dismiss(); }
         public static void Pick(string type) { if (open != null && DeskArt.Known(type)) { open.picked = type; open.Render(); open.Push(); } }
         public static void SavePicture(string path) { if (open != null && open.surface != null) open.surface.Bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png); }
@@ -70,12 +77,15 @@ namespace MacDock
             if (Motion.Reduced) { shown = 1; Push(); return; }
             Point c = Cursor.Position;
             origin = new PointF(Math.Max(0, Math.Min(Width, c.X - Left)), Math.Max(0, Math.Min(Height, c.Y - Top)));
-            LiveBlur.Set(this); // the blur joins once the window has landed
             try
             {
-                if (Glide(false, () => { if (closing) return; shown = 1; LiveBlur.Set(this, new GlassShape(new RectangleF(0, 0, Width, Height), DeskArt.PanelRadius * scale)); Push(); Later(50, Drop); })) return;
+                IntPtr made = Handle;
+                DeskGlide.Hold(this, true);     // drawn in full, blur and all, while it is still off screen
+                surface.Present(Handle, Left, Top);
+                if (Glide(false, () => { if (closing) return; shown = 1; DeskGlide.Swap(gpu, false, this); Activate(); FanGpu g = gpu; Later(50, () => { if (gpu == g) Drop(); }); })) return;
             }
             catch (Exception e) { FanGpu.Fail(e); Drop(); }
+            DeskGlide.Hold(this, false);
             clock.Reset(); Frame(); frames.Start();
         }
 
@@ -88,7 +98,8 @@ namespace MacDock
             Drop();
             try
             {
-                if (Glide(true, Close)) { LiveBlur.Set(this); Later(35, () => { if (!IsDisposed) Hide(); }); return; }
+                surface.Present(Handle, Left, Top);
+                if (Glide(true, Close)) return;
             }
             catch (Exception e) { FanGpu.Fail(e); Drop(); }
             clock.Reset(); frames.Start();
@@ -199,7 +210,7 @@ namespace MacDock
             {
                 if (open == this) open = null;
                 Drop();
-                live.Dispose(); frames.Dispose(); surface.Dispose(); moving.Dispose();
+                Drop(); live.Dispose(); frames.Dispose(); surface.Dispose(); moving.Dispose();
             }
             base.Dispose(disposing);
         }

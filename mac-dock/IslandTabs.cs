@@ -216,7 +216,8 @@ namespace MacDock
             {
                 using (var br = new SolidBrush(A(fill, alpha))) g.FillPath(br, path);
                 using (var shine = new LinearGradientBrush(RectangleF.Inflate(r, 1, 1), A(Color.FromArgb(62, 255, 255, 255), alpha), A(Color.FromArgb(26, 255, 255, 255), alpha), 90f))
-                using (var rim = new Pen(shine, 1f)) g.DrawPath(rim, path);
+                if (!GlassRim.Around(g, r, radius, alpha / 255f * GlassRim.Soft))
+                    using (var rim = new Pen(shine, 1f)) g.DrawPath(rim, path);
             }
         }
 
@@ -426,7 +427,7 @@ namespace MacDock
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (GraphicsPath shape = Continuous(pill, 34f))
-                using (var rim = new Pen(Color.FromArgb(38, 255, 255, 255), 1f)) { g.FillPath(Brushes.Black, shape); g.DrawPath(rim, shape); }
+                g.FillPath(Brushes.Black, shape);
                 Typography.Prepare(g);
                 DrawTabPill(g, pill, top - TabH, pos, 255, false);
             }

@@ -206,6 +206,10 @@ impl Img {
         img.small = small;
         Some(img)
     }
+    /// (width, height, premultiplied BGRA) of the full-resolution image.
+    pub fn pixels(&self) -> (i32, i32, &[u8]) {
+        (self.w, self.h, &self._buf)
+    }
     fn pick(&self, drawn: f32) -> &Img {
         match &self.small {
             Some(s) if drawn <= s.w.max(s.h) as f32 * 1.12 => s,
@@ -724,6 +728,21 @@ impl Gfx {
             GdipSetInterpolationMode(self.g, InterpolationModeNearestNeighbor);
             GdipDrawImageRectRectI(self.g, img.bmp as *mut GpImage, x, y, img.w, img.h, 0, 0, img.w, img.h, UnitPixel, std::ptr::null_mut(), 0, std::ptr::null_mut());
             GdipSetInterpolationMode(self.g, mode);
+        }
+    }
+    /// Raw pixel copy of another layer at (dx, dy) (replaces the pixels, no blending): cheap page compositing.
+    pub fn copy_from(&mut self, src: &Gfx, dx: i32, dy: i32) {
+        unsafe {
+            GdipFlush(self.g, FlushIntentionSync);
+            GdipFlush(src.g, FlushIntentionSync);
+            let _ = BitBlt(self.dc, dx, dy, src.w, src.h, Some(src.dc), 0, 0, SRCCOPY);
+        }
+    }
+    /// Change only the constant opacity of a layered window already presented (no pixel upload).
+    pub fn present_alpha(hwnd: HWND, alpha: u8) {
+        unsafe {
+            let bf = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: 1 };
+            let _ = UpdateLayeredWindow(hwnd, None, None, None, None, None, COLORREF(0), Some(&bf), ULW_ALPHA);
         }
     }
     pub fn set_fast(&mut self, fast: bool) {

@@ -1,7 +1,8 @@
 // Siri's optional on-device model: an open-source GGUF model run by llama.cpp's server, both downloaded only when
 // the owner presses Download (pinned address and SHA-256). The server listens on 127.0.0.1 only, runs as its own
 // process (so it cannot take the dock down), ends with the dock and after five idle minutes. Nothing typed or said
-// leaves this PC. Files: %LOCALAPPDATA%\MacDock\ai. Setting (dock.txt): siri-model.
+// leaves this PC. Files: %LOCALAPPDATA%\MacDockModels, outside the install folder so updates, reinstalls and
+// uninstalling leave them; only the Delete and Cancel buttons here remove them. Setting (dock.txt): siri-model.
 
 using System;
 using System.Collections.Generic;
@@ -48,7 +49,29 @@ namespace MacDock
         const string RuntimeSha = "46021d98ce4912079b9aadae88ab24b4980dda3df40d07797e0dc7c9818462c2";
         public const long RuntimeSize = 25416071L;
 
-        public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacDock", "ai"); } }
+        static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        public static string Dir { get { return Path.Combine(Local, "MacDockModels"); } }
+        public static string PartOf(SiriModel m) { return PathOf(m) + ".part"; }
+
+        // Earlier builds kept the files inside the install folder: they are moved out once, never overwriting anything.
+        static SiriModels()
+        {
+            try
+            {
+                string old = Path.Combine(Local, "MacDock", "ai");
+                if (!Directory.Exists(old)) return;
+                Directory.CreateDirectory(Dir);
+                foreach (string from in Directory.GetFileSystemEntries(old))
+                {
+                    string to = Path.Combine(Dir, Path.GetFileName(from));
+                    if (File.Exists(to) || Directory.Exists(to)) continue;
+                    try { if (Directory.Exists(from)) Directory.Move(from, to); else File.Move(from, to); Program.Log("Siri model files moved: " + Path.GetFileName(from)); }
+                    catch (Exception e) { Program.Log("Siri model move " + Path.GetFileName(from) + ": " + e.Message); }
+                }
+                if (Directory.GetFileSystemEntries(old).Length == 0) Directory.Delete(old);
+            }
+            catch (Exception e) { Program.Log("Siri model move: " + e.Message); }
+        }
         static string RuntimeDir { get { return Path.Combine(Dir, "llama-b12847"); } }
         public static string PathOf(SiriModel m) { return Path.Combine(Dir, m.File); }
         public static bool Installed(SiriModel m) { return File.Exists(PathOf(m)); }
@@ -89,21 +112,21 @@ namespace MacDock
             Downloading = m; cancel = false; Message = ""; Done = 0; Total = m.Size;
             var t = new Thread(() =>
             {
-                string zip = Path.Combine(Dir, "runtime.zip.part"), part = PathOf(m) + ".part";
+                string zip = Path.Combine(Dir, "runtime.zip.part"), part = PartOf(m);
                 try
                 {
                     Directory.CreateDirectory(Dir);
-                    long need = m.Size + (Server == null ? RuntimeSize * 6 : 0) + (1L << 30);
+                    long need = m.Size - (File.Exists(part) ? new FileInfo(part).Length : 0) + (Server == null ? RuntimeSize * 6 : 0) + (1L << 30);
                     if (new DriveInfo(Path.GetPathRoot(Dir)).AvailableFreeSpace < need) { Message = "Not enough disk space. " + Gb(need) + " must be free."; return; }
                     if (Server == null)
                     {
                         Total = RuntimeSize; Done = 0;
-                        Fetch(RuntimeUrl, zip, RuntimeSha);
+                        Fetch(RuntimeUrl, zip, RuntimeSha, RuntimeSize);
                         Unpack(zip, RuntimeDir);
                         File.Delete(zip);
                     }
                     Total = m.Size; Done = 0;
-                    Fetch(m.Url, part, m.Sha);
+                    Fetch(m.Url, part, m.Sha, m.Size);
                     File.Delete(PathOf(m));
                     File.Move(part, PathOf(m));
                     SetCfg.Set("siri-model", m.Id, false);
@@ -112,11 +135,12 @@ namespace MacDock
                 catch (Exception e)
                 {
                     if (!cancel) Program.Log("Siri model download: " + e.Message);
-                    Message = cancel ? "Download cancelled." : "Download failed: " + e.Message;
+                    Message = cancel ? "Download cancelled." : "Download stopped: " + e.Message + " Press Resume to continue.";
                 }
                 finally
                 {
-                    try { File.Delete(zip); File.Delete(part); } catch { }
+                    // what has arrived is kept for Resume; only Cancel throws it away
+                    if (cancel) try { File.Delete(zip); File.Delete(part); } catch { }
                     current = null; Downloading = null;
                 }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
@@ -129,8 +153,9 @@ namespace MacDock
             return u.Scheme == "https" && (h == "github.com" || h == "huggingface.co" || h.EndsWith(".githubusercontent.com") || h.EndsWith(".huggingface.co") || h.EndsWith(".hf.co"));
         }
 
-        // Streams to a file, following redirects only between the two publishers' hosts, and checks the hash.
-        static void Fetch(string url, string file, string sha)
+        // Streams to a file, following redirects only between the two publishers' hosts, and checks the hash. A file left
+        // half done (the dock restarted, the network dropped) is continued from where it ends.
+        static void Fetch(string url, string file, string sha, long size)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var uri = new Uri(url);
@@ -138,20 +163,32 @@ namespace MacDock
             {
                 if (cancel) throw new OperationCanceledException();
                 if (!TrustedHost(uri)) throw new IOException("Unexpected download address " + uri.Host);
+                long have = File.Exists(file) ? new FileInfo(file).Length : 0;
+                if (have >= size) { if (HashOf(file) == sha) return; File.Delete(file); have = 0; }
                 var q = current = (HttpWebRequest)WebRequest.Create(uri);
                 q.UserAgent = "MacDock"; q.AllowAutoRedirect = false; q.Timeout = 30000; q.ReadWriteTimeout = 60000;
+                if (have > 0) q.AddRange(have);
                 using (var res = (HttpWebResponse)q.GetResponse())
                 {
                     int code = (int)res.StatusCode;
                     if (code >= 300 && code < 400) { uri = new Uri(uri, res.Headers["Location"]); continue; }
-                    if (code != 200) throw new IOException("Server returned " + code);
+                    if (code != 200 && !(code == 206 && have > 0)) throw new IOException("Server returned " + code);
+                    bool resume = code == 206; // 200: the server sends it all again
                     using (var hash = SHA256.Create())
                     {
+                        var buffer = new byte[1 << 20];
+                        int n;
+                        if (resume)
+                            using (var kept = File.OpenRead(file))
+                                while ((n = kept.Read(buffer, 0, buffer.Length)) > 0)
+                                {
+                                    if (cancel) { q.Abort(); throw new OperationCanceledException(); }
+                                    hash.TransformBlock(buffer, 0, n, null, 0);
+                                    Interlocked.Add(ref Done, n);
+                                }
                         using (Stream from = res.GetResponseStream())
-                        using (var to = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
+                        using (var to = new FileStream(file, resume ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
                         {
-                            var buffer = new byte[1 << 20];
-                            int n;
                             while ((n = from.Read(buffer, 0, buffer.Length)) > 0)
                             {
                                 if (cancel) { q.Abort(); throw new OperationCanceledException(); }
@@ -161,13 +198,22 @@ namespace MacDock
                             }
                         }
                         hash.TransformFinalBlock(new byte[0], 0, 0);
-                        string got = BitConverter.ToString(hash.Hash).Replace("-", "").ToLowerInvariant();
-                        if (got != sha) throw new IOException("The file did not match its checksum and was deleted.");
-                        return;
+                        if (Hex(hash.Hash) == sha) return;
+                        if (new FileInfo(file).Length < size) throw new IOException("The connection closed early.");
+                        File.Delete(file); // complete but wrong: useless
+                        throw new IOException("The file did not match its checksum and was removed.");
                     }
                 }
             }
             throw new IOException("Too many redirects.");
+        }
+
+        static string Hex(byte[] hash) { return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant(); }
+
+        static string HashOf(string file)
+        {
+            using (var hash = SHA256.Create())
+            using (var from = File.OpenRead(file)) return Hex(hash.ComputeHash(from));
         }
 
         static void Unpack(string zip, string to)
@@ -193,7 +239,10 @@ namespace MacDock
             try
             {
                 File.Delete(PathOf(m));
-                if (Active == null && Directory.Exists(RuntimeDir)) Directory.Delete(RuntimeDir, true);
+                File.Delete(PartOf(m));
+                Program.Log("Siri model deleted from Settings: " + m.File);
+                // the runtime goes only with the last model, and never while another is coming
+                if (Active == null && Downloading == null && !All.Any(x => File.Exists(PartOf(x))) && Directory.Exists(RuntimeDir)) Directory.Delete(RuntimeDir, true);
                 Message = m.Name + " was deleted.";
             }
             catch (Exception e) { Program.Log("Siri model delete: " + e.Message); Message = "Could not delete it: " + e.Message; }
@@ -302,17 +351,18 @@ namespace MacDock
                 l.Start(); port = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop();
                 key = Guid.NewGuid().ToString("N");
                 string exe = SiriModels.Server;
-                var start = new ProcessStartInfo(exe, "-m \"" + SiriModels.PathOf(m) + "\" --host 127.0.0.1 --port " + port + " -c 4096 --offline")
-                { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe) };
-                start.EnvironmentVariables["LLAMA_API_KEY"] = key; // not on the command line, where other programs can read it
-                server = Process.Start(start);
+                // The server runs in its own minimised window, never hidden. The key goes in the environment, not on the command line.
+                Environment.SetEnvironmentVariable("LLAMA_API_KEY", key);
+                try { server = Program.StartMinimized(exe, "-m \"" + SiriModels.PathOf(m) + "\" --host 127.0.0.1 --port " + port + " -c 4096 --offline"); }
+                finally { Environment.SetEnvironmentVariable("LLAMA_API_KEY", null); }
+                if (server == null) return "The on-device model could not start.";
                 running = m.Id;
                 Tie(server);
                 try { server.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 if (idle == null) idle = new System.Threading.Timer(_ => { if (busy == 0 && server != null && (DateTime.UtcNow - used).TotalMinutes >= 5) Stop(); }, null, 60000, 60000);
                 for (DateTime until = DateTime.UtcNow.AddMinutes(3); DateTime.UtcNow < until && !stopped(); Thread.Sleep(300))
                 {
-                    if (server.HasExited) { Program.Log("Siri model: server exited with " + server.ExitCode); Kill(); return "The on-device model could not start."; }
+                    if (server.HasExited) { Program.Log("Siri model: server exited"); Kill(); return "The on-device model could not start."; }
                     try { var q = Local("/health"); q.Timeout = 2000; using (q.GetResponse()) return null; }
                     catch (WebException) { } // still loading
                 }
@@ -363,7 +413,7 @@ namespace MacDock
             Head("Siri");
             SetCard c = NewCard();
             Toggle(c, "Siri", SetCfg.GetBool("island-siri", true), v => SetCfg.SetBool("island-siri", v));
-            Note("Everything stays on this PC. What you type or say to Siri is never sent anywhere: commands and speech recognition run locally, and so does the optional model below. Weather answers use only the forecast the weather widget already saved.");
+            Note("Nothing you type or say to Siri leaves this PC.");
             SetCard talk = NewCard();
             Toggle(talk, "Continue conversations", SiriTalk.On, v => { SetCfg.SetBool("siri-continue", v); if (!v) SiriTalk.Clear(); BuildPage("island-siri"); });
             if (SiriTalk.On)
@@ -373,13 +423,13 @@ namespace MacDock
                     SetCfg.Set("siri-idle-min", SiriTalk.IdleChoices[(at + 1) % SiriTalk.IdleChoices.Length].ToString(), false);
                     BuildPage("island-siri");
                 });
-            Note("Follow-ups such as \"what about tomorrow?\" use the last few turns. They are kept in memory only, never saved to disk, and forgotten after the idle time or with New conversation.");
+            Note("Follow-ups are kept in memory only, never saved.");
             Head("Keyboard shortcut");
             SetCard keys = NewCard();
             HotkeyRow(keys, "Siri", "hotkey-island-siri", IslandForm.DefaultSiriKey);
             string combo = SetCfg.Get("hotkey-island-siri") ?? IslandForm.DefaultSiriKey;
             bool taken = IslandForm.SiriKeyTaken;
-            Note(taken ? "\u26A0 " + combo + " is already used by Windows or another app, so it does not open Siri. Click the shortcut and press a different one." : "Press " + combo + " to open Siri, and again to close it.");
+            Note(taken ? "\u26A0 " + combo + " is taken by another app. Pick a different one." : "Press " + combo + " to open Siri, and again to close it.");
             // the island takes up a new shortcut within a second: show the result
             var watch = new System.Windows.Forms.Timer { Interval = 700 };
             watch.Tick += (s, e) =>
@@ -407,13 +457,24 @@ namespace MacDock
                 {
                     if (active == m) Info(card, "In use", "Installed");
                     else Link(card, "Use this model", "Installed", () => { SiriEngine.Stop(); SetCfg.Set("siri-model", m.Id, false); BuildPage("island-siri"); });
-                    Link(card, "Delete from this PC", null, () => { SiriModels.Delete(m); BuildPage("island-siri"); });
+                    Link(card, "Delete from this PC", null, () =>
+                    {
+                        if (MessageBox.Show(this, "Delete " + m.Name + " (" + SiriModels.Gb(m.Size) + ") from this PC?\n\nGetting it back means downloading it again.", "MacDock", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                        SiriModels.Delete(m); BuildPage("island-siri");
+                    });
+                }
+                else if (File.Exists(SiriModels.PartOf(m)) && SiriModels.Downloading == null)
+                {
+                    long saved = new FileInfo(SiriModels.PartOf(m)).Length;
+                    Link(card, "Resume download", (saved * 100 / m.Size) + "% saved", () => { SiriModels.Download(m); BuildPage("island-siri"); });
+                    Link(card, "Delete partial download", null, () => { SiriModels.Delete(m); BuildPage("island-siri"); });
                 }
                 else if (SiriModels.Downloading == null)
                     Link(card, "Download", null, () => { SiriModels.Download(m); BuildPage("island-siri"); });
             }
             if (SiriModels.Message.Length > 0) Note(SiriModels.Message);
-            Note("Open-source models (Apache 2.0) run by llama.cpp (MIT). Download fetches them from huggingface.co and github.com, with a checksum check; the first download also gets the " + SiriModels.RuntimeSize / 1000000 + " MB runtime. Nothing is downloaded or run until you press it. Answers can take a while on the processor, and can be wrong.");
+            Note("Downloaded models stay until you delete them here.");
+            Note("Downloads from huggingface.co and github.com only on request.");
             if (rows.Count == 0) return;
             SiriModel watched = SiriModels.Downloading;
             var t = new System.Windows.Forms.Timer { Interval = 500 };

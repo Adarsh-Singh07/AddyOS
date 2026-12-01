@@ -125,9 +125,13 @@ namespace MacDock
             if (open != null && !open.IsDisposed) open.Close();
             open = new IslandSheet(make(), startW, startH, idleW, idleH, scale);
             IntPtr created = open.Handle;
+            if (open.deskFrom != null) DeskGlide.Hold(open, true); // drawn in full, off screen, while the motion runs
             open.view.Opened();
+            var month = open.deskFrom == null ? null : open.view as CalendarView;
+            if (month != null) month.LoadEventsNow(); // nothing arrives while the motion runs
             open.Redraw(); // a layered window shows what was last presented: draw before it appears
             open.Show();
+            if (open.deskFrom != null) open.DeskIn();
             if (!TestMode) open.TakeFocus();
             return open;
         }
@@ -240,7 +244,7 @@ namespace MacDock
 
         public readonly float Ds;
         public Size IdleSize { get { return new Size(idleW, idleH); } }
-        readonly float us = IslandCfg.Scale;
+        readonly float us = DeskHome.IsEmpty ? IslandCfg.Scale : IslandCfg.Scale * Dpi.Of(DeskHome) / Dpi.Of(TopBar.BarScreen());
         SheetView view;
         readonly int idleW, idleH, backW, backH, canvasW, canvasH;
         readonly double targetW, targetH;
@@ -283,10 +287,12 @@ namespace MacDock
         public void Slider(Graphics g, RectangleF r, float value, Color color, int a, Action<float> set)
         {
             Round(g, r, r.Height / 2, A(Color.FromArgb(50, 255, 255, 255), a));
+            if (set != null) color = White(a); // a slider is white; a progress bar keeps its colour
             float w = r.Width * Math.Max(0, Math.Min(1, value));
             if (w >= r.Height) Round(g, new RectangleF(r.Left, r.Top, w, r.Height), r.Height / 2, color);
             if (set == null) return;
-            Dot(g, color, r.Left + Math.Max(r.Height, w) - r.Height / 2, r.Top + r.Height / 2, r.Height * 2);
+            bool held = (Control.MouseButtons & MouseButtons.Left) != 0 && RectangleF.Inflate(r, 6, 10 * Ds).Contains(Pointer);
+            if (a >= 128) SliderKnob.Draw(g, r, value, held, r.Height / 6f, color, A(Color.FromArgb(50, 255, 255, 255), a), "view" + (int)r.Left + "," + (int)r.Top, Changed);
             AddHit(Rectangle.Round(RectangleF.Inflate(r, 6, 10 * Ds)), () => { set(Math.Max(0, Math.Min(1, (Pointer.X - r.Left) / r.Width))); Changed(); });
         }
 
@@ -297,7 +303,7 @@ namespace MacDock
         {
             this.view = view; view.Attach(this);
             this.idleW = idleW; this.idleH = idleH; backW = startW; backH = startH; Ds = scale;
-            Rectangle screen = TopBar.BarScreen().Bounds;
+            Rectangle screen = DeskHome.IsEmpty ? TopBar.BarScreen().Bounds : Screen.FromRectangle(DeskHome).Bounds;
             targetW = ExpandedW * Ds;
             targetH = Math.Min(ExpandedH * Ds, screen.Height / us - 40);
             canvasW = (int)Math.Max(targetW, startW) + 40; canvasH = (int)Math.Max(targetH, startH) + 24;
@@ -316,9 +322,19 @@ namespace MacDock
                 int tall = (int)Math.Ceiling((targetH + 8) * us), wide = (int)Math.Ceiling(targetW * us), side = (winW - wide) / 2;
                 int x = Math.Max(area.Left + 8 - side, Math.Min(area.Right - 8 - side - wide, DeskHome.Left + DeskHome.Width / 2 - winW / 2));
                 int y = Math.Max(area.Top + (int)(30 * us), Math.Min(area.Bottom - (int)(80 * us) - tall, DeskHome.Top - (int)(4 * us)));
+                desk = true;
+                deskFrom = DeskFrom;
+                if (deskFrom != null)
+                {
+                    // grows from the widget: same corner rule as MacDock's own large views; nothing shows until the motion is up
+                    Point at = DeskGlide.Anchor(DeskHome, DeskExpand.Free(Screen.FromRectangle(DeskHome)), wide, (int)Math.Ceiling(targetH * us));
+                    x = at.X - side; y = at.Y - (int)Math.Round(4 * us);
+                    veiled = true;
+                    FormClosed += (s, e) => DeskGone();
+                }
                 Bounds = new Rectangle(x, y, winW, winH);
             }
-            sw = new Spring(startW); sh = new Spring(Math.Min(startH, canvasH - 12));
+            sw = new Spring(deskFrom != null ? targetW : startW); sh = new Spring(deskFrom != null ? targetH : Math.Min(startH, canvasH - 12));
             timer.Tick += (s, e) => Step();
             timer.Start();
         }
@@ -408,6 +424,13 @@ namespace MacDock
             if (closing) return;
             StopMotion();
             closing = true; toStack = backToStack;
+            // back into the widget it came from, with the picture taken before the view lets go of its content
+            if (DeskMove(true, () => { handedBack = true; Action run = then; Close(); if (run != null) run(); }))
+            {
+                timer.Stop(); if (frames != null) frames.Sleep();
+                view.Closed();
+                return;
+            }
             view.Closed();
             timer.Interval = 15; timer.Start();
         }
@@ -486,16 +509,33 @@ namespace MacDock
         {
             base.OnMouseWheel(e);
             if (closing) return;
-            if (WheelLevels.On)
+            // a list being scrolled keeps scrolling when a slider passes under the pointer
+            double now = watch.Elapsed.TotalSeconds;
+            if (WheelLevels.On && now - scrolledAt > 0.4)
                 foreach (var w in wheels)
                     if (w.Item1.Contains(Pointer)) { w.Item4((float)WheelLevels.Next(w.Item2, w.Item3, e.Delta)); Changed(); return; }
             if (view.Wheel(e.Delta, Pointer)){ Changed(); return; }
-            scrollTo = Math.Max(0, Math.Min(scrollMax, scrollTo - e.Delta / 120.0 * 48 * Ds));
-            Changed();
+            double to = Math.Max(0, Math.Min(scrollMax, scrollTo - e.Delta / 120.0 * 48 * Ds));
+            if (to == scrollTo && scroll.IsSettled(scrollTo, 0.3)) return; // nothing to scroll, or already at the end
+            scrollTo = to; scrolledAt = now;
+            Glide();
+        }
+
+        double scrolledAt = -1;
+
+        // Scrolling is drawn once per display refresh, however fast the wheel messages arrive. Redrawing inside each
+        // message kept the timer from firing, so the list froze until the wheel stopped.
+        void Glide()
+        {
+            if (motion != null) { Redraw(); return; }
+            if (frames == null) frames = new VsyncDriver(this, Step);
+            if (frames.Active) return;
+            timer.Stop(); lastT = watch.Elapsed.TotalSeconds - 0.008; wasMoving = true; // the first frame starts gently
+            frames.Wake();
         }
 
         // Scrolling for the view's list: draw offset by Scroll, then report how far it can go.
-        public float Scroll { get { return (float)Math.Round(scroll.Value); } }
+        public float Scroll { get { return (float)(Math.Round(scroll.Value * us) / us); } } // whole screen pixels
         public void ScrollLimit(float max) { scrollMax = Math.Max(0, max); if (scrollTo > scrollMax) scrollTo = scrollMax; }
         public void ScrollTop() { scrollTo = 0; scroll.Snap(0); }
         public void ScrollTo(float y) { scrollTo = Math.Max(0, Math.Min(scrollMax, y)); scroll.Snap(scrollTo); }
@@ -522,7 +562,7 @@ namespace MacDock
         {
             if (!IsHandleCreated || IsDisposed) return;
             if (motion != null) { motion.Retarget(); mover.Wake(); return; } // the frame thread owns the surface
-            if (BeginMotion()) return;
+            if (!veiled && BeginMotion()) return;
             if (surface == null) surface = IslandCfg.NewSurface(Width, Height);
             drawnAt = watch.Elapsed.TotalSeconds;
             try
@@ -532,6 +572,7 @@ namespace MacDock
             catch (Exception ex) { if (fault == null) Program.Log("Island card view " + view.Title + ": " + ex); fault = ex.GetType().Name; }
             float gw = (float)sw.Value, gh = (float)sh.Value;
             if (view.Free) view.Glass(this, surface, us);
+            else if (desk) { surface.GlassBase = 0; LiveBlur.Set(this, new GlassShape(new RectangleF((canvasW - (float)targetW) / 2f * us, 4 * us, (float)targetW * us, (float)targetH * us), DeskArt.PanelRadius * us)); }
             else IslandGlass.Apply(this, surface, new RectangleF((canvasW - gw) / 2f, 4, gw, gh), Math.Min(gh / 2f, 32f), closing ? 0 : (gh - 120 * Ds) / (targetH - 120 * Ds), us);
             surface.Present(Handle, Left, Top);
         }
@@ -551,25 +592,31 @@ namespace MacDock
             float w = (float)sw.Value, h = (float)sh.Value;
             var pill = new RectangleF((canvasW - w) / 2f, 4, w, h);
             float radius = Math.Min(pill.Height / 2f, 32f);
+            if (desk)
+            {
+                // a desktop widget's view is made of the widget's own glass, from the first frame to the last
+                // a view's own background (the weather sky) fills the whole shape, so no glass shows round its edge
+                using (var path = Layered.RoundedRect(pill, radius)) { DeskArt.Glass(g, path, pill, false, true); view.Backdrop(g, path, pill, 255); }
+                DeskArt.Rim(g, pill, radius);
+            }
+            else
             {
                 using (var shadow = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
                 using (var sp = Layered.RoundedRect(new RectangleF(pill.X - 4, pill.Y - 1, pill.Width + 8, pill.Height + 7), radius + 4))
                     g.FillPath(shadow, sp);
                 using (var path = Layered.RoundedRect(pill, radius))
                 using (var fill = new SolidBrush(Color.Black))
-                using (var rim = new Pen(Color.FromArgb(38, 255, 255, 255), 1f))
                 {
                     g.FillPath(fill, path);
-                    g.DrawPath(rim, path);
                 }
             }
-            double openness = closing ? 0 : Math.Max(0, Math.Min(1, (h - 120 * Ds) / (targetH - 120 * Ds)));
+            double openness = closing && !desk ? 0 : Math.Max(0, Math.Min(1, (h - 120 * Ds) / (targetH - 120 * Ds)));
             if (openness <= 0.05) return;
             g.SetClip(RectangleF.Inflate(pill, -1, -1));
             int a = (int)(255 * openness * openness);
             var full = new RectangleF((float)Math.Round((canvasW - targetW) / 2), 4, (float)targetW, (float)targetH);
             var body = new RectangleF(full.Left, full.Top + 52 * Ds, full.Width, full.Height - 52 * Ds);
-            using (var shape = Layered.RoundedRect(pill, radius)) view.Backdrop(g, shape, pill, a);
+            if (!desk) using (var shape = Layered.RoundedRect(pill, radius)) view.Backdrop(g, shape, pill, a);
             Header(g, full, a);
             if (stillOnly) view.DrawStill(g, body, a); else view.Draw(g, body, a);
         }

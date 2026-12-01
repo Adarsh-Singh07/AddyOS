@@ -226,6 +226,13 @@ namespace MacDock
             return true;
         }
 
+        // An app was just uninstalled: leave it out now and read the list again at the next Refresh.
+        public static void Forget(string id)
+        {
+            lock (Names) { Apps.RemoveAll(a => a.Value == id); Names.Remove(id); }
+            startMenuChanged = true;
+        }
+
         static void Apply(List<KeyValuePair<string, string>> list)
         {
             lock (Names)

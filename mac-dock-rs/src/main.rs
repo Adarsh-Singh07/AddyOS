@@ -6,9 +6,19 @@ mod account;
 mod capture;
 mod clamp;
 mod clock;
+mod compglass;
 mod config;
 mod control;
 mod dock;
+mod ext;
+mod sec {
+    pub mod cards;
+    pub mod capture;
+    pub mod dock;
+    pub mod media;
+    pub mod shell;
+    pub mod stack;
+}
 mod fan;
 mod folderpop;
 mod genie;
@@ -24,6 +34,7 @@ mod netinfo;
 mod notify;
 mod panel;
 mod preview;
+mod privacy;
 mod settings;
 mod snap;
 mod spotlight;
@@ -35,6 +46,7 @@ mod tray;
 mod touchpad;
 mod util;
 mod win;
+mod wmi;
 
 use config::Config;
 use icons::Icons;
@@ -181,7 +193,7 @@ pub unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
         ID_TOUR => tour::proc(h, m, wp, lp),
         ID_PANEL => panel::proc(h, m, wp, lp),
         ID_LSPICK => localsend::proc(h, m, wp, lp),
-        _ => DefWindowProcW(h, m, wp, lp),
+        _ => ext::proc(h, m, wp, lp, id).unwrap_or_else(|| DefWindowProcW(h, m, wp, lp)),
     }));
     match r {
         Ok(v) => v,
@@ -364,6 +376,9 @@ unsafe fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         tray::scan(h.0 as isize, a.scale);
                     }
                     status::start_weather();
+                    privacy::start();
+                    a.dock.enable_gpu();
+                    ext::start();
                     if !a.test {
                         a.tour.show_if_first_run();
                     }
@@ -692,8 +707,8 @@ fn beat() {
     BEAT.store(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }, std::sync::atomic::Ordering::Relaxed);
 }
 fn relaunch() {
-    use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("schtasks").args(["/run", "/tn", "MacDockGuard"]).creation_flags(0x08000000).spawn();
+    // Task Scheduler COM API, not a hidden schtasks.exe (Defender-friendly, same as C# TaskGuard.cs).
+    std::thread::spawn(|| { crate::sys::run_guard_task(); }).join().ok();
 }
 unsafe extern "system" fn crash_filter(_p: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
     log("CRASH: unhandled exception, relaunching through MacDockGuard");

@@ -352,10 +352,8 @@ namespace MacDock
                     g.FillPath(shadow, sp);
                 using (var path = Layered.RoundedRect(pill, radius))
                 using (var fill = new SolidBrush(Color.Black))
-                using (var rim = new Pen(Color.FromArgb(38, 255, 255, 255), 1f))
                 {
                     g.FillPath(fill, path);
-                    g.DrawPath(rim, path);
                 }
                 double open = closing ? 0 : Math.Max(0, Math.Min(1, (w - 120 * Ds) / (targetW - 120 * Ds)));
                 if (open > 0.05)

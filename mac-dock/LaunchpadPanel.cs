@@ -159,6 +159,7 @@ namespace MacDock
         void DrawRim(Graphics g)
         {
             Rectangle pn = PanelRect;
+            if (GlassRim.Around(g, pn, panelStyle ? PanelRadius : 28, 1f, panelStyle ? Px(1000) / 1000f : 1f)) return;
             if (!panelStyle)
             {
                 using (GraphicsPath rp = Layered.RoundedRect(pn, 28))
@@ -336,7 +337,7 @@ namespace MacDock
         static readonly Dictionary<string, string> guessed = new Dictionary<string, string>(StringComparer.Ordinal);
         static bool loaded;
 
-        static string FilePath { get { return System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "launchpad-categories.txt"); } }
+        static string FilePath { get { return AppPaths.Setting("launchpad-categories.txt"); } }
 
         static void Load()
         {

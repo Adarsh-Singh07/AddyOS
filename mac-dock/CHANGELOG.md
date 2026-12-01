@@ -1,13 +1,28 @@
-﻿# Changelog
+# Changelog
 
 ## Unreleased
+### Fixed
+- A pinned folder no longer turns into a tinted MacDock logo when Windows can't deliver its icon (busy or missing drive): the Dock draws a folder and keeps retrying until the real icon is back.
+- **Uninstall in Launchpad** now handles every kind of app: registered programs, Windows Installer (MSI) products, Store apps (removed directly), portable apps (folder to the Recycle Bin after confirming), leftover web-link or help shortcuts, and broken uninstall entries. It asks for administrator rights only when needed, offers Retry or Windows Settings on failure, and never takes a browser or other program with a shortcut that only opens it.
+- Dock magnification, bounce and hide, and the other animations, now run at the same speed on every monitor, whatever its refresh rate.
+- The Dock no longer jumps for a moment when it gets wider or narrower, such as when a window is minimized into it.
+- Minimized windows in the Dock show a picture of the window instead of only the app icon, including windows that were never in front and after the Dock restarts or updates.
+- Window previews no longer flash black rectangles before the windows appear; they fade in with the card.
 ### Added
+- **Launchpad hover animation**: icons grow gently and smoothly under the pointer and dip when pressed, like macOS (Settings > Launchpad > Hover animation).
+- **Hide folders in Launchpad**: right-click a folder and choose Hide Folder (unhide it in Settings > Launchpad), or switch off "Show folders in Launchpad" to show their apps on their own. Hidden apps can still be searched for.
+- **Hide the status bar**: Settings > Menu Bar > Status bar can switch the bar off, or auto-hide it (it slides back when the pointer rests on the top screen edge, also over fullscreen apps). Windows get the space back.
 - **Touchpad gestures** (Settings > Touchpad Gestures, off by default): 3 or 4 fingers up for Mission Control, down for App Expose, left or right to switch desktops; pinch for Launchpad, spread for the desktop; two fingers from the right edge for notifications or Control Center; optional three-finger drag. Overview and Launchpad follow the fingers. Not yet verified on a physical touchpad.
+- **Swipe between apps**: a four-finger (or three-finger) swipe left or right slides to the neighbouring app, following the fingers, with its own natural direction switch.
+- Fixed: four-finger app swipes that sometimes did nothing (end of the row, only minimized apps left, a finger briefly lifting, short swipes, Mission Control open).
+- Fixed: the app swipe no longer flashes the previous app while the new one comes forward.
+- Fixed: the menu bar and island no longer disappear while swiping between apps.
+- Fixed: no flash of the wallpaper as the app swipe or Mission Control closes.
 - **Screen Recording**: a macOS-style toolbar records the entire screen, a window or a selected area to MP4 (H.264, up to 60 fps) with system audio and microphone, timer, pointer and click options, pause, a menu bar and Dynamic Island indicator, a floating thumbnail and Trim. Options in Settings > Screenshots & Recording. Replaces the ffmpeg and Game Bar recording.
 - **Weather in the menu bar**: condition symbol and temperature; click for a forecast panel (now, hourly, 7 days, and Show Details for feels like, humidity, wind, UV, rain, air quality, sunrise and sunset). Switch in Settings > Menu bar > Icons.
 - **World clock**: clicking the time in the menu bar opens a Clock panel (analog and digital clock, cities with day/night and offset, add, remove and reorder). New Clock card and tab in the Dynamic Island. Settings > Menu bar picks what the time opens.
 - **Menu bar calendar**: clicking the date opens MacDock's own calendar (month grid, today, holidays and events). Settings > Menu bar can switch back to the Windows calendar.
-- **iPhone Share**: a QR code opens a page from this PC on any iPhone on the same Wi-Fi, to download files or send them to the PC (Downloads\iPhone). Control Center tile, an "iPhone QR" button in the LocalSend popup, and a switch in Settings > Control Center (off by default). This is not AirDrop, which Windows Wi-Fi drivers cannot do.
+- **File Share**: a QR code or short address and code opens a page from this PC in any browser on the same Wi-Fi (iPhone, Android, Mac, PC), to download files or send them to the PC (DownloadsDevice Share). Control Center tile, a "QR Share" button in the LocalSend popup, and a switch in Settings > Control Center (off by default). This is not AirDrop, which Windows Wi-Fi drivers cannot do. Dragging files onto the Dynamic Island offers a File Share drop tile.
 
 - **Control Center icon animations**: toggle icons animate on click (Wi-Fi fills in, Bluetooth pulses, the Dark Mode disc turns over, the Focus moon swings and more), tiles press in, and slider speaker waves and sun rays follow the level. Switch in Settings: "Animate Control Center icons".
 

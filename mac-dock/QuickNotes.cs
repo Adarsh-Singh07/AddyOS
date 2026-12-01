@@ -84,9 +84,9 @@ namespace MacDock
             var root = (Dictionary<string, object>)new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(json);
             var list = new List<NoteItem>();
             foreach (Dictionary<string, object> d in (object[])root["notes"])
-                list.Add(new NoteItem { Id = (string)d["id"], Text = (string)d["text"], Modified = new DateTime(Convert.ToInt64(d["modified"]), DateTimeKind.Utc), Pinned = (bool)d["pinned"] });
+                list.Add(new NoteItem { Id = (string)d["id"], Text = (string)d["text"], Modified = new DateTime(d.ContainsKey("modified") ? Convert.ToInt64(d["modified"]) : 0, DateTimeKind.Utc), Pinned = d.ContainsKey("pinned") && Convert.ToBoolean(d["pinned"]) });
             items = list;
-            current = root["current"] as string;
+            current = root.ContainsKey("current") ? root["current"] as string : null;
         }
 
         // The single note of earlier versions becomes the first note; its file stays where it is.

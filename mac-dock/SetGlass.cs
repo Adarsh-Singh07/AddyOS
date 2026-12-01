@@ -27,12 +27,22 @@ namespace MacDock
 
         void SetFade(double k) { fade = k; ApplyGlass(); }
 
+        bool zooming; // maximizing: opaque and no blur, so nothing shows through or ahead of the window
+        bool settling; // just maximized: stays opaque until the blur behind it has been composed
+        internal void ZoomDone()
+        {
+            zooming = false; settling = true; ApplyGlass();
+            var t = new System.Windows.Forms.Timer { Interval = 150 };
+            t.Tick += (s, a) => { t.Dispose(); settling = false; ApplyGlass(); };
+            t.Start();
+        }
+
         void ApplyGlass()
         {
             if (!IsHandleCreated || IsDisposed || !Visible) return;
-            double o = fade * RestOpacity;
+            double o = zooming || settling ? fade : fade * RestOpacity;
             if (Math.Abs(Opacity - o) > 0.002) Opacity = o;
-            if (!LiveBlur.On) { LiveBlur.Set(this); return; }
+            if (!LiveBlur.On || zooming) { LiveBlur.Set(this); return; }
             GRect w, f;
             if (!GetWindowRect(Handle, out w)) return;
             if (DwmGetWindowAttribute(Handle, 9, out f, 16) != 0) f = w; // the visible frame, without the resize borders

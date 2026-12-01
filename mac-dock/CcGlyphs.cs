@@ -197,6 +197,7 @@ namespace MacDock
                     p.Width = 2.1f;
                     g.DrawLine(p, -8f, -8f, 8f, 8f);
                     break;
+                case "airdrop":
                 case "localsend": // AirDrop: rings open at the bottom
                     p.Width = 1.8f;
                     Arc(g, p, 0, 0, 10.2f, 128, 284);

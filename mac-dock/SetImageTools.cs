@@ -76,7 +76,7 @@ namespace MacDock
             ImageRow(c, "Size limit", ImageChoice.SizeLimit());
             ImageRow(c, "Exact pixel size", ImageChoice.PixelSize());
             ImageRow(c, "Save results to", ImageChoice.SaveTo());
-            Note("Drag images or PDFs onto the island to get Reduce size and Convert tiles. The same tools are dock widgets under Settings > Widgets. Originals are never changed. The reducer keeps resolution and text where it can, and says so when it has to lower quality.");
+            Note("Drag images or PDFs onto the island; originals are kept.");
         }
     }
 }

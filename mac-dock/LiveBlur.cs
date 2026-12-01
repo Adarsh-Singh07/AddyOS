@@ -125,6 +125,29 @@ namespace MacDock
             p.Home = home;
         }
 
+        // For a host that changes width while on screen (the Dock): the blur window spans the whole display and only its
+        // picture moves sideways. A window move shows at once but a picture change one commit later, so moving the blur
+        // window with the host showed the glass beside it for a frame or two.
+        public static void Wide(Control host)
+        {
+            Pane p;
+            if (host == null || !host.IsHandleCreated || !panes.TryGetValue(host.Handle, out p) || p.Wide) return;
+            p.Wide = true;
+            try { p.Sync(); } catch (Exception ex) { Fail(ex); }
+        }
+
+        static readonly HashSet<IntPtr> hidden = new HashSet<IntPtr>();
+
+        // Takes a host's blur off the screen, or puts it back, in the window manager itself: it stays drawn, so it
+        // returns complete in the same picture as the call. (The host is cloaked by the caller.)
+        public static void Cloak(Control host, bool on)
+        {
+            if (host == null || host.IsDisposed || !host.IsHandleCreated) return;
+            if (on) hidden.Add(host.Handle); else hidden.Remove(host.Handle);
+            Pane p;
+            if (panes.TryGetValue(host.Handle, out p)) p.Cloak(on);
+        }
+
         // Called after every layered-window present: the blur takes the same place and fade.
         public static void Presented(IntPtr host, byte opacity)
         {
@@ -177,6 +200,8 @@ namespace MacDock
             float tScale = 1, tX, tY, tDy;
             bool shown, syncing, gone;
             public Point? Home; // see Pin
+            public bool Wide;   // see LiveBlur.Wide
+            int across;         // Wide: how far the host is from the display's left edge
             int slid;           // how far the host is from Home, applied to the visuals
 
             [MethodImpl(MethodImplOptions.NoInlining)]
@@ -199,7 +224,10 @@ namespace MacDock
                 target = t; root = r;
                 hook = new Hook(this);
                 hook.AssignHandle(host);
+                if (hidden.Contains(host)) Cloak(true);
             }
+
+            public void Cloak(bool on) { int v = on ? 1 : 0; DwmSetWindowAttribute(window.Handle, 13, ref v, 4); }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
             public void Shapes(IList<GlassShape> shapes)
@@ -234,6 +262,7 @@ namespace MacDock
                     g.CornerRadius = new Vector2(rad, rad);
                 }
                 last = now;
+                if (Wide) c.RequestCommitAsync(); // now, not when this thread next waits: the Dock's new picture is sent at once
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
@@ -244,15 +273,15 @@ namespace MacDock
                 var r = (ContainerVisual)root;
                 r.CenterPoint = new Vector3(ox, oy, 0);
                 r.Scale = new Vector3(scale, scale, 1);
-                r.Offset = new Vector3(0, dy + slid, 0);
+                r.Offset = new Vector3(across, dy + slid, 0);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            void Slide(int by)
+            void Slide(int by, int sideways)
             {
-                if (by == slid) return;
-                slid = by;
-                ((ContainerVisual)root).Offset = new Vector3(0, tDy + slid, 0);
+                if (by == slid && sideways == across) return;
+                slid = by; across = sideways;
+                ((ContainerVisual)root).Offset = new Vector3(across, tDy + slid, 0);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
@@ -277,8 +306,13 @@ namespace MacDock
                         return;
                     }
                     var at = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
-                    if (Home.HasValue && r.Left == Home.Value.X) { Slide(r.Top - Home.Value.Y); at.Y = Home.Value.Y; }
-                    else Slide(0);
+                    if (Wide)
+                    {
+                        Rectangle display = Screen.FromRectangle(at).Bounds;
+                        Slide(0, at.X - display.X); at.X = display.X; at.Width = display.Width;
+                    }
+                    else if (Home.HasValue && r.Left == Home.Value.X) { Slide(r.Top - Home.Value.Y, 0); at.Y = Home.Value.Y; }
+                    else Slide(0, 0);
                     bool below = GetWindow(host, 2) == window.Handle; // GW_HWNDNEXT
                     if (shown && below && at == placed) return;
                     // "after the host" puts it directly below, in the same (topmost or normal) layer.
@@ -294,6 +328,7 @@ namespace MacDock
                 if (gone) return;
                 gone = true;
                 panes.Remove(host);
+                hidden.Remove(host);
                 hook.ReleaseHandle();
                 try { ((IDisposable)target).Dispose(); } catch { }
                 window.DestroyHandle();
