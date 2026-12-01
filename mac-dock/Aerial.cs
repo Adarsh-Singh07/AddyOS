@@ -1,6 +1,7 @@
 // Aerial video wallpapers: a bundled list of clip addresses (aerial_catalog.txt, no video is shipped), downloads that
-// can pause and resume into <install folder>\aerial, and a first-frame picture for each finished clip. The network is
-// used only after the user presses Download or Resume.
+// can pause and resume into <install folder>\aerial, and a first-frame picture for each finished clip. Every clip is
+// linked from its own host. The network is used only after the user presses Download or Resume, and for the small
+// preview pictures of the tiles on screen while the switch is on.
 
 using System;
 using System.Collections.Generic;
@@ -23,7 +24,8 @@ namespace MacDock
 
         public sealed class Clip
         {
-            public string Url, Name, Time, Category, File;
+            public string Url, Name, Time, Category, File, Source, PreviewUrl;
+            public bool Legacy; // a 2K clip an earlier version downloaded: listed only while its file is there
             public State Now;
             public long Done, Total;
             public string Error;
@@ -68,21 +70,116 @@ namespace MacDock
                 {
                     if (clips != null) return clips;
                     var list = new List<Clip>();
-                    string[] prefixes = { "http://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/", "http://sylvan.apple.com/itunes-assets/Aerials116/v4/e6/1a/ca/" };
                     using (Stream s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("aerial_catalog.txt"))
                     using (var r = new StreamReader(s))
                         for (string line = r.ReadLine(); line != null; line = r.ReadLine())
                         {
+                            // 4K address | name | time | category | source | preview address | earlier 2K address
                             string[] p = line.Split('|');
-                            if (p.Length != 5) continue;
-                            var c = new Clip { Url = prefixes[p[0] == "2" ? 1 : 0] + p[1], Name = p[2], Time = p[3], Category = p[4], File = Path.GetFileName(p[1]) };
-                            if (WpPlace.Find(WpPlace.Clips, c.File) != null) c.Now = State.Ready;
-                            else if (WpPlace.ChosenReachable && System.IO.File.Exists(Part(c))) { c.Now = State.Paused; c.Done = new FileInfo(Part(c)).Length; }
-                            list.Add(c);
+                            if (p.Length != 7) continue;
+                            list.Add(Look(new Clip { Url = p[0], Name = p[1], Time = p[2], Category = p[3], Source = p[4], PreviewUrl = p[5], File = Path.GetFileName(new Uri(p[0]).AbsolutePath) }));
+                            if (p[6].Length == 0) continue;
+                            var old = Look(new Clip { Url = p[6], Name = p[1] + " (2K)", Time = p[2], Category = p[3], Source = p[4], PreviewUrl = p[5], File = Path.GetFileName(new Uri(p[6]).AbsolutePath), Legacy = true });
+                            if (old.Now != State.None) list.Add(old);
                         }
                     return clips = list;
                 }
             }
+        }
+
+        // Memory saver (off unless switched on in Settings): play the clip's 2K copy, which takes far less graphics memory.
+        public static bool MemorySaver { get { return SetCfg.GetBool("wallpaper-aerial-saver", false); } }
+
+        // The file to play for a chosen clip. While the 2K copy is missing it is downloaded once and the chosen file plays.
+        public static string Playable(string video)
+        {
+            if (!MemorySaver) return video;
+            try
+            {
+                string name = Path.GetFileName(video), url = null, title = null;
+                using (Stream s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("aerial_catalog.txt"))
+                using (var r = new StreamReader(s))
+                    for (string line = r.ReadLine(); line != null && url == null; line = r.ReadLine())
+                    {
+                        string[] p = line.Split('|');
+                        if (p.Length == 7 && p[6].Length > 0 && Path.GetFileName(new Uri(p[0]).AbsolutePath) == name) { url = p[6]; title = p[1]; }
+                    }
+                if (url == null) return video; // not a 4K clip with a 2K copy
+                string file = Path.GetFileName(new Uri(url).AbsolutePath), have = WpPlace.Find(WpPlace.Clips, file);
+                if (have != null) return have;
+                Clip small;
+                lock (gate)
+                {
+                    small = All.Find(c => c.File == file);
+                    if (small == null)
+                    {
+                        small = new Clip { Url = url, Name = title + " (2K)", File = file, Legacy = true, Time = "day", Category = "", Source = "", PreviewUrl = "" };
+                        Clip four = All.Find(c => c.File == name);
+                        if (four != null) { small.Time = four.Time; small.Category = four.Category; small.Source = four.Source; small.PreviewUrl = four.PreviewUrl; }
+                        clips = new List<Clip>(clips) { small }; // a new list: the Settings page may be reading the old one
+                    }
+                }
+                if (small.Now == State.None && small.Error == null) Start(small);
+            }
+            catch (Exception ex) { Program.Log(ex); }
+            return video;
+        }
+
+        static Clip Look(Clip c)
+        {
+            if (WpPlace.Find(WpPlace.Clips, c.File) != null) c.Now = State.Ready;
+            else if (WpPlace.ChosenReachable && System.IO.File.Exists(Part(c))) { c.Now = State.Paused; c.Done = new FileInfo(Part(c)).Length; }
+            return c;
+        }
+
+        // ---- preview pictures of clips that aren't downloaded: small, kept beside the dock, fetched one at a time ----
+
+        public static string Preview(Clip c) { return Path.Combine(WpPlace.DefaultRoot, "previews", "aerial-" + Path.ChangeExtension(c.File, ".jpg")); }
+
+        static readonly Queue<Clip> previews = new Queue<Clip>();
+        static readonly HashSet<string> asked = new HashSet<string>();
+        static bool loading;
+
+        public static void LoadPreview(Clip c)
+        {
+            lock (previews)
+            {
+                if (!Wanted || !asked.Add(c.File)) return;
+                previews.Enqueue(c);
+                if (loading) return;
+                loading = true;
+            }
+            Task.Run(async () =>
+            {
+                for (;;)
+                {
+                    Clip next;
+                    lock (previews) { if (previews.Count == 0) { loading = false; return; } next = previews.Dequeue(); }
+                    try
+                    {
+                        var address = new Uri(next.PreviewUrl);
+                        if (address.Scheme != "https") continue;
+                        byte[] data;
+                        using (var stop = new CancellationTokenSource(30000))
+                        using (HttpResponseMessage reply = await Client().GetAsync(address, stop.Token))
+                        {
+                            reply.EnsureSuccessStatusCode();
+                            data = await reply.Content.ReadAsByteArrayAsync();
+                        }
+                        if (data.Length > 400000) continue;
+                        // WebP: read by Windows' imaging codecs (GDI+ can't), saved as JPEG
+                        var jpeg = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 88 };
+                        using (var ms = new MemoryStream(data))
+                            jpeg.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(ms, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad));
+                        string path = Preview(next);
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        using (var file = System.IO.File.Create(path + ".tmp")) jpeg.Save(file);
+                        System.IO.File.Delete(path);
+                        System.IO.File.Move(path + ".tmp", path);
+                    }
+                    catch (Exception ex) { Program.Log("Aerial preview failed: " + next.Name + ": " + ex.Message); }
+                }
+            });
         }
 
         public static long Used
@@ -160,14 +257,26 @@ namespace MacDock
 
         static HttpClient client;
 
+        // A User-Agent is required: Amazon's video host refuses requests without one.
+        static HttpClient Client()
+        {
+            lock (gate)
+            {
+                if (client == null)
+                {
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    var made = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+                    made.DefaultRequestHeaders.UserAgent.ParseAdd("MacDock/1.0");
+                    client = made;
+                }
+                return client;
+            }
+        }
+
         // HTTPS first. Apple's video host presents a certificate for another name, so that one host alone falls back to HTTP.
         static async Task<HttpResponseMessage> Request(Clip c, long from, CancellationToken stop)
         {
-            if (client == null)
-            {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-            }
+            Client();
             Uri http = new Uri(c.Url);
             var secure = new UriBuilder(http) { Scheme = "https", Port = 443 }.Uri;
             foreach (Uri u in new[] { secure, http })

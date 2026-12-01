@@ -173,7 +173,7 @@ namespace MacDock
                         else
                         {
                             S.Round(g, pr, 8 * ds, S.Fill(a));
-                            StackSymbols.Draw(g, "photo", pr.Left + pr.Width / 2, pr.Top + pr.Height / 2 - 14 * ds, 1.6f * ds, S.Gray(a));
+                            IslandSharp.Stack(g, "photo", pr.Left + pr.Width / 2, pr.Top + pr.Height / 2 - 14 * ds, 1.6f * ds, S.Gray(a));
                             S.Say(g, "Photo", S.Row, S.Gray(a), new RectangleF(pr.Left, pr.Top + pr.Height / 2 + 10 * ds, pr.Width, 24 * ds), StringAlignment.Center);
                         }
                     }

@@ -37,7 +37,7 @@ namespace MacDock
                     bool? state = f.ctlState[i];
                     float cx = r.Left + 34 * s, cy = r.Top + r.Height / 2;
                     S.Dot(g, IslandSheet.A(state == true ? lit[i] : Color.FromArgb(46, 255, 255, 255), a), cx, cy, 40 * s);
-                    if (i == 3) f.DrawHotspotGlyph(g, cx, cy, 1.1f * s, S.White(a)); else CcGlyphs.Draw(g, glyph[i], cx, cy, 1.1f * s, S.White(a));
+                    if (i == 3) f.DrawHotspotGlyph(g, cx, cy, 1.1f * s, S.White(a)); else IslandSharp.Cc(g, glyph[i], cx, cy, 1.1f * s, S.White(a));
                     S.Say(g, label[i], S.Row, S.White(a), new RectangleF(r.Left + 62 * s, r.Top + 14 * s, r.Width - 68 * s, 22 * s));
                     S.Say(g, state == null ? "Unavailable" : state.Value ? "On" : "Off", S.Caption, S.Gray(a), new RectangleF(r.Left + 62 * s, r.Top + 38 * s, r.Width - 68 * s, 20 * s));
                     if (state != null && r.Top + r.Height / 2 > view.Top) S.AddHit(Rectangle.Round(r), () => { f.ControlsFlip(n); S.Changed(); });
@@ -72,7 +72,7 @@ namespace MacDock
                 float s = S.Ds;
                 var r = new RectangleF(left, y, w, 66 * s);
                 S.Round(g, r, 18 * s, S.Fill(a));
-                CcGlyphs.Draw(g, glyph, left + 22 * s, y + 18 * s, 0.75f * s, S.White(a));
+                IslandSharp.Cc(g, glyph, left + 22 * s, y + 18 * s, 0.75f * s, S.White(a));
                 S.Say(g, name, S.Row, S.White(a), new RectangleF(left + 40 * s, y + 7 * s, w / 2, 22 * s));
                 S.Say(g, value < 0 ? "Unavailable" : (int)Math.Round(value * 100) + "%", S.Caption, S.Gray(a), new RectangleF(left, y + 7 * s, w - 14, 22 * s), StringAlignment.Far);
                 S.Slider(g, new RectangleF(left + 16, y + 44 * s, w - 32, 8 * s), Math.Max(0, value), S.White(a), a, value < 0 ? null : set);
@@ -96,11 +96,11 @@ namespace MacDock
                 TimeSpan t = TimeSpan.FromSeconds(f.SwElapsed);
                 S.Say(g, (int)t.TotalMinutes + ":" + t.Seconds.ToString("00") + "." + t.Milliseconds / 100, S.Huge, f.swOn ? S.White(a) : S.Faint(a), new RectangleF(left, y, w, 58 * s), StringAlignment.Center);
                 y += 62 * s;
-                S.Button(g, new RectangleF(left, y, half, 30 * s), f.swRunning ? "Stop" : "Start", SysGreen, a, () => { if (!f.swOn) f.laps.Clear(); f.SwToggle(); S.Changed(); });
+                S.Button(g, new RectangleF(left, y, half, 30 * s), f.swRunning ? "Stop" : "Start", SysGreen, a, () => { if (!f.swOn) laps.Clear(); f.SwToggle(); S.Changed(); });
                 S.Button(g, new RectangleF(left + half + 10, y, half, 30 * s), f.swRunning ? "Lap" : "Reset", SysOrange, a, () =>
                 {
-                    if (f.swRunning) { f.laps.Add(f.SwElapsed); if (f.laps.Count > 99) f.laps.RemoveAt(0); }
-                    else { f.swOn = f.swRunning = false; f.swBase = 0; f.laps.Clear(); }
+                    if (f.swRunning) { laps.Add(f.SwElapsed); if (laps.Count > 99) laps.RemoveAt(0); }
+                    else f.SwReset();
                     S.Changed();
                 });
                 y += 42 * s;
@@ -110,13 +110,13 @@ namespace MacDock
                 for (int i = 0; i < mins.Length; i++)
                 {
                     int m = mins[i];
-                    S.Button(g, new RectangleF(left + i * (cw + 8), y, cw, 28 * s), "+" + m, SysOrange, a, () => { if (f.extraTimers.Count < 3) f.extraTimers.Add(new ExtraTimer { Minutes = m, End = DateTime.Now.AddMinutes(m) }); S.Changed(); });
+                    S.Button(g, new RectangleF(left + i * (cw + 8), y, cw, 28 * s), "+" + m, SysOrange, a, () => { if (extraTimers.Count < 3) extraTimers.Add(new ExtraTimer { Minutes = m, End = DateTime.Now.AddMinutes(m) }); S.Changed(); });
                 }
                 y += 36 * s;
-                foreach (ExtraTimer each in f.extraTimers.ToArray())
+                foreach (ExtraTimer each in extraTimers.ToArray())
                 {
                     ExtraTimer timer_ = each;
-                    SheetRow(S, g, new RectangleF(left, y, w, 30 * s), each.Minutes + " min timer", Clock(Math.Max(0, (each.End - DateTime.Now).TotalSeconds)) + "  ×", a, () => { f.extraTimers.Remove(timer_); S.Changed(); });
+                    SheetRow(S, g, new RectangleF(left, y, w, 30 * s), each.Minutes + " min timer", Clock(Math.Max(0, (each.End - DateTime.Now).TotalSeconds)) + "  ×", a, () => { extraTimers.Remove(timer_); S.Changed(); });
                     y += 33 * s;
                 }
                 y += 6 * s;
@@ -125,13 +125,13 @@ namespace MacDock
                 var state = g.Save();
                 g.SetClip(area, CombineMode.Intersect);
                 float at = y - S.Scroll;
-                for (int i = f.laps.Count - 1; i >= 0; i--, at += 29 * s)
+                for (int i = laps.Count - 1; i >= 0; i--, at += 29 * s)
                 {
                     if (at + 26 * s < area.Top || at > area.Bottom) continue;
-                    SheetRow(S, g, new RectangleF(left, at, w, 26 * s), "Lap " + (i + 1), (f.laps[i] - (i > 0 ? f.laps[i - 1] : 0)).ToString("0.0") + " s", a, null);
+                    SheetRow(S, g, new RectangleF(left, at, w, 26 * s), "Lap " + (i + 1), (laps[i] - (i > 0 ? laps[i - 1] : 0)).ToString("0.0") + " s", a, null);
                 }
-                if (f.laps.Count == 0) S.Say(g, "No laps yet", S.Caption, S.Faint(a), new RectangleF(left + 4, y, w, 22 * s));
-                S.ScrollLimit(f.laps.Count * 29 * s - area.Height);
+                if (laps.Count == 0) S.Say(g, "No laps yet", S.Caption, S.Faint(a), new RectangleF(left + 4, y, w, 22 * s));
+                S.ScrollLimit(laps.Count * 29 * s - area.Height);
                 g.Restore(state);
             }
         }

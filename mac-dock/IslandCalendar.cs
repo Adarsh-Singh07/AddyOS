@@ -410,7 +410,7 @@ namespace MacDock
             var card = new RectangleF(pill.Left + 12, pill.Top + y + 2, pill.Width - 24, CalRowH - 4);
             DrawCard(g, card, alpha);
             float cy = card.Top + card.Height / 2f, tx = card.Left + 38;
-            IslandGlyphs.Draw(g, "calendar", card.Left + 20, cy, 0.85f * Ds, A(Color.FromArgb(255, 105, 97), alpha));
+            IslandGlyphs.DrawSharp(g, "calendar", card.Left + 20, cy, 0.85f * Ds, A(Color.FromArgb(255, 105, 97), alpha));
             var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             CalEvent e = CalendarFeed.Next;
             if (e == null)
@@ -428,7 +428,7 @@ namespace MacDock
             hits.Add(new Hit { Rect = r, Click = () => Join(url) });
             using (var path = Layered.RoundedRect(r, r.Height / 2f))
             using (var b = new SolidBrush(A(Color.FromArgb(48, 209, 88), alpha))) g.FillPath(b, path);
-            IslandGlyphs.Draw(g, "video", r.Left + 17 * Ds, cy, 0.6f * Ds, A(Color.White, alpha));
+            IslandGlyphs.DrawSharp(g, "video", r.Left + 17 * Ds, cy, 0.6f * Ds, A(Color.White, alpha));
             g.DrawString("Join", boldFont, white, new RectangleF(r.Left + 27 * Ds, r.Top, r.Width - 29 * Ds, r.Height), fmt);
         }
 

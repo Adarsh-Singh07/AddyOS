@@ -69,6 +69,7 @@ namespace MacDock
             new CcInfo("timer", "Timer", "timer", "Clock", Tile),
             new CcInfo("calculator", "Calculator", "calculator", "Utilities", Tile),
             new CcInfo("quicknote", "Quick Note", "quicknote", "Utilities", Tile),
+            new CcInfo("settings", "System Settings", "gear", "Utilities", Tile),
         };
 
         public static readonly string[] Suggestions = { "dark", "nightlight", "mute", "lock", "cast", "battery" };

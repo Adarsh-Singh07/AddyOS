@@ -213,7 +213,7 @@ namespace MacDock
             for (int i = 0; i < toolRects.Length; i++)
             {
                 if (mode != Mode.Panel) { toolPress[i].Snap(0); toolHover[i].Snap(0); toolRects[i] = Rectangle.Empty; continue; }
-                double hover = i == at ? 1 : 0, press = i == at && Control.MouseButtons == MouseButtons.Left && !stackDragging ? 1 : 0;
+                double hover = i == at && !PressFx.On ? 1 : 0, press = i == at && !PressFx.On && Control.MouseButtons == MouseButtons.Left && !stackDragging ? 1 : 0;
                 if (toolHover[i].IsSettled(hover, 0.01)) toolHover[i].Snap(hover);
                 else { toolHover[i].Step(hover, 24, 0.9, dt); busy = true; }
                 if (toolPress[i].IsSettled(press, 0.004)) toolPress[i].Snap(press);
@@ -262,6 +262,11 @@ namespace MacDock
         }
 
         static void DrawToolGlyph(Graphics g, string name, float cx, float cy, float s, Color c)
+        {
+            IslandSharp.Run(g, cx, cy, 30 * s, c, (o, x, y, k) => DrawToolGlyphArt(o, name, x, y, s, k));
+        }
+
+        static void DrawToolGlyphArt(Graphics g, string name, float cx, float cy, float s, Color c)
         {
             if (name == "shot" || name == "rec") { CcGlyphs.Draw(g, name, cx, cy, s, c); return; }
             var st = g.Save();

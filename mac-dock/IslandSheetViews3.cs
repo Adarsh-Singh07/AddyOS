@@ -44,14 +44,14 @@ namespace MacDock
                 if (f.timerOn)
                 {
                     S.Button(g, new RectangleF(left, y, half, 32 * s), f.timerPaused ? "Resume" : "Pause", SysOrange, a, () => { f.TimerPause(); S.Changed(); });
-                    S.Button(g, new RectangleF(left + half + 10, y, half, 32 * s), "Cancel", SysRed, a, () => { f.timerOn = false; S.Changed(); });
+                    S.Button(g, new RectangleF(left + half + 10, y, half, 32 * s), "Cancel", SysRed, a, () => { f.TimerCancel(); S.Changed(); });
                 }
                 y += 52 * s;
                 S.Say(g, "STOPWATCH", S.Small, S.Gray(a), new RectangleF(left + 4, y, w, 18 * s)); y += 20 * s;
                 TimeSpan t = TimeSpan.FromSeconds(f.SwElapsed);
                 S.Say(g, (int)t.TotalMinutes + ":" + t.Seconds.ToString("00") + "." + t.Milliseconds / 100, S.Huge, f.swOn ? S.White(a) : S.Faint(a), new RectangleF(left, y, w, 60 * s), StringAlignment.Center); y += 68 * s;
                 S.Button(g, new RectangleF(left, y, half, 32 * s), !f.swOn ? "Start" : f.swRunning ? "Stop" : "Resume", SysGreen, a, () => { f.SwToggle(); S.Changed(); });
-                S.Button(g, new RectangleF(left + half + 10, y, half, 32 * s), "Reset", SysRed, a, () => { f.swOn = f.swRunning = false; f.swBase = 0; S.Changed(); });
+                S.Button(g, new RectangleF(left + half + 10, y, half, 32 * s), "Reset", SysRed, a, () => { f.SwReset(); S.Changed(); });
                 if (!IslandCfg.TimerOn) S.Say(g, "Timers are switched off in Settings > Island Widgets.", S.Caption, S.Gray(a), new RectangleF(left, p.Bottom - 30 * s, w, 20 * s), StringAlignment.Center);
             }
         }
@@ -78,10 +78,10 @@ namespace MacDock
                 // focus
                 var card = new RectangleF(left, y, w, 108 * s);
                 S.Round(g, card, 14 * s, S.Fill(a));
-                string state = !IslandCfg.PomodoroOn ? "Focus is off" : !f.PomoActive ? "Focus" : (f.pomo == PomoState.Focus ? "Focus  " : "Break  ") + Clock(f.PomoRemain) + (f.pomoPaused ? "  paused" : "");
+                string state = !IslandCfg.PomodoroOn ? "Focus is off" : !f.PomoActive ? "Focus" : (pomo == PomoState.Focus ? "Focus  " : "Break  ") + Clock(f.PomoRemain) + (pomoPaused ? "  paused" : "");
                 S.Say(g, state, S.Row, IslandSheet.A(SysPink, a), new RectangleF(left + 12, y + 6 * s, w - 24, 20 * s));
                 float bw = (w - 40) / 3, by = y + 32 * s;
-                S.Button(g, new RectangleF(left + 12, by, bw, 28 * s), !f.PomoActive ? "Start" : f.pomoPaused ? "Resume" : "Pause", SysPink, a, () => { if (f.PomoActive) f.PomoTogglePause(); else f.PomoBegin(PomoState.Focus); S.Changed(); });
+                S.Button(g, new RectangleF(left + 12, by, bw, 28 * s), !f.PomoActive ? "Start" : pomoPaused ? "Resume" : "Pause", SysPink, a, () => { if (f.PomoActive) f.PomoTogglePause(); else f.PomoBegin(PomoState.Focus); S.Changed(); });
                 S.Button(g, new RectangleF(left + 20 + bw, by, bw, 28 * s), "Skip", SysPink, a, () => { if (f.PomoActive) f.PomoSkip(); S.Changed(); });
                 S.Button(g, new RectangleF(left + 28 + 2 * bw, by, bw, 28 * s), "Stop", SysRed, a, () => { f.PomoStop(); S.Changed(); });
                 float half = (w - 36) / 2;

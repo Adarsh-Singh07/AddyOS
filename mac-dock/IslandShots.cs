@@ -144,7 +144,7 @@ namespace MacDock
             var hit = Rectangle.Round(r);
             c.AddHit(hit, click);
             using (var path = Layered.RoundedRect(r, r.Height / 2f))
-            using (var b = new SolidBrush(c.Fade(lit ? Color.FromArgb(hit.Contains(c.Cursor) ? 255 : 220, 10, 132, 255) : Color.FromArgb(hit.Contains(c.Cursor) ? 80 : 40, 255, 255, 255))))
+            using (var b = new SolidBrush(c.Fade(lit ? Color.FromArgb(!PressFx.On && hit.Contains(c.Cursor) ? 255 : 220, 10, 132, 255) : Color.FromArgb(!PressFx.On && hit.Contains(c.Cursor) ? 80 : 40, 255, 255, 255))))
                 c.G.FillPath(b, path);
             ButtonLabel(c.G, text, nameFont, c.White, r);
         }
@@ -179,7 +179,7 @@ namespace MacDock
                 var hit = Rectangle.Round(new RectangleF(tx + i * cell, rowTop, cell - 3 * c.Scale, ch));
                 c.AddHit(hit, () => PreviewAction(a));
                 using (var path = Layered.RoundedRect(hit, 8 * c.Scale))
-                using (var b = new SolidBrush(c.Fade(CaptureActions.Plate(a, file, hit.Contains(c.Cursor))))) g.FillPath(b, path);
+                using (var b = new SolidBrush(c.Fade(CaptureActions.Plate(a, file, !PressFx.On && hit.Contains(c.Cursor))))) g.FillPath(b, path);
                 Color ink = c.Fade(CaptureActions.Ink(a, file));
                 CaptureActions.Glyph(g, a, hit.Left + hit.Width / 2f, hit.Top + hit.Height * 0.34f, 0.85f * c.Scale, ink);
                 using (var b = new SolidBrush(ink))

@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    sealed class IslandEntry : Form
+    sealed partial class IslandEntry : Form
     {
         static IslandEntry open;
         public static bool IsOpen { get { return open != null && !open.IsDisposed && !open.handedBack; } }
@@ -120,6 +120,7 @@ namespace MacDock
                 saved.Clear(); saved.AddRange(history);
                 timer.Dispose();
                 if (frames != null) frames.Dispose();
+                if (fx != null) fx.Dispose();
                 if (surface != null) surface.Dispose();
             }
             if (open == this) open = null;
@@ -326,9 +327,10 @@ namespace MacDock
         {
             e = new MouseEventArgs(e.Button, e.Clicks, (int)(e.X / us), (int)(e.Y / us), e.Delta); // unscaled, like the layout
             base.OnMouseUp(e);
+            if (fx != null) fx.Up();
             if (closing || e.Button != MouseButtons.Left) return;
             for (int i = hits.Count - 1; i >= 0; i--)
-                if (hits[i].Key.Contains(e.Location)) { hits[i].Value(); return; }
+                if (hits[i].Key.Contains(e.Location)) { Fx.Fade(surface); hits[i].Value(); return; }
         }
 
         // ---------- drawing ----------
@@ -347,9 +349,7 @@ namespace MacDock
                 float w = (float)sw.Value, h = (float)sh.Value;
                 var pill = new RectangleF((canvasW - w) / 2f, 4, w, h);
                 float radius = Math.Min(pill.Height / 2f, 28f);
-                using (var shadow = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
-                using (var sp = Layered.RoundedRect(new RectangleF(pill.X - 4, pill.Y - 1, pill.Width + 8, pill.Height + 7), radius + 4))
-                    g.FillPath(shadow, sp);
+                IslandGlass.Shadow(g, pill, radius, (float)((w - 120 * Ds) / (targetW - 120 * Ds)));
                 using (var path = Layered.RoundedRect(pill, radius))
                 using (var fill = new SolidBrush(Color.Black))
                 {
@@ -364,6 +364,7 @@ namespace MacDock
             }
             float gw = (float)sw.Value, gh = (float)sh.Value;
             IslandGlass.Apply(this, surface, new RectangleF((canvasW - gw) / 2f, 4, gw, gh), Math.Min(gh / 2f, 28f), closing ? 0 : (gw - 120 * Ds) / (targetW - 120 * Ds), us);
+            if (fx != null) fx.Apply(surface, us, new Rectangle(0, 0, surface.Width, surface.Height));
             surface.Present(Handle, Left, Top);
         }
 
@@ -457,7 +458,7 @@ namespace MacDock
                 {
                     var r = new RectangleF(p.Left + 12, y, p.Width - 24, row - 2);
                     bool hot = r.Contains(cur);
-                    if (hot) Fill(g, r, 9, A(Color.FromArgb(30, 255, 255, 255), a));
+                    if (hot && !PressFx.On) Fill(g, r, 9, A(Color.FromArgb(30, 255, 255, 255), a));
                     if (calc)
                     {
                         string q = Typography.Safe(history[i][0]), ans = Typography.Safe(history[i][1]), raw = history[i][1];

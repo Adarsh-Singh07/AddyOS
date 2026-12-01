@@ -79,6 +79,11 @@ namespace MacDock
         // White device symbols in a 40-unit ring, centred.
         static void DeviceGlyph(Graphics g, string device, float cx, float cy, float s)
         {
+            IslandSharp.Run(g, cx, cy, 30 * s, Color.White, (o, x, y, k) => DeviceGlyphArt(o, device, x, y, s));
+        }
+
+        static void DeviceGlyphArt(Graphics g, string device, float cx, float cy, float s)
+        {
             var state = g.Save();
             g.TranslateTransform(cx, cy); g.ScaleTransform(s, s);
             using (var pen = new Pen(Color.White, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })

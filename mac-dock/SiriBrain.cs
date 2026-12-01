@@ -32,7 +32,7 @@ namespace MacDock
 
             // timers
             if (Regex.IsMatch(s, @"^(cancel|stop|clear|delete) (the |my )?timer$"))
-            { say(timerOn ? "Timer cancelled." : "No timer is running."); timerOn = false; return; }
+            { say(timerOn ? "Timer cancelled." : "No timer is running."); TimerCancel(); return; }
             if (Regex.IsMatch(s, @"^(((set|start|create) )?(a |an |the )?.*\btimer\b|timer\b)"))
             {
                 int secs = 0;
@@ -41,7 +41,7 @@ namespace MacDock
                 if (secs == 0 && (m = Regex.Match(s, @"\b(\d{1,3})\b")).Success) secs = int.Parse(m.Groups[1].Value) * 60;
                 if (secs == 0) { say("For how long? Try \"timer 5 minutes\"."); return; }
                 secs = Math.Min(86400, secs);
-                timerOn = true; timerPaused = false; timerTotal = secs; timerEnd = DateTime.Now.AddSeconds(secs);
+                TimerStartSeconds(secs);
                 Wake();
                 say("Timer set for " + SiriSpan(secs) + "." + (IslandCfg.TimerOn ? "" : " Timers are hidden in Settings > Island Widgets."));
                 return;

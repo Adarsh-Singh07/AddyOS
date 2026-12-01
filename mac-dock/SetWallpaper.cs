@@ -93,10 +93,11 @@ namespace MacDock
         }
     }
 
-    // What a picture tile says about its download: nothing once it is here, a cloud to download it, or the progress.
+    // What a picture tile says about its download, as macOS Wallpaper does: nothing once it is here; otherwise a small
+    // glass disc in the bottom-right corner with a cloud (click to download) or the progress ring (click to cancel).
     static class WallBadge
     {
-        public const int None = -1000, Get = -1, Waiting = -2, Play = -3, Off = -4;
+        public const int None = -1000, Get = -1, Waiting = -2, Play = -3, Off = -4, Failed = -5;
         // 0..99: downloading at that percentage; -100..-199: cancelled there, can be resumed.
 
         public static int Of(IList<WpStore.Photo> photos)
@@ -106,7 +107,22 @@ namespace MacDock
             int percent = (int)photos.Average(p => WpStore.Has(p) ? 100 : p.Percent);
             if (states.Contains(WpStore.State.Downloading)) return Math.Min(99, percent);
             if (states.Contains(WpStore.State.Queued)) return Waiting;
+            if (states.Contains(WpStore.State.Failed)) return Failed;
             return states.Contains(WpStore.State.Paused) ? -100 - Math.Min(99, percent) : Get;
+        }
+
+        public static int Of(Aerial.Clip a)
+        {
+            int percent = a.Total > 0 ? (int)Math.Max(0, Math.Min(99, a.Done * 100 / a.Total)) : 0;
+            switch (a.Now)
+            {
+                case Aerial.State.Ready: return None;
+                case Aerial.State.Downloading: return percent;
+                case Aerial.State.Queued: return Waiting;
+                case Aerial.State.Failed: return Failed;
+                case Aerial.State.Paused: return -100 - percent;
+                default: return Get;
+            }
         }
 
         // icloud.and.arrow.down
@@ -133,20 +149,23 @@ namespace MacDock
                 g.FillPolygon(Brushes.White, new[] { new PointF(cx - 5, cy - 8), new PointF(cx + 9, cy), new PointF(cx - 5, cy + 8) });
                 return;
             }
-            using (var shade = new SolidBrush(Color.FromArgb(80, 0, 0, 0))) g.FillRectangle(shade, r);
-            float x = r.X + r.Width / 2f, y = r.Y + r.Height / 2f;
-            using (var plate = new SolidBrush(Color.FromArgb(150, 20, 20, 24))) g.FillEllipse(plate, x - 21, y - 21, 42, 42);
-            using (var p = new Pen(Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var shade = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillRectangle(shade, r); // dimmed until it is here
+            float x = r.Right - 19, y = r.Bottom - 19;
+            using (var plate = new SolidBrush(Color.FromArgb(165, 28, 28, 32))) g.FillEllipse(plate, x - 13, y - 13, 26, 26);
+            using (var rim = new Pen(Color.FromArgb(75, 255, 255, 255), 1f)) g.DrawEllipse(rim, x - 13, y - 13, 26, 26);
+            Color ink = badge == Failed ? Color.FromArgb(255, 159, 10) : Color.White;
+            using (var p = new Pen(ink, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
-                if (badge == Get || badge <= -100) Cloud(g, p, x, y - 1, 1.35f);
-                if (badge >= 0 || badge <= -100)
+                if (badge == Get || badge == Failed) Cloud(g, p, x, y - 0.5f, 0.9f);
+                else if (badge == Waiting) { g.DrawEllipse(p, x - 7, y - 7, 14, 14); g.DrawLines(p, new[] { new PointF(x, y - 4), new PointF(x, y), new PointF(x + 3, y + 2) }); }
+                else
                 {
                     float part = (badge >= 0 ? badge : -100 - badge) / 100f;
-                    using (var dim = new Pen(Color.FromArgb(90, 255, 255, 255), 3f)) g.DrawEllipse(dim, x - 17, y - 17, 34, 34);
-                    using (var ring = new Pen(Color.White, 3f)) g.DrawArc(ring, x - 17, y - 17, 34, 34, -90, 360 * part);
-                    if (badge >= 0) g.FillRectangle(Brushes.White, x - 5, y - 5, 10, 10); // stop
+                    using (var dim = new Pen(Color.FromArgb(80, 255, 255, 255), 2.5f)) g.DrawEllipse(dim, x - 9, y - 9, 18, 18);
+                    using (var ring = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(ring, x - 9, y - 9, 18, 18, -90, Math.Max(8, 360 * part));
+                    if (badge >= 0) g.FillRectangle(Brushes.White, x - 3, y - 3, 6, 6); // stop
+                    else Cloud(g, p, x, y - 0.5f, 0.55f);
                 }
-                if (badge == Waiting) { g.DrawEllipse(p, x - 11, y - 11, 22, 22); g.DrawLines(p, new[] { new PointF(x, y - 6), new PointF(x, y), new PointF(x + 5, y + 3) }); }
             }
         }
     }
@@ -155,7 +174,6 @@ namespace MacDock
     {
         // Thumbnails never change: keep them for the life of the dock.
         static readonly Dictionary<string, Bitmap> thumbs = new Dictionary<string, Bitmap>();
-        static int pickedDesign = -1, pickedSet = -1;
         System.Windows.Forms.Timer storeTick;
         readonly List<Tuple<SetWallGrid, int, List<WpStore.Photo>>> storeTiles = new List<Tuple<SetWallGrid, int, List<WpStore.Photo>>>();
 
@@ -184,7 +202,7 @@ namespace MacDock
                     Bitmap one = Small(set.Photos[m]);
                     if (one != null) g.DrawImage(one, new Rectangle(m * 64, 0, 64, 160), new Rectangle(m * one.Width / 4, 0, one.Width / 4, one.Height), GraphicsUnit.Pixel);
                 }
-            lock (thumbs) thumbs["day|" + set.Name] = b;
+            if (set.Photos.All(p => Small(p) != null)) lock (thumbs) thumbs["day|" + set.Name] = b; // incomplete: draw again once the previews arrive
             return b;
         }
 
@@ -315,27 +333,31 @@ namespace MacDock
                 storeTiles.Add(Tuple.Create(grid, n, files));
                 grid.Cells.Add(cell);
             }
-            grid.Selected = shown.Contains(pickedDesign) ? shown.IndexOf(pickedDesign) : holds ? shown.IndexOf(Wallpapers.Chosen) : -1;
+            grid.Selected = holds ? shown.IndexOf(Wallpapers.Chosen) : -1;
             grid.Asked += (n, at) => PhotoMenu(at, shown[n]);
+            // one click: a downloaded picture is applied; otherwise it downloads, and a second click cancels
             grid.Picked += pick => BeginInvoke((Action)(() =>
             {
                 int i = shown[pick];
-                pickedDesign = i;
-                if (Wallpapers.Available(i)) { ApplyWallpaper(() => Wallpapers.Enable(i, Wallpapers.Look)); return; }
-                var files = Wallpapers.PhotosOf(i);
-                if (files.Any(p => p.Now == WpStore.State.Downloading || p.Now == WpStore.State.Queued)) WpStore.Cancel(files);
-                else WpStore.Start(files);
-                RebuildWallpaper();
+                if (Wallpapers.Available(i)) ApplyWallpaper(() => Wallpapers.Enable(i, Wallpapers.Look));
+                else Fetch(Wallpapers.PhotosOf(i));
             }));
             Add(grid);
-            // a failed download says so right under its pictures
-            var failed = shown.SelectMany(Wallpapers.PhotosOf).FirstOrDefault(p => p.Now == WpStore.State.Failed);
-            if (failed != null && !shown.Contains(pickedDesign)) Note(failed.Title + ": " + failed.Error);
-            if (shown.Contains(pickedDesign))
-            {
-                int i = pickedDesign;
-                Picked(Wallpapers.Name(i), Wallpapers.PhotosOf(i), () => Wallpapers.Enable(i, Wallpapers.Look), Wallpapers.On && Wallpapers.Mode != 0 && Wallpapers.Chosen == i);
-            }
+            FailureNote(shown.SelectMany(Wallpapers.PhotosOf));
+        }
+
+        void Fetch(IList<WpStore.Photo> files)
+        {
+            if (files.Any(p => p.Now == WpStore.State.Downloading || p.Now == WpStore.State.Queued)) WpStore.Cancel(files);
+            else WpStore.Start(files);
+            RebuildWallpaper();
+        }
+
+        // a failed download says so right under its pictures
+        void FailureNote(IEnumerable<WpStore.Photo> photos)
+        {
+            var failed = photos.FirstOrDefault(p => p.Now == WpStore.State.Failed);
+            if (failed != null) Note(failed.Title + ": " + failed.Error);
         }
 
         // A top-level group's row: name, one line about it, how much is downloaded. True when it is the open one.
@@ -360,6 +382,12 @@ namespace MacDock
             var sets = Wallpapers.DaySets;
             if (sets.Count == 0) Empty("Time of day sets", "photos\\catalog.tsv lists none");
             if (!Group(TimeGroup, RowSymbol.Clock, "Time of Day", "Photos that change with the sun", sets.Count(x => x.Ready) + " of " + sets.Count + " downloaded")) return;
+            var bare = sets.SelectMany(x => x.Photos).Where(p => p.Thumb != null && !File.Exists(WpStore.Preview(p))).ToList();
+            if (bare.Count > 0)
+            {
+                if (previewAsked.Add("Time of Day")) WpStore.LoadPreviews(bare);
+                Inner(NewCard(), RowSymbol.Cloud, WpStore.LoadingPreviews ? "Loading previews..." : "Load previews", bare.Count + " small pictures", () => WpStore.LoadPreviews(bare));
+            }
             bool time = Wallpapers.On && Wallpapers.Mode == 0;
             int inUse = Wallpapers.DaySetIndex;
             var grid = new SetWallGrid { Tag = "grid" };
@@ -369,20 +397,15 @@ namespace MacDock
                 grid.Cells.Add(new SetWallGrid.Cell { Title = sets[i].Name, Thumb = SetPreview(sets[i]), Badge = sets[i].Ready ? WallBadge.None : WallBadge.Of(files) });
                 storeTiles.Add(Tuple.Create(grid, i, files));
             }
-            grid.Selected = pickedSet >= 0 && pickedSet < sets.Count ? pickedSet : time ? inUse : -1;
+            grid.Selected = time ? inUse : -1;
             grid.Asked += (n, at) => DaySetMenu(at, sets[n], time && inUse == n);
             grid.Picked += i => BeginInvoke((Action)(() =>
             {
-                pickedSet = i;
                 if (sets[i].Ready) ApplyWallpaper(() => Wallpapers.UseDaySet(i));
-                else RebuildWallpaper();
+                else Fetch(sets[i].Photos); // all four moments
             }));
             Add(grid);
-            if (pickedSet >= 0 && pickedSet < sets.Count)
-            {
-                int i = pickedSet;
-                Picked(sets[i].Name, sets[i].Photos.ToList(), () => Wallpapers.UseDaySet(i), time && inUse == i);
-            }
+            FailureNote(sets.SelectMany(x => x.Photos));
         }
 
         // The downloaded clips, here whether the switch is on or not; the whole list is on the Aerial page.
@@ -391,13 +414,13 @@ namespace MacDock
             var clips = Aerial.All.FindAll(a => a.Now == Aerial.State.Ready);
             bool on = Aerial.Wanted;
             if (clips.Count == 0) Empty("Aerial videos", "no downloaded clip in " + Aerial.Dir);
-            if (!Group(AerialsGroup, RowSymbol.Play, "Aerial", on ? "Moving video wallpapers" : "Moving video wallpapers (switched off)", clips.Count + " of " + Aerial.All.Count + " downloaded")) return;
+            if (!Group(AerialsGroup, RowSymbol.Play, "Aerial", on ? "Moving video wallpapers" : "Moving video wallpapers (switched off)", clips.Count + " of " + Aerial.All.Count(a => !a.Legacy || a.Now != Aerial.State.None) + " downloaded")) return;
             SetCard c = NewCard();
             if (!on) Inner(c, RowSymbol.Play, "Enable Aerial videos", "Off", () => GoTo("wallpaper-aerial", true));
             foreach (string each in Aerial.Categories.Skip(1))
             {
                 int kind = Array.IndexOf(Aerial.Categories, each);
-                var part = Aerial.All.Where(a => a.Category == each).ToList();
+                var part = Aerial.All.Where(a => a.Category == each && (!a.Legacy || a.Now != Aerial.State.None)).ToList();
                 Inner(c, RowSymbol.Scene(each), each, part.Count(a => a.Now == Aerial.State.Ready) + " of " + part.Count + " downloaded", () => { aerialCategory = kind; aerialShown = 12; GoTo("wallpaper-aerial", true); });
             }
             if (clips.Count == 0) { Note("No clip downloaded yet."); return; }
@@ -467,41 +490,13 @@ namespace MacDock
             else Drill(c, RowSymbol.Cloud, "Download all", absent.Count + " photos, " + Megabytes(absent), () => WpStore.Start(absent));
         }
 
-        // The card under a grid for the picked photograph or set.
-        void Picked(string name, List<WpStore.Photo> photos, Func<bool> apply, bool inUse)
-        {
-            if (photos.Count == 0) return;
-            SetCard c = NewCard();
-            bool here = photos.All(p => WpStore.Has(p)), busy = photos.Any(p => p.Now == WpStore.State.Downloading || p.Now == WpStore.State.Queued);
-            bool part = photos.Any(p => p.Now == WpStore.State.Paused);
-            SetRow head = Info(c, name, null);
-            head.Sub = "Photo: " + string.Join(", ", photos.Select(p => p.By).Distinct().ToArray()) + (here ? "  ·  Downloaded" : "  ·  " + Megabytes(photos) + " to download");
-            if (here)
-            {
-                if (!inUse) Drill(c, RowSymbol.Pictures, "Use this wallpaper", null, () => ApplyWallpaper(apply));
-                Drill(c, RowSymbol.Trash, "Delete download", null, () => ApplyWallpaper(() =>
-                {
-                    // never leave the desktop pointing at a deleted file
-                    bool ok = !inUse || Wallpapers.SwitchAway(i => Wallpapers.PhotosOf(i).Any(photos.Contains)); // another picture takes its place
-                    WpStore.Delete(photos);
-                    return ok;
-                }));
-            }
-            else if (busy) Drill(c, RowSymbol.Cloud, "Cancel download", null, () => WpStore.Cancel(photos));
-            else
-            {
-                Drill(c, RowSymbol.Cloud, part ? "Resume download" : "Download", null, () => WpStore.Start(photos));
-                if (part) Drill(c, RowSymbol.Trash, "Delete partial download", null, () => WpStore.Delete(photos));
-            }
-            var failed = photos.FirstOrDefault(p => p.Now == WpStore.State.Failed);
-            if (failed != null) Note(failed.Error);
-        }
-
         // Rebuilds when a download starts or ends and moves the progress rings in between, while this window lives.
         void WatchStore()
         {
             if (storeTick != null) return;
-            Action changed = () => OnUi(() => { if (current == "wallpaper") BuildPage(current); });
+            // Downloads report often and in parallel: the page is rebuilt on the next tick that finds it at rest.
+            bool stale = false;
+            Action changed = () => OnUi(() => stale = true);
             WpStore.Changed += changed;
             Action moved = () => { Aerial.Rescan(); changed(); };
             WpPlace.Changed += moved;
@@ -509,7 +504,8 @@ namespace MacDock
             storeTick = new System.Windows.Forms.Timer { Interval = 500 };
             storeTick.Tick += (s, e) =>
             {
-                if (current != "wallpaper") return;
+                if (current != "wallpaper") { stale = false; return; }
+                if (stale && !Scrolling) { stale = false; BuildPage(current); return; }
                 foreach (var t in storeTiles)
                 {
                     if (t.Item1.IsDisposed || t.Item3.All(p => p.Now != WpStore.State.Downloading)) continue;
@@ -569,9 +565,10 @@ namespace MacDock
             if (clips.Count > 0)
             {
                 SetCard card = NewCard();
-                foreach (var a in clips) CreditRow(card, a.Name, "Apple  ·  aerial screensaver video", null);
+                foreach (var a in clips) CreditRow(card, a.Name, a.Source + "  ·  aerial video", null);
             }
-            Note("Aerial videos are made and owned by Apple.");
+            Note("Aerial videos belong to Apple, Amazon, Jetson Creative and Robin Fourcade.");
+            Note("Preview pictures come from aerial-videos.netlify.app.");
 
             Head("Licences");
             SetCard last = NewCard();

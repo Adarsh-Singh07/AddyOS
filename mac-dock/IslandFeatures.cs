@@ -71,13 +71,13 @@ namespace MacDock
             return Compact.None;
         }
 
-        double CompactW { get { return compact == Compact.Media && PillLyrics != null ? 340 : compact == Compact.None ? IdleW : Math.Min(300, IdleH * (compact == Compact.Weather ? 3.4 : compact == Compact.Time ? 3.6 : compact == Compact.Media ? 4.6 : 5.2)); } }
+        double CompactW { get { return compact == Compact.Media && PillLyrics != null ? 340 : compact == Compact.None ? IdleW : Math.Min(300, IdleH * (compact == Compact.Weather ? 3.4 : compact == Compact.Time ? 3.6 : compact == Compact.Media ? 4.6 : compact == Compact.Timer ? 4.05 : 5.2)); } }
         bool CompactShown { get { return mode == Mode.Idle && compact != Compact.None; } }
 
         // Leading glyph (or album art) and a trailing value, like the real island's compact activities.
         bool DrawCompact(Graphics g, RectangleF pill, int alpha)
         {
-            if (compact == Compact.None) return false;
+            if (compact == Compact.None) { liveGlyph = null; return false; }
             float h = pill.Height, cy = pill.Top + h / 2f, lead = pill.Left + h / 2f + 2, gs = (h - 8) / 24f;
             var trail = new RectangleF(pill.Left + h + 2, pill.Top, pill.Width - h - 12, h + 1);
             var fmt = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
@@ -101,7 +101,10 @@ namespace MacDock
                     Lyrics words = PillLyrics;
                     if (words != null) DrawPillLyric(g, RectangleF.FromLTRB(pill.Left + h + 8, pill.Top, pill.Right - 18 - h * 0.8f, pill.Bottom), words, alpha);
                     return true;
-                case Compact.Timer: glyph = "timer"; c = Color.FromArgb(255, 159, 10); text = Clock(TimerRemain); break;
+                case Compact.Timer:
+                    liveGlyph = null;
+                    TimerArt.Compact(g, pill, Clock(TimerRemain), TimerRemain / Math.Max(1, timerTotal), A(TimerArt.Orange, alpha));
+                    return true;
                 case Compact.Pomo: glyph = pomo == PomoState.Focus ? "target" : "cup"; c = pomo == PomoState.Focus ? Color.FromArgb(255, 105, 97) : Color.FromArgb(48, 209, 88); text = Clock(PomoRemain); break;
                 case Compact.Stopwatch: glyph = "stopwatch"; c = Color.FromArgb(255, 159, 10); text = Elapsed(SwElapsed); break;
                 case Compact.Meeting:
@@ -121,9 +124,32 @@ namespace MacDock
                     text = w.Temp + "°"; break;
             }
             if (compact == Compact.Pomo && RingsOn) Ring(g, new RectangleF(pill.Left + 5, pill.Top + 4, h - 8, h - 8), PomoFraction, pomoPaused ? Color.Gray : c, 2.5f, alpha);
-            else if (glyph != null) IslandGlyphs.Draw(g, glyph, lead, cy, gs, A(c, alpha));
+            else if (glyph != null) DrawLiveGlyph(g, glyph, lead, cy, (h - 5) / 24f, A(c, alpha));
             using (var b = new SolidBrush(A(c, alpha))) g.DrawString(text ?? "", nameFont, b, trail, fmt);
             return true;
+        }
+
+        string liveGlyph;
+        double liveSince;
+
+        // The compact pill's symbol: springs in when its activity starts; a download and a break keep moving.
+        void DrawLiveGlyph(Graphics g, string name, float cx, float cy, float scale, Color c)
+        {
+            if (name != liveGlyph) { liveGlyph = name; liveSince = IslandTime.Now; }
+            double age = IslandTime.Now - liveSince, pose = GlyphPose(name);
+            bool loops = name == "download" || name == "cup" && !pomoPaused;
+            if (loops) pose = IslandTime.Now / (name == "cup" ? 2.4 : 1.4) % 1;
+            if (age < 0.8) scale *= (float)(1 - 0.4 * Math.Exp(-7 * age) * Math.Cos(11 * age));
+            if (age < 0.8 || loops) loopDrawn = true;
+            IslandGlyphs.DrawSharp(g, name, cx, cy, scale, c, pose);
+        }
+
+        // Where a clock's hand stands: it ticks round once a minute, backwards for a countdown.
+        double GlyphPose(string name)
+        {
+            if (name == "timer") return Math.Ceiling(TimerRemain) % 60 * 6 - 45;
+            if (name == "stopwatch") return Math.Floor(SwElapsed) % 60 * 6 + 45;
+            return double.NaN;
         }
 
         // ---------- panel sections ----------
@@ -208,16 +234,32 @@ namespace MacDock
     // SF Symbols-style glyphs for the island sections, drawn like CcGlyphs: centred on (0,0) in a 24-unit box.
     static class IslandGlyphs
     {
-        public static void Draw(Graphics g, string name, float cx, float cy, float scale, Color c)
+        // A symbol as sharp as the digits beside it (IslandSharp.cs), never thinner than two screen pixels.
+        public static void DrawSharp(Graphics g, string name, float cx, float cy, float scale, Color c, double pose = double.NaN)
+        {
+            IslandSharp.Run(g, cx, cy, 30 * scale, c, (o, x, y, k) => Draw(o, name, x, y, scale, k, pose, 2f));
+        }
+
+        // "pose": the hand's angle in degrees from 12 o'clock, or a looping effect's phase 0-1; NaN rests.
+        // "minLine": the thinnest a line may come out in screen pixels, so a pill-sized symbol stays crisp.
+        public static void Draw(Graphics g, string name, float cx, float cy, float scale, Color c, double pose = double.NaN, float minLine = 0)
         {
             GraphicsState state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.TranslateTransform(cx, cy);
             g.ScaleTransform(scale, scale);
+            float px; // screen pixels per glyph unit
+            using (Matrix m = g.Transform)
+            {
+                px = m.Elements[0];
+                if (minLine > 0 && px > 0) // the centre on a whole pixel, so upright lines don't smear over two
+                    g.TranslateTransform((float)(Math.Round(m.OffsetX) - m.OffsetX) / px, (float)(Math.Round(m.OffsetY) - m.OffsetY) / px);
+            }
+            float line = minLine > 0 && px > 0 ? Math.Max(IslandTheme.GlyphStroke, minLine / px) : IslandTheme.GlyphStroke;
             using (var b = new SolidBrush(c))
-            using (var p = new Pen(c, IslandTheme.GlyphStroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                Paint(g, name, b, p);
+            using (var p = new Pen(c, line) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                Paint(g, name, b, p, pose, minLine > 0 && px * 19 < 24);
             g.Restore(state);
         }
 
@@ -235,7 +277,14 @@ namespace MacDock
             using (var path = Layered.RoundedRect(new RectangleF(x, y, w, h), r)) g.FillPath(b, path);
         }
 
-        static void Paint(Graphics g, string name, SolidBrush b, Pen p)
+        static void Hand(Graphics g, SolidBrush b, Pen p, float y, float length, double degrees)
+        {
+            double a = degrees * Math.PI / 180;
+            g.DrawLine(p, 0, y, (float)(Math.Sin(a) * length), y - (float)(Math.Cos(a) * length));
+            g.FillEllipse(b, -1.7f, y - 1.7f, 3.4f, 3.4f);
+        }
+
+        static void Paint(Graphics g, string name, SolidBrush b, Pen p, double pose, bool tiny)
         {
             switch (name)
             {
@@ -245,21 +294,53 @@ namespace MacDock
                 case "backward": Tri(g, b, 11, -11, 7); Tri(g, b, 0, -11, 7); break;
                 case "stop": Soft(g, b, -7, -7, 14, 14, 3); break;
                 case "xmark": g.DrawLine(p, -6, -6, 6, 6); g.DrawLine(p, -6, 6, 6, -6); break;
-                case "timer":
-                    g.DrawEllipse(p, -9.5f, -9.5f, 19, 19); g.DrawLine(p, 0, 0, 0, -5.5f); g.DrawLine(p, 0, 0, 4, 2.5f); break;
-                case "stopwatch":
-                    g.DrawEllipse(p, -8.5f, -6.5f, 17, 17); g.DrawLine(p, -2.5f, -10.5f, 2.5f, -10.5f); g.DrawLine(p, 0, -10, 0, -7); g.DrawLine(p, 0, 2, 3.5f, -1.8f); break;
+                case "timer": // a dial whose last quarter is broken into dots, with one hand
+                    g.DrawArc(p, -9.5f, -9.5f, 19, 19, -90, 270);
+                    for (int i = 1; i <= 2 && !tiny; i++) // too small to read as dots: left open
+                    {
+                        double a = (270 + i * 30) * Math.PI / 180;
+                        g.FillEllipse(b, (float)(Math.Sin(a) * 9.5) - 1.1f, -(float)(Math.Cos(a) * 9.5) - 1.1f, 2.2f, 2.2f);
+                    }
+                    Hand(g, b, p, 0, 5.8f, double.IsNaN(pose) ? -45 : pose); break;
+                case "stopwatch": // dial, crown, side button and hand
+                    g.DrawEllipse(p, -8.5f, -7, 17, 17); g.DrawLine(p, -2.5f, -11, 2.5f, -11); g.DrawLine(p, 0, -10.5f, 0, -7.5f);
+                    g.DrawLine(p, 6.8f, -5.6f, 8.3f, -7.1f);
+                    Hand(g, b, p, 1.5f, 5, double.IsNaN(pose) ? 45 : pose); break;
                 case "target":
                     g.DrawEllipse(p, -9.5f, -9.5f, 19, 19); g.DrawEllipse(p, -4.5f, -4.5f, 9, 9); g.FillEllipse(b, -1.5f, -1.5f, 3, 3); break;
-                case "cup":
-                    g.DrawLines(p, new[] { new PointF(-8, -4), new PointF(-7, 6), new PointF(-4, 9), new PointF(2, 9), new PointF(5, 6), new PointF(6, -4), new PointF(-8, -4) });
-                    g.DrawArc(p, 3, -2, 8, 7, -90, 180); g.DrawLine(p, -3, -10, -3, -8); g.DrawLine(p, 2, -10, 2, -8); break;
-                case "download":
-                    g.DrawEllipse(p, -10, -10, 20, 20); g.DrawLine(p, 0, -5, 0, 5); g.DrawLines(p, new[] { new PointF(-4, 1.5f), new PointF(0, 5.5f), new PointF(4, 1.5f) }); break;
+                case "cup": // a mug with rising steam
+                    using (var mug = new GraphicsPath())
+                    {
+                        mug.AddLine(-8, -3, 6, -3); mug.AddLine(6, -3, 6, 4); mug.AddArc(-2, -1, 8, 10, 0, 90);
+                        mug.AddArc(-8, -1, 8, 10, 90, 90); mug.CloseFigure(); g.DrawPath(p, mug);
+                    }
+                    g.DrawArc(p, 3, -1, 8, 7, -90, 180);
+                    float rise = double.IsNaN(pose) ? 0.5f : (float)pose;
+                    using (var steam = (Pen)p.Clone())
+                    {
+                        if (!double.IsNaN(pose)) steam.Color = Color.FromArgb((int)(p.Color.A * Math.Max(0, Math.Min(1, 2 * Math.Sin(Math.PI * pose)))), p.Color);
+                        float y = -5.5f - 2.5f * rise;
+                        g.DrawBezier(steam, -3.5f, y, -5, y - 1.5f, -2, y - 2.5f, -3.5f, y - 4);
+                        g.DrawBezier(steam, 1.5f, y, 0, y - 1.5f, 3, y - 2.5f, 1.5f, y - 4);
+                    }
+                    break;
+                case "download": // arrow.down.circle: the arrow drops through the ring
+                    g.DrawEllipse(p, -10, -10, 20, 20);
+                    float drop = double.IsNaN(pose) ? 0 : (float)(pose - 0.5) * 5;
+                    using (var arrow = (Pen)p.Clone())
+                    {
+                        if (!double.IsNaN(pose)) arrow.Color = Color.FromArgb((int)(p.Color.A * Math.Max(0, Math.Min(1, 2 * Math.Sin(Math.PI * pose)))), p.Color);
+                        g.DrawLine(arrow, 0, -5 + drop, 0, 5 + drop);
+                        g.DrawLines(arrow, new[] { new PointF(-4, 1.2f + drop), new PointF(0, 5.2f + drop), new PointF(4, 1.2f + drop) });
+                    }
+                    break;
                 case "copy": // doc.on.doc
-                    IslandTheme.DocOnDoc(g, 0, 0, b.Color); break;
-                case "bolt":
-                    g.FillPolygon(b, new[] { new PointF(2, -11), new PointF(-7, 2), new PointF(-0.5f, 2), new PointF(-2, 11), new PointF(7, -2), new PointF(0.5f, -2) }); break;
+                    IslandTheme.DocOnDoc(g, 0, 0, b.Color, Math.Max(1.6f, p.Width)); break;
+                case "bolt": // bolt.fill, with softened corners
+                    var bolt = new[] { new PointF(1.8f, -10), new PointF(-6.4f, 1.6f), new PointF(-0.9f, 1.6f), new PointF(-1.8f, 10), new PointF(6.4f, -1.6f), new PointF(0.9f, -1.6f) };
+                    g.FillPolygon(b, bolt);
+                    using (var edge = new Pen(b.Color, 1.8f) { LineJoin = LineJoin.Round }) g.DrawPolygon(edge, bolt);
+                    break;
                 case "calendar":
                     using (var path = Layered.RoundedRect(new RectangleF(-9.5f, -8.5f, 19, 18), 4)) g.DrawPath(p, path);
                     g.FillRectangle(b, -9.5f, -5, 19, 3); g.DrawLine(p, -5, -11, -5, -8); g.DrawLine(p, 5, -11, 5, -8);

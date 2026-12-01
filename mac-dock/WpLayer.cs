@@ -80,6 +80,12 @@ namespace MacDock
             Post(new Request { From = from, To = to, Mix = mix, FadeMs = fadeMs, KeepAll = keepAll });
         }
 
+        // Where the desktop's video is, in seconds; 0 without one.
+        public static double VideoSeconds
+        {
+            get { try { MediaPlayer p = player; return p == null ? 0 : p.PlaybackSession.Position.TotalSeconds; } catch (Exception ex) { Program.Log(ex); return 0; } }
+        }
+
         // A muted, looping video decoded and drawn by the graphics card; it pauses while nobody can see it.
         public static void ShowVideo(string path) { Post(new Request { Video = path, FadeMs = 600 }); }
 
@@ -128,7 +134,8 @@ namespace MacDock
         static System.Windows.Forms.Timer watch, tidy;
         static MediaPlayer player;
         static readonly List<MediaPlayer> old = new List<MediaPlayer>();
-        static readonly List<IDisposable> videoParts = new List<IDisposable>();
+        // What each player holds on the graphics card, released with it.
+        static readonly Dictionary<MediaPlayer, IDisposable[]> videoParts = new Dictionary<MediaPlayer, IDisposable[]>();
         static bool playing, locked, hooked;
         static int ticks;
 
@@ -328,8 +335,9 @@ namespace MacDock
             MediaPlayerSurface frames = p.GetSurface(compositor);
             CompositionSurfaceBrush brush = compositor.CreateSurfaceBrush(frames.CompositionSurface);
             brush.Stretch = CompositionStretch.UniformToFill;
-            videoParts.Add(brush);
-            p.Source = Windows.Media.Core.MediaSource.CreateFromStorageFile(WinRt.Wait(Windows.Storage.StorageFile.GetFileFromPathAsync(r.Video)));
+            var source = Windows.Media.Core.MediaSource.CreateFromStorageFile(WinRt.Wait(Windows.Storage.StorageFile.GetFileFromPathAsync(r.Video)));
+            p.Source = source;
+            videoParts[p] = new[] { (IDisposable)brush, (object)frames as IDisposable, (object)source as IDisposable };
             var next = compositor.CreateContainerVisual();
             tops.Clear();
             foreach (Screen sc in Screen.AllScreens)
@@ -395,11 +403,22 @@ namespace MacDock
             if (root == null || scene == null || shown == null) return;
             root.Children.RemoveAll();
             root.Children.InsertAtTop(scene);
-            foreach (MediaPlayer p in old) p.Dispose();
+            foreach (MediaPlayer p in old) Drop(p);
             old.Clear();
             if (shown.KeepAll) return;
             foreach (string key in new List<string>(pictures.Keys))
                 if (key != shown.From && key != shown.To) Free(key);
+        }
+
+        // Disposing the player alone left its brush, frame surface and source alive until the layer closed, so graphics memory
+        // grew with every change of video.
+        static void Drop(MediaPlayer p)
+        {
+            IDisposable[] parts;
+            bool held = videoParts.TryGetValue(p, out parts);
+            if (held) { videoParts.Remove(p); p.Source = null; }
+            p.Dispose();
+            if (held) foreach (IDisposable d in parts) if (d != null) d.Dispose();
         }
 
         static void Free(string key)
@@ -447,10 +466,8 @@ namespace MacDock
             if (watch != null) { watch.Stop(); tidy.Stop(); }
             shown = null; scene = null; tops.Clear();
             Retire();
-            foreach (MediaPlayer p in old) p.Dispose();
+            foreach (MediaPlayer p in old) Drop(p);
             old.Clear();
-            foreach (IDisposable d in videoParts) d.Dispose();
-            videoParts.Clear();
             if (root != null) { root.Children.RemoveAll(); root = null; }
             if (target != null) { target.Dispose(); target = null; }
             foreach (string key in new List<string>(pictures.Keys)) Free(key);

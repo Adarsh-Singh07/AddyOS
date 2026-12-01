@@ -128,7 +128,7 @@ namespace MacDock
             // The tab's main card is missing: say why, with the way to get it.
             string says = null, button = null; Action act = null;
             if (cardTab == "nowplaying" && !MediaCardOn) { says = "Now Playing is off"; button = "Turn on"; act = () => SetCfg.SetBool("island-media", true); }
-            else if (cardTab == "nowplaying" && Feed.Media == null) { l.Clear(); says = "Nothing is playing"; }
+            else if (cardTab == "nowplaying" && Feed.Media == null) { l.Clear(); says = "Nothing is playing"; button = "Play music"; act = MediaFeed.TogglePlayPause; }
             else if (cardTab == "calendar" && (!CalendarOn || !CalendarFeed.HasSource)) { says = CalendarOn ? "No calendar added yet" : "Next meeting is off"; button = "Set up"; act = () => { mode = Mode.Idle; SettingsForm.ShowSettings("island-widgets"); }; }
             else if (cardTab == "stopwatch" && !MultiTimerOn) { says = "Timers are off"; button = "Turn on"; act = () => { SetCfg.SetBool("island-timer", true); SetCfg.SetBool("island-multitimer", true); }; }
             else if (cardTab == "weather" && !WeatherOn) { says = "Weather is off"; button = "Turn on"; act = () => SetCfg.SetBool("island-weather", true); }
@@ -175,7 +175,7 @@ namespace MacDock
             var on = new Rectangle((int)(pill.Left + (pill.Width - bw) / 2), (int)(pill.Top + y + BodyH - 2 - bh - 2), (int)bw, (int)bh);
             hits.Add(new Hit { Rect = on, Click = act });
             using (var path = Layered.RoundedRect(on, on.Height / 2))
-            using (var fill = new SolidBrush(A(on.Contains(cur) ? IslandTheme.PillActive : IslandTheme.PillFill, alpha)))
+            using (var fill = new SolidBrush(A(!PressFx.On && on.Contains(cur) ? IslandTheme.PillActive : IslandTheme.PillFill, alpha)))
             using (var hair = new Pen(A(IslandTheme.Rim, alpha), 1f))
             { g.FillPath(fill, path); if (!GlassRim.Around(g, on, on.Height / 2f, alpha / 255f * GlassRim.Soft)) g.DrawPath(hair, path); }
             g.DrawString(button, nameFont, white, on, mid);

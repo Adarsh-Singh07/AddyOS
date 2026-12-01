@@ -14,6 +14,14 @@ namespace MacDock
     {
         Point wheelAt;          // where the latest wheel message points, in drawing coordinates
         double cardWheelT;
+        double stackScrollT = -10; // last wheel event that scrolled a row
+        const double StackScrollHold = 0.6;
+
+        // A scroll that is moving cards keeps doing so when a level slider slides in under the pointer.
+        bool StackScrolling(Point at)
+        {
+            return mode == Mode.Panel && IslandTime.Now - stackScrollT < StackScrollHold && OnRow(RowAt(at), () => stackRect.Contains(at));
+        }
 
         // Called for every wheel message first. True: it was a sideways or Shift notch over a row, and a card flipped.
         bool CardWheel(ref Message m)
@@ -24,11 +32,13 @@ namespace MacDock
             bool sideways = m.Msg == 0x020E, shift = !sideways && (w & 0x0004) != 0;
             // sideways touchpad swipes (small steps) keep switching tabs
             if (!(shift || sideways && Math.Abs(delta) >= 120) || delta == 0) return false;
+            // a big step in the middle of a touchpad swipe belongs to that swipe, not to a tilt wheel
+            if (sideways && gesture != Gesture.None && IslandTime.Now - gestureT <= GestureQuiet) return false;
             if (mode != Mode.Panel || editing || !HomeTab || !IslandStack.On) return false;
             int row = RowAt(wheelAt);
             if (!OnRow(row, () => stackRect.Contains(wheelAt))) return false;
             lastHover = DateTime.Now;
-            double now = IslandTime.Now;
+            double now = stackScrollT = IslandTime.Now;
             if (now - cardWheelT >= 0.12)
             {
                 cardWheelT = now;

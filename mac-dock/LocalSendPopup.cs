@@ -239,7 +239,7 @@ namespace MacDock
             int r = RowAt(e.Location), pr = pressRow; pressRow = -1;
             if (cancelRect.Contains(e.Location)) { Close(); return; }
             if (rescanRect.Contains(e.Location)) { Rescan(); return; }
-            if (!sending && phoneRect.Contains(e.Location)) { string[] share = files; Close(); PhoneShareWindow.Open(share); return; }
+            if (!sending && phoneRect.Contains(e.Location)) { string[] share = files; Close(); ShareCard.Open(share); return; }
             if (r >= 0 && r == pr && !sending) SendTo(peers[r]);
             Invalidate();
             base.OnMouseUp(e);

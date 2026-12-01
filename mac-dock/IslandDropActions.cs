@@ -105,7 +105,7 @@ namespace MacDock
                 else if (at == 1) ZipDropped(files);
                 else if (at == 2) CopyPaths(files);
                 else if (at == ActReduce) ImageJobs.Reduce(files);
-                else if (at == ActShare) PhoneShareWindow.Open(files);
+                else if (at == ActShare) ShareCard.Open(files);
                 else ImageJobs.Convert(files);
             });
             Wake();
@@ -172,7 +172,7 @@ namespace MacDock
                 using (var fb = new SolidBrush(A(hot ? Color.FromArgb(10, 132, 255) : Color.FromArgb(40, 255, 255, 255), alpha)))
                     g.FillPath(fb, path);
                 if (i == ActReduce || i == ActConvert) ImageToolUi.Glyph(g, i == ActConvert, r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
-                else CcGlyphs.Draw(g, ActionGlyphs[i], r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
+                else IslandSharp.Cc(g, ActionGlyphs[i], r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
                 g.DrawString(ActionNames[i], nameFont, white, new RectangleF(r.Left, shown.Bottom - 22 * Ds, r.Width, 18 * Ds), center);
             }
         }

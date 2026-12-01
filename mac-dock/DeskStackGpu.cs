@@ -17,7 +17,7 @@ namespace MacDock
     {
         FanGpu swipe;
         SpriteVisual[] cardNodes, dotNodes;
-        SpriteVisual dotBack;
+        SpriteVisual dotBack, glow;
         int warmed = -100000;
 
         // Before a click: the graphics window exists and the large view's fonts and pictures are loaded.
@@ -63,12 +63,19 @@ namespace MacDock
                 holder.Clip = c.CreateGeometricClip(shape);
                 if (LiveBlur.On) { SpriteVisual blur = c.CreateSpriteVisual(); blur.Size = holder.Size; blur.Brush = swipe.Backdrop(); holder.Children.InsertAtTop(blur); }
                 int n = Item.Cards.Count;
+                glow = null;
                 cardNodes = new SpriteVisual[n]; dotNodes = new SpriteVisual[n];
                 for (int k = 0; k < n; k++)
                 {
                     SpriteVisual v = c.CreateSpriteVisual(); v.IsVisible = false;
                     holder.Children.InsertAtTop(v); cardNodes[k] = v;
                 }
+                if (PressFx.On)
+                    using (Bitmap light = PressFx.Glow(scale))
+                    {
+                        glow = c.CreateSpriteVisual(); glow.Brush = swipe.Upload(light); glow.Size = new Vector2(light.Width, light.Height);
+                        holder.Children.InsertAtTop(glow);
+                    }
                 float top = Height / 2f - (n - 1) * 4.5f * scale;
                 using (Bitmap back = Disc((int)(9 * scale), (int)(((n - 1) * 9 + 14) * scale), Color.FromArgb(110, 0, 0, 0)))
                 {
@@ -100,6 +107,12 @@ namespace MacDock
 
         void SwipeMove(double pos)
         {
+            if (glow != null)
+            {
+                System.Drawing.Point at = System.Windows.Forms.Cursor.Position;
+                glow.IsVisible = Bounds.Contains(at);
+                glow.Offset = new Vector3(at.X - Left - glow.Size.X / 2, at.Y - Top - glow.Size.Y / 2, 0);
+            }
             for (int k = 0; k < cardNodes.Length; k++)
             {
                 float d = (float)(k - pos), away = Math.Min(1, Math.Abs(d)), z = 1 - 0.14f * away;

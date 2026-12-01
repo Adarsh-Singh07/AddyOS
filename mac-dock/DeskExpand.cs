@@ -145,6 +145,7 @@ namespace MacDock
             uint front; GetWindowThreadProcessId(Win32.GetForegroundWindow(), out front);
             Program.Log("Widget view " + item.Type + " closing; front process " + front + ", by " + new System.Diagnostics.StackTrace().GetFrame(1).GetMethod().Name);
             closing = true; live.Stop(); frames.Stop();
+            if (fx != null) fx.Reset();
             if (open == this) open = null;
             if (!from.IsDisposed) from.Refresh(true);
             if (Motion.Reduced || from.IsDisposed) { Finish(); return; }
@@ -209,7 +210,7 @@ namespace MacDock
             string s = DeskArt.Signature(item) + DeskArt.ViewState + Theme.Light + DeskArt.MonthShift + "," + DeskArt.ScreenDay + DeskArt.EditPins;
             if (item.Type == "digital" || item.Type == "worldclock") s += DateTime.Now.Second;
             if (Note != null) s += Note.State;
-            if (item.Type == "timer") s += DeskArt.Clock(item).Value.ToString("0.0", CultureInfo.InvariantCulture);
+            if (item.Type == "timer") { var t = DeskArt.Clock(item); s += t.Watch + " " + t.Running + t.Done + t.Length + t.Value.ToString("0.0", CultureInfo.InvariantCulture); }
             return s;
         }
 
@@ -221,7 +222,7 @@ namespace MacDock
             mouseWasDown = down;
             if (from.IsDisposed) { Dismiss(); return; }
             if (++beat % 10 == 0) DeskArt.Feed(new List<DeskWindow> { from }, beat / 10);
-            if (Signature() != drawn) { Render(); surface.Present(Handle, Left, Top); }
+            if (Signature() != drawn) { Render(); Present(); }
         }
 
         void Render()
@@ -236,16 +237,18 @@ namespace MacDock
             }
         }
 
-        void Again() { if (!closing) { Render(); if (settled) surface.Present(Handle, Left, Top); } }
+        void Again() { if (!closing) { Render(); if (settled) Present(); } }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (fx != null) fx.Up();
             if (e.Button != MouseButtons.Left || closing || !settled) return;
             if (Note != null && Note.Up()) return; // the end of a text selection
             var at = new PointF(e.X / scale, e.Y / scale);
             for (int i = hits.Count - 1; i >= 0; i--)
                 if (hits[i].Key.Contains(at))
                 {
+                    Fx.Fade(surface);
                     try { hits[i].Value(); } catch (Exception ex) { Program.Log(ex); }
                     Again();
                     return;
@@ -293,6 +296,7 @@ namespace MacDock
                 if (open == this) open = null;
                 DeskGlide.Hold(from, false);
                 Drop();
+                if (fx != null) fx.Dispose();
                 live.Dispose(); step.Dispose(); frames.Dispose(); surface.Dispose();
                 if (moving != null) moving.Dispose();
             }
@@ -597,8 +601,8 @@ namespace MacDock
         static void TimerView(Graphics g, DeskItem i, List<KeyValuePair<RectangleF, Action>> hits)
         {
             TimerState s = Clock(i);
-            Segment(g, hits, new RectangleF(284, 18, 90, 28), "Timer", !s.Watch, () => { if (s.Watch) { s.Reset(); s.Watch = false; } }, 12);
-            Segment(g, hits, new RectangleF(382, 18, 110, 28), "Stopwatch", s.Watch, () => { if (!s.Watch) { s.Reset(); s.Watch = true; } }, 12);
+            Segment(g, hits, new RectangleF(284, 18, 90, 28), "Timer", !s.Watch, () => ShowWatch = false, 12);
+            Segment(g, hits, new RectangleF(382, 18, 110, 28), "Stopwatch", s.Watch, () => ShowWatch = true, 12);
             float part = s.Watch ? (float)(s.Elapsed % 60 / 60) : (float)(1 - s.Elapsed / s.Length);
             Ring(g, 260, 210, 128, (int)(Math.Max(0, part) * 100), Orange, "");
             T(g, Mmss(s.Watch ? s.Elapsed : s.Value, s.Watch), 58, false, Ink, 0, 174, 520, 72, StringAlignment.Center);
@@ -617,8 +621,8 @@ namespace MacDock
                 Pill(g, hits, new RectangleF(270, 482, 100, 34), "+ 1 min", false, () => s.Length = Math.Min(24 * 3600, s.Length + 60));
                 return;
             }
-            Pill(g, hits, new RectangleF(210, 416, 100, 32), "Lap", false, () => { if (s.Running) s.Laps.Insert(0, s.Elapsed); });
-            for (int k = 0; k < Math.Min(3, s.Laps.Count); k++) Lap(g, 458 + k * 30, s.Laps.Count - k, s.Laps[k]);
+            Pill(g, hits, new RectangleF(210, 416, 100, 32), "Lap", false, () => { if (s.Running) s.Laps.Add(s.Elapsed); });
+            for (int k = 0; k < Math.Min(3, s.Laps.Count); k++) Lap(g, 458 + k * 30, s.Laps.Count - k, s.Laps[s.Laps.Count - 1 - k]);
         }
 
         static void Lap(Graphics g, float y, int n, double at)

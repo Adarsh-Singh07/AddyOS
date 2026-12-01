@@ -14,8 +14,8 @@ namespace MacDock
         void FocusRowText(Graphics g, RectangleF pill, float top, string glyph, Color tint, string title, string sub, float textRight, Brush white, Brush gray, int alpha)
         {
             float cy = top + FocusRowH / 2f, ix = FocusIconX(pill), x = ix + 20 * Ds, w = textRight - 8 - x;
-            if (glyph == "target") IslandGlyphs.Draw(g, glyph, ix, cy, 0.8f * Ds, A(tint, alpha));
-            else CcGlyphs.Draw(g, glyph, ix, cy, 0.8f * Ds, A(tint, alpha));
+            if (glyph == "target") IslandGlyphs.DrawSharp(g, glyph, ix, cy, 0.8f * Ds, A(tint, alpha));
+            else IslandSharp.Cc(g, glyph, ix, cy, 0.8f * Ds, A(tint, alpha));
             float th = 18 * Ds, sh = 16 * Ds, y = cy - (th + sh) / 2f;
             using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {

@@ -34,6 +34,15 @@ namespace MacDock
             Link(c, "Preview", null, () => { if (Saver.StandBy) Saver.PreviewStandBy(); else Saver.Preview(); });
             Note("Press a key or move the pointer to leave.");
 
+            Head("Home screen to lock screen");
+            c = NewCard();
+            Toggle(c, "Wallpaper transition", Saver.Transition, v => SetCfg.SetBool("screensaver-lock-transition", v));
+            Toggle(c, "Same picture on the Windows lock screen", Saver.LockSync, v => SetCfg.SetBool("screensaver-lock-sync", v));
+            Link(c, "Preview transition", null, Saver.PreviewTransition);
+            Note("The Wallpaper style plays your desktop's video or picture.");
+            Note("Lock Screen in MacDock animates first; Win + L locks at once.");
+            Note("Windows shows a still picture on its lock screen.");
+
             Head("StandBy screens");
             Note("Click a picture to include or remove that screen.");
             StandByGalleryOnPage();

@@ -156,7 +156,7 @@ namespace MacDock
             c.G.Restore(state);
             string path = shot.Path;
             c.AddHit(Rectangle.Round(box), () => { try { Process.Start(path); ClosePanel(); } catch (Exception ex) { Program.Log("Island memory: " + ex.Message); } });
-            StackSymbols.Draw(c.G, "photo", box.Left + 16 * s, box.Bottom - 14 * s, 0.62f * s, c.Fade(Color.White));
+            IslandSharp.Stack(c.G, "photo", box.Left + 16 * s, box.Bottom - 14 * s, 0.62f * s, c.Fade(Color.White));
             CardText(c, "Memory from " + shot.Taken.ToString("d MMMM yyyy"), boldFont, Color.White, box.Left + 28 * s, box.Bottom - 24 * s, box.Width - 36 * s, 20 * s);
         }
 

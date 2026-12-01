@@ -31,7 +31,7 @@ namespace MacDock
                         brush.ScaleTransform(k, k);
                         g.FillPath(brush, path);
                     }
-                else StackSymbols.Draw(g, "music", box.Left + box.Width / 2, box.Top + box.Height / 2, 3f * box.Width / 176, S.Gray(a));
+                else IslandSharp.Stack(g, "music", box.Left + box.Width / 2, box.Top + box.Height / 2, 3f * box.Width / 176, S.Gray(a));
             }
 
             void Scrubber(Graphics g, float left, float y, float w, int a)
@@ -49,8 +49,8 @@ namespace MacDock
             {
                 float s = S.Ds, volume = Audio.Volume;
                 if (volume < 0) return;
-                CcGlyphs.Draw(g, "speaker0", left + 8 * s, y + 3 * s, 0.8f * s, S.Gray(a));
-                CcGlyphs.Draw(g, "speakerwave", left + w - 8 * s, y + 3 * s, 0.8f * s, S.Gray(a));
+                IslandSharp.Cc(g, "speaker0", left + 8 * s, y + 3 * s, 0.8f * s, S.Gray(a));
+                IslandSharp.Cc(g, "speakerwave", left + w - 8 * s, y + 3 * s, 0.8f * s, S.Gray(a));
                 S.Slider(g, new RectangleF(left + 28 * s, y, w - 60 * s, 6 * s), volume, S.White(a), a, f => Audio.Volume = f);
                 S.AddWheel(Rectangle.Round(new RectangleF(left, y - 10 * s, w, 26 * s)), "volume", volume, f => Audio.Volume = f);
             }
@@ -59,10 +59,10 @@ namespace MacDock
 
             void Transport(Graphics g, float cx, float cy, string glyph, float scale, int a, Action act)
             {
-                var r = new RectangleF(cx - 26 * S.Ds, cy - 24 * S.Ds, 52 * S.Ds, 48 * S.Ds);
-                if (r.Contains(S.Pointer)) S.Dot(g, IslandSheet.A(Color.FromArgb(36, 255, 255, 255), a), cx, cy, 46 * S.Ds);
-                IslandGlyphs.Draw(g, glyph, cx, cy, scale * S.Ds, S.White(a));
-                S.AddHit(Rectangle.Round(r), () => { act(); S.Changed(); });
+                var r = new RectangleF(cx - 23 * S.Ds, cy - 23 * S.Ds, 46 * S.Ds, 46 * S.Ds);
+                if (!PressFx.On && r.Contains(S.Pointer)) S.Dot(g, IslandSheet.A(Color.FromArgb(36, 255, 255, 255), a), cx, cy, 46 * S.Ds);
+                IslandGlyphs.DrawSharp(g, glyph, cx, cy, scale * S.Ds, S.White(a));
+                S.AddRoundHit(Rectangle.Round(r), () => { act(); S.Changed(); });
             }
         }
 

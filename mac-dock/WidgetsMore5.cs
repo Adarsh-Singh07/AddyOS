@@ -400,7 +400,7 @@ namespace MacDock
                 return l;
             }
             ask = null;
-            l.Add(WidgetRow.Buttons(B("Lock", () => { Widgets.ClosePopover(); LockWorkStation(); }), B("Sleep", () => Ask("Put this PC to sleep?", () => Application.SetSuspendState(PowerState.Suspend, false, false)))));
+            l.Add(WidgetRow.Buttons(B("Lock", () => { Widgets.ClosePopover(); Saver.Lock(); }), B("Sleep", () => Ask("Put this PC to sleep?", () => Application.SetSuspendState(PowerState.Suspend, false, false)))));
             l.Add(WidgetRow.Buttons(B("Restart", () => Ask("Restart this PC now?", () => Exit(0x02))), B("Shut Down", () => Ask("Shut down this PC now?", () => Exit(0x08)))));
             return l;
         }

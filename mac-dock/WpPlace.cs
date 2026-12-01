@@ -74,7 +74,7 @@ namespace MacDock
 
         public static event Action Changed; // a drive or share came or went (raised off the calling thread)
 
-        static bool Reachable(string root)
+        public static bool Reachable(string root)
         {
             if (home == null) home = Path.GetPathRoot(AppPaths.ExeDir);
             if (string.IsNullOrEmpty(root) || string.Equals(root, home, StringComparison.OrdinalIgnoreCase)) return true;
@@ -117,6 +117,13 @@ namespace MacDock
             ulong free, total, all;
             if (string.IsNullOrEmpty(probe) || !GetDiskFreeSpaceEx(probe, out free, out total, out all)) return null;
             return free >= 1UL << 30 ? (free / (double)(1UL << 30)).ToString("0.#") + " GB free" : (free >> 20) + " MB free";
+        }
+
+        // False only when the folder's drive answers and has less than "need" bytes free.
+        public static bool Fits(string folder, long need)
+        {
+            ulong free, total, all;
+            return !GetDiskFreeSpaceEx(folder, out free, out total, out all) || free >= (ulong)need;
         }
 
         // null when MacDock can create its subfolders there and write; else why not.

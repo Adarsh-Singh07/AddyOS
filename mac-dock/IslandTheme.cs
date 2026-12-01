@@ -48,9 +48,9 @@ namespace MacDock
         public const float PopGap = 10, PopLineGap = 8, CapHeight = 0.72f;
 
         // doc.on.doc: two rounded pages, the front one covering the back.
-        public static void DocOnDoc(Graphics g, float cx, float cy, Color c)
+        public static void DocOnDoc(Graphics g, float cx, float cy, Color c, float line = 1.6f)
         {
-            using (var pen = new Pen(c, 1.6f) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round, StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+            using (var pen = new Pen(c, line) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round, StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
             using (var front = Layered.RoundedRect(new RectangleF(cx - 6.5f, cy - 4f, 10f, 12f), 2.4f))
             {
                 g.DrawPath(pen, front);

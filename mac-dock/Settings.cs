@@ -863,24 +863,27 @@ namespace MacDock
         Point lastMouse;
         bool wasDown, closing, shownFully;
 
-        public static void Open(Control owner, Rectangle button, string[] options, int selected, Action<int> picked)
+        readonly Image[] icons; // optional, one per option (entries may be null)
+
+        public static void Open(Control owner, Rectangle button, string[] options, int selected, Action<int> picked, Image[] icons = null)
         {
             if (Current != null) Current.Close();
-            Current = new SetPopup(owner, button, options, selected, picked);
+            Current = new SetPopup(owner, button, options, selected, picked, icons);
             Current.Show(owner.FindForm()); // owned: always above the settings window
         }
 
         public static void Dismiss() { if (Current != null) Current.FadeOut(); }
 
-        SetPopup(Control owner, Rectangle button, string[] options, int selected, Action<int> picked)
+        SetPopup(Control owner, Rectangle button, string[] options, int selected, Action<int> picked, Image[] icons)
         {
-            Owner_ = owner; this.options = options; this.selected = selected; this.picked = picked;
+            this.icons = icons;
+            Owner_ = owner;this.options = options; this.selected = selected; this.picked = picked;
             SetStyle(ControlStyles.Selectable, false);
             hover = selected;
             lastMouse = Cursor.Position;
             int textW = 0;
             foreach (string o in options) textW = Math.Max(textW, SetText.MeasureText(o, Typography.Secondary(), new Size(int.MaxValue, RowH), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width);
-            int w = Math.Max(button.Width + 8, textW + 62), h = options.Length * RowH + 2 * Pad;
+            int w = Math.Max(button.Width + 8, textW + 62 + (icons == null ? 0 : 24)), h =options.Length * RowH + 2 * Pad;
             Rectangle area = Screen.FromRectangle(button).WorkingArea;
             // As on macOS, the current choice sits over the button; the list is then kept on screen.
             int x = Math.Max(area.Left + 6, Math.Min(button.Right + 4 - w, area.Right - w - 6));
@@ -1050,7 +1053,9 @@ namespace MacDock
                                 float cx = row.Left + 13, cy = row.Top + row.Height / 2f;
                                 g.DrawLines(p, new[] { new PointF(cx - 4.5f, cy + 0.5f), new PointF(cx - 1.5f, cy + 3.5f), new PointF(cx + 4.5f, cy - 4f) });
                             }
-                        using (var b = new SolidBrush(fg)) g.DrawString(options[i], Typography.Secondary(), b, new RectangleF(row.Left + 24, row.Top, row.Width - 26, row.Height), middle);
+                        if (icons != null && icons[i] != null) g.DrawImage(icons[i], row.Left + 24, row.Top + (row.Height - 18) / 2, 18, 18);
+                        float lead = icons == null ? 24 : 48;
+                        using (var b = new SolidBrush(fg)) g.DrawString(options[i], Typography.Secondary(), b, new RectangleF(row.Left + lead, row.Top, row.Width - lead - 2, row.Height), middle);
                     }
             }
             LiveBlur.Set(this, new GlassShape(new RectangleF(M + 0.5f, M + 0.5f, menu.Width - 1, menu.Height - 1), Radius));
@@ -1089,6 +1094,8 @@ namespace MacDock
 
         public string[] Options { get { return options; } set { options = value ?? new string[0]; Invalidate(); } }
         public int Index { get { return index; } set { index = value; Invalidate(); } }
+        public Image[] Icons; // optional, one per option
+        Image IconAt { get { return Icons != null && index >= 0 && index < Icons.Length ? Icons[index] : null; } }
 
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
@@ -1106,7 +1113,7 @@ namespace MacDock
         {
             string text = index >= 0 && index < options.Length ? options[index] : "";
             int tw = SetText.MeasureText(text, Typography.Secondary(), new Size(int.MaxValue, Height), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
-            int w = Math.Min(Width, Math.Max(64, tw + 46));
+            int w = Math.Min(Width, Math.Max(64, tw + 46 + (IconAt == null ? 0 : 24)));
             return new Rectangle(Width - w, (Height - 28) / 2, w, 28);
         }
 
@@ -1115,7 +1122,7 @@ namespace MacDock
             base.OnClick(e);
             if (closedByPress) { closedByPress = false; return; }
             if (!Enabled || options.Length == 0) return;
-            SetPopup.Open(this, RectangleToScreen(Capsule()), options, index, n => { if (IsDisposed) return; index = n; Invalidate(); if (Changed != null) Changed(n); });
+            SetPopup.Open(this, RectangleToScreen(Capsule()), options, index, n => { if (IsDisposed) return; index = n; Invalidate(); if (Changed != null) Changed(n); }, Icons);
             Invalidate();
         }
 
@@ -1140,7 +1147,9 @@ namespace MacDock
             }
             string text = index >= 0 && index < options.Length ? options[index] : "";
             Color fg = Enabled ? SetUi.Text : SetUi.Dim;
-            SetText.DrawText(g, text, Typography.Secondary(), new Rectangle(c.X + 12, c.Y, c.Width - 42, c.Height), fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            int lead = IconAt == null ? 0 : 24;
+            if (lead > 0) g.DrawImage(IconAt, c.X + 10, c.Y + (c.Height - 18) / 2, 18, 18);
+            SetText.DrawText(g, text, Typography.Secondary(), new Rectangle(c.X + 12 + lead, c.Y, c.Width - 42 - lead, c.Height),fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             float cx = c.Right - 14, cy = c.Y + c.Height / 2f;
             using (var b = new SolidBrush(dark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0))) g.FillEllipse(b, cx - 10, cy - 10, 20, 20);
             using (var pen = new Pen(fg, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
@@ -1187,8 +1196,43 @@ namespace MacDock
 
         int IndexAt(Point p) { for (int i = 0; i < Cells.Count; i++) if (Rect(i).Contains(p)) return i; return -1; }
 
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int i = IndexAt(e.Location); if (i != hover) { hover = i; Invalidate(); } }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hover != -1) { hover = -1; Invalidate(); } }
+        // Each tile (picture, rounded corners, badge) is scaled once and then only copied: scaling fifty pictures on
+        // every repaint made the page stutter. The copy is replaced when the badge changes.
+        sealed class Art { public int Badge; public Bitmap Picture; }
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Bitmap, Art> arts = new System.Runtime.CompilerServices.ConditionalWeakTable<Bitmap, Art>();
+        static Bitmap TileArt(Bitmap thumb, int badge)
+        {
+            Art art = arts.GetValue(thumb, k => new Art());
+            if (art.Picture != null && art.Badge == badge) return art.Picture;
+            var done = new Bitmap(TW, TH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var flat = new Bitmap(TW, TH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            {
+                var all = new Rectangle(0, 0, TW, TH);
+                using (var g = Graphics.FromImage(flat))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(thumb, all);
+                    if (badge != WallBadge.None) WallBadge.Draw(g, all, badge);
+                }
+                using (var g = Graphics.FromImage(done))
+                using (var brush = new TextureBrush(flat))
+                using (var path = SetUi.Round(new RectangleF(0, 0, TW, TH), 9))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.FillPath(brush, path);
+                }
+            }
+            if (art.Picture != null) art.Picture.Dispose();
+            art.Picture = done; art.Badge = badge;
+            return done;
+        }
+
+        void InvalidateTile(int i) { if (i >= 0) { Rectangle r = Rect(i); r.Inflate(5, 5); Invalidate(r); } }
+        void Hover(int i) { if (i == hover) return; InvalidateTile(hover); hover = i; InvalidateTile(hover); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Hover(IndexAt(e.Location)); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Hover(-1); }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
@@ -1212,18 +1256,13 @@ namespace MacDock
             {
                 Rectangle r = Rect(i);
                 if (!e.ClipRectangle.IntersectsWith(new Rectangle(r.X - 4, r.Y - 4, r.Width + 8, r.Height + LabelH + 8))) continue;
-                using (var path = SetUi.Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 9))
-                {
-                    var old = g.Clip;
-                    g.SetClip(path, CombineMode.Intersect);
-                    if (Cells[i].Thumb != null) g.DrawImage(Cells[i].Thumb, r);
-                    if (Cells[i].Badge != WallBadge.None) WallBadge.Draw(g, r, Cells[i].Badge);
-                    g.Clip = old;
-                    if (i == Selected)
-                        using (var p = new Pen(SetUi.Accent, 3f)) g.DrawPath(p, SetUi.Round(new RectangleF(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), 11));
-                    else
-                        using (var p = new Pen(i == hover ? SetUi.Dim : SetUi.CardLine, 1f)) g.DrawPath(p, path);
-                }
+                if (Cells[i].Thumb != null) g.DrawImageUnscaled(TileArt(Cells[i].Thumb, Cells[i].Badge), r.X, r.Y);
+                if (i == Selected)
+                    using (var p = new Pen(SetUi.Accent, 3f))
+                    using (var ring = SetUi.Round(new RectangleF(r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4), 11)) g.DrawPath(p, ring);
+                else
+                    using (var p = new Pen(i == hover ? SetUi.Dim : SetUi.CardLine, 1f))
+                    using (var path = SetUi.Round(new RectangleF(r.X, r.Y, r.Width, r.Height), 9)) g.DrawPath(p, path);
                 SetText.DrawText(g, Cells[i].Title, Typography.Caption(), new Rectangle(r.X, r.Bottom + 3, r.Width, LabelH - 3), i == Selected ? SetUi.Text : SetUi.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             }
         }
@@ -1806,6 +1845,8 @@ namespace MacDock
             page("menubar", "Menu Bar", "", Color.FromArgb(120, 120, 128));
             page("controlcenter", "Control Center", "\uE9E9", Color.FromArgb(120, 120, 128));
             page("island", "Dynamic Island", "\uEA8F", Color.FromArgb(90, 90, 96));
+            page("island-nowplaying", "Now Playing", "", Color.FromArgb(255, 45, 85));
+            page("island-siri", "Siri","", Color.FromArgb(94, 92, 230));
             section("Tools");
             page("capture", "Screenshots & Recording", "\uE722", Color.FromArgb(10, 132, 255));
             page("shortcuts", "Shortcuts & Gestures", "\uE765", Color.FromArgb(99, 99, 106));
@@ -1937,9 +1978,9 @@ namespace MacDock
         static readonly string[][] SubPages =
         {
             // key, parent, title, row symbol
-            new[] { "island-widgets", "island", "Widgets", "\uE8A9" }, new[] { "island-nowplaying", "island", "Now Playing", "\uE8D6" },
+            new[] { "island-widgets", "island", "Widgets", "\uE8A9" },
             new[] { "island-alerts", "island", "Alerts", "\uE7E7" }, new[] { "island-popups", "island", "Pop-ups", "\uE8BD" },
-            new[] { "island-gestures", "island", "Gestures", "\uE7C9" }, new[] { "island-siri", "island", "Siri", "\uE720" },
+            new[] { "island-gestures", "island", "Gestures", "\uE7C9" },
             new[] { "island-internet", "island", "Internet", "\uE774" }, new[] { "island-advanced", "island", "Advanced", "\uE72E" },
             new[] { "menubar-readouts", "menubar", "System Readouts" }, new[] { "menubar-order", "menubar", "Item Order" },
             new[] { "tray", "menubar", "Tray Icons" }, new[] { "touchpad", "shortcuts", "Touchpad Gestures", "\uE962" },
@@ -2181,7 +2222,10 @@ namespace MacDock
         public bool PreFilterMessage(ref Message m)
         {
             if (m.Msg != 0x020A || !Visible || AvatarCrop.IsOpen) return false;
-            if (WhatsNewForm.Under(Cursor.Position)) return false; // a window over Settings scrolls itself
+            // This filter sees every window's wheel: Launchpad, the island or widgets over Settings scroll themselves.
+            Control under = Control.FromChildHandle(m.HWnd);
+            Form owner = under == null ? null : under.FindForm();
+            if (owner != this && (owner == null || owner != SetPopup.Current)) return false;
             if (SetPopup.Current != null) { SetPopup.Dismiss(); return true; }
             if (!Bounds.Contains(Cursor.Position)) return false;
             int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
@@ -2220,12 +2264,13 @@ namespace MacDock
             double refMs = dm.Dt * 1000.0; dm.Dispose();
             lines.Add("refresh interval ms: " + refMs.ToString("0.00") + " (" + (1000.0 / refMs).ToString("0") + " Hz); window " + f.Width + "x" + f.Height);
             benching = true;
-            foreach (bool nosnap in new[] { true, false })
-                foreach (string page in new[] { "general", "menubar", "widgets", "island", "icons", "sys-network" })
+            foreach (bool nosnap in new[] { false })
+                foreach (string page in new[] { "wallpaper", "wallpaper-aerial", "widgets" })
                 {
                     NoSnap = nosnap;
                     try { f.GoTo(page, false); } catch (Exception ex) { lines.Add("page " + page + " not built outside the dock: " + ex.Message); continue; } pump(1500);
                     bGap.Clear(); bCost.Clear(); bPaint.Clear();
+                    if (f.body.Height > f.viewport.Height) { f.DropPageBitmap(); var one = Stopwatch.StartNew(); f.PageSnapshot(); double full = one.Elapsed.TotalMilliseconds; foreach (Control k in f.body.Controls) if (k is SetWallGrid) { k.Invalidate(); break; } one.Restart(); f.PageSnapshot(); lines.Add("snapshot " + page + ": whole page " + full.ToString("0") + " ms, after one part changed " + one.Elapsed.TotalMilliseconds.ToString("0.0") + " ms"); }
                     // a fast flick: 5 wheel notches per 16 ms frame-ish for ~1.2 s, then down/up
                     for (int pass = 0; pass < 2; pass++)
                     {
@@ -2365,8 +2410,9 @@ namespace MacDock
             body.Top = -scroll;
             body.Update();
             s.Visible = false;
-            if (!GpuSurface.Usable) DropPageBitmap(); // CPU path: as before, nothing is kept
         }
+
+        bool Scrolling { get { return snap != null || (vsync != null && vsync.Active); } }
 
         float scrollF, scrollTarget; Spring scrollS = new Spring(0);
         VsyncDriver vsync; readonly FrameClock vsyncClock = new FrameClock();
@@ -3267,8 +3313,14 @@ namespace MacDock
                     Head("File Share");
                     c = NewCard();
                     Toggle(c, "Send and receive with phones and computers", PhoneShareServer.Enabled, v => { PhoneShareServer.Enabled = v; Panels.CcSetMember("iphone", v); });
-                    Link(c, "Open File Share", null, () => PhoneShareWindow.Open(null));
+                    Link(c, "Open File Share", null, () => ShareCard.Open(null));
                     Note("Shares over the same Wi-Fi by code or address; not AirDrop.");
+                    c = NewCard();
+                    FolderRows(c, "received files", PhoneShareServer.ChosenDir, PhoneShareServer.DefaultDir, PhoneShareServer.ChooseDir, PhoneShareServer.ResetDir, () =>
+                    {
+                        try { string d = PhoneShareServer.ChosenDir; System.IO.Directory.CreateDirectory(d); System.Diagnostics.Process.Start("explorer.exe", "\"" + d + "\""); }
+                        catch (Exception ex) { Program.Log(ex); }
+                    });
 
                     Head("Screen Mirroring");
                     c = NewCard();
@@ -3319,7 +3371,7 @@ namespace MacDock
                     Head("Folders");
                     c = NewCard();
                     Toggle(c, "Show folders in Launchpad", LaunchpadFolders.Shown, v => { SetCfg.SetBool("launchpad-folders", v); MissionControl.FoldersChanged(); });
-                    Note("Right-click a folder in Launchpad to hide it.");
+                    Note("Right-click a folder or app in Launchpad to hide it.");
                     List<string> hiddenFolders = LaunchpadFolders.Names().Where(LaunchpadFolders.IsHidden).ToList();
                     if (hiddenFolders.Count > 0)
                     {
@@ -3660,7 +3712,7 @@ namespace MacDock
                     Head("Power");
                     c = NewCard();
                     Link(c, "Sleep", null, () => Application.SetSuspendState(PowerState.Suspend, false, false));
-                    Link(c, "Lock screen", "Win + L", () => Process.Start("rundll32.exe", "user32.dll,LockWorkStation"));
+                    Link(c, "Lock screen", "Win + L", Saver.Lock);
                     Link(c, "Restart...", null, Confirm("Restart this PC now?", () => Process.Start("shutdown", "/r /t 0")));
                     Link(c, "Shut down...", null, Confirm("Shut down this PC now?", () => Process.Start("shutdown", "/s /t 0")));
                 }

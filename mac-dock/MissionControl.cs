@@ -519,7 +519,13 @@ namespace MacDock
 
         static bool InFolder(Tile t, string folder)
         {
-            return string.Equals(LaunchpadFolders.Of(t.Target), folder, StringComparison.OrdinalIgnoreCase);
+            return !LaunchpadFolders.IsAppHidden(t.Target) && string.Equals(LaunchpadFolders.Of(t.Target), folder, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Hidden on its own or with its folder: only the Hidden category and search show it.
+        static bool Concealed(Tile t)
+        {
+            return LaunchpadFolders.IsAppHidden(t.Target) || LaunchpadFolders.IsHidden(LaunchpadFolders.Of(t.Target));
         }
 
         // A folder was hidden or unhidden, or the folders switch changed: refill an open page, rebuild the hidden spare.
@@ -553,7 +559,7 @@ namespace MacDock
             foreach (Tile t in allTiles)
             {
                 string f = LaunchpadFolders.Of(t.Target);
-                if (LaunchpadFolders.IsHidden(f)) continue;
+                if (Concealed(t)) continue;
                 if (f == null || !folders) { if (!LaunchpadPins.Contains(t.Target)) result.Add(t); continue; } // pinned apps live in the top row
                 if (!seen.Add(f)) continue;
                 if (LaunchpadPins.Contains("folder:" + f)) continue;
@@ -578,7 +584,7 @@ namespace MacDock
                 else
                 {
                     Tile app = allTiles.FirstOrDefault(t => string.Equals(t.Target, key, StringComparison.OrdinalIgnoreCase));
-                    if (app != null) list.Add(new Tile { Name = app.Name, Target = app.Target, Icon = app.Icon, PinRow = true });
+                    if (app != null && !Concealed(app)) list.Add(new Tile { Name = app.Name, Target = app.Target, Icon = app.Icon, PinRow = true });
                 }
             }
             return list;
@@ -586,10 +592,21 @@ namespace MacDock
 
         void ApplyFilter()
         {
+            if (category == HiddenCategory && !allTiles.Any(Concealed)) category = "All";
             if (search.Length == 0 && category != "All" && openFolder == null)
             {
                 string cat = category;
-                tiles = SortTiles(allTiles.Where(t => !LaunchpadFolders.IsHidden(LaunchpadFolders.Of(t.Target)) && AppCategories.Of(t.Target, t.Name) == cat).ToList());
+                if (cat == HiddenCategory) tiles = SortTiles(allTiles.Where(Concealed).ToList());
+                else if (cat == AllAppsCategory)
+                {
+                    List<Tile> shown = allTiles.Where(t => !Concealed(t)).ToList();
+                    if (LaunchpadFolders.Shown)
+                        shown.AddRange(LaunchpadFolders.Names().Where(f => !LaunchpadFolders.IsHidden(f))
+                            .Select(f => new Tile { Name = f, Folder = f, Members = allTiles.Where(m => InFolder(m, f)).ToList() })
+                            .Where(t => t.Members.Count > 0).ToList());
+                    tiles = SortTiles(shown);
+                }
+                else tiles = SortTiles(allTiles.Where(t => !Concealed(t) && AppCategories.Of(t.Target, t.Name) == cat).ToList());
                 return;
             }
             if (search.Length == 0)
@@ -679,7 +696,10 @@ namespace MacDock
 
         static readonly string[] PanelCategories = { "Productivity & Finance", "Social", "Utilities", "Shopping & Food", "Creativity", "Information & Reading", "Entertainment", "Games" };
         static readonly string[] ClassicCategories = { "All", "Productivity & Finance", "Creativity", "Utilities", "Information & Reading", "Games", "Entertainment", "Social", "Shopping & Food" };
-        string[] Categories { get { return panelStyle ? PanelCategories : ClassicCategories; } } // the panel has no "All": a second click on the lit chip clears it
+        const string AllAppsCategory = "All Apps"; // first chip of the panel: every app that isn't hidden, plus the folders
+        const string HiddenCategory = "Hidden";    // last chip: the hidden apps; there only while something is hidden
+        string[] shownChips;                    // the chips as last laid out (LayoutChips)
+        string[] Categories { get { return shownChips ?? (panelStyle ? PanelCategories : ClassicCategories); } } // the panel has no "All": a second click on the lit chip clears it
         string category = "All";
         int chipScroll, chipHover = -1, chipTotal;
         readonly List<Rectangle> chipRects = new List<Rectangle>();
@@ -701,6 +721,10 @@ namespace MacDock
         void LayoutChips()
         {
             chipRects.Clear();
+            var names = new List<string>(panelStyle ? PanelCategories : ClassicCategories);
+            if (panelStyle) names.Insert(0, AllAppsCategory); // Classic already starts with "All"
+            if (allTiles.Any(Concealed)) names.Add(HiddenCategory);
+            shownChips = names.ToArray();
             int x = 0;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 foreach (string c in Categories)
@@ -1232,14 +1256,44 @@ namespace MacDock
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (LiveBlur.On)
                 using (GraphicsPath inside = Layered.RoundedRect(pn, radius)) g.SetClip(inside, CombineMode.Exclude);
-            for (int k = 6; k >= 1; k--)
+            else g.SetClip(Rectangle.Inflate(pn, -radius, -radius), CombineMode.Exclude); // covered by the glass
+            // Painted once and then copied: scrolling redraws the corners every frame.
+            const int Reach = ShadowSpread + ShadowDrop;
+            if (shadowArt == null || shadowSize != pn.Size || shadowRadius != radius)
             {
-                Rectangle sr = Rectangle.Inflate(pn, k * 3, k * 3); sr.Offset(0, k * 3);
-                using (GraphicsPath sp = Layered.RoundedRect(sr, radius + k * 3))
-                using (var sb = new SolidBrush(Color.FromArgb(9, 0, 0, 0)))
+                if (shadowArt != null) shadowArt.Dispose();
+                shadowArt = new Bitmap(pn.Width + Reach * 2, pn.Height + Reach * 2, PixelFormat.Format32bppPArgb);
+                shadowSize = pn.Size; shadowRadius = radius;
+                using (Graphics a = Graphics.FromImage(shadowArt)) PaintShadow(a, new Rectangle(Reach, Reach, pn.Width, pn.Height), radius);
+            }
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(shadowArt, new Rectangle(pn.X - Reach, pn.Y - Reach, shadowArt.Width, shadowArt.Height), 0, 0, shadowArt.Width, shadowArt.Height, GraphicsUnit.Pixel);
+            g.Restore(st);
+        }
+
+        const int ShadowSpread = 30, ShadowDrop = 8, ShadowPeak = 52; // Peak is the darkest alpha; the shadow's own edge gets half of it
+        static Bitmap shadowArt;
+        static Size shadowSize;
+        static int shadowRadius;
+
+        // One wide blur, a little below the panel: 1px layers whose total follows a smoothstep, so no bands show.
+        static void PaintShadow(Graphics g, Rectangle pn, int radius)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SetClip(Rectangle.Inflate(pn, -radius, -radius), CombineMode.Exclude);
+            float total = 0;
+            for (int d = ShadowSpread; d >= -ShadowDrop - 4; d--)
+            {
+                float t = Math.Min(1f, (ShadowSpread - d + 1) / (2f * ShadowSpread + 1));
+                int a = (int)Math.Round((ShadowPeak * t * t * (3 - 2 * t) - total) * 255 / (255 - total));
+                if (a <= 0) continue;
+                total += a * (255 - total) / 255;
+                Rectangle sr = Rectangle.Inflate(pn, d, d); sr.Offset(0, ShadowDrop);
+                using (GraphicsPath sp = Layered.RoundedRect(sr, Math.Max(1, radius + d)))
+                using (var sb = new SolidBrush(Color.FromArgb(a, 0, 0, 0)))
                     g.FillPath(sb, sp);
             }
-            g.Restore(st);
         }
 
         void DrawHeader(Graphics g)
@@ -1468,8 +1522,14 @@ namespace MacDock
                 using (var placeholder = new SolidBrush(Color.FromArgb(22, 255, 255, 255)))
                 {
                     nf.LineAlignment = StringAlignment.Near;
+                    // A name that does not grow is not drawn again: it is copied from the grid cache, so it cannot
+                    // move or change weight. Only a name being typed is painted live.
+                    bool lifted = paintScale != 1 && paintLift != null && (t.Folder != null || t.Icon != null);
+                    iconOnly = gridCache != null && t.Edit == null;
+                    cacheShift = offset - area.Top;
+                    if (iconOnly) CopyCachedCell(g, cell, icon, cacheShift, lifted ? LabelRect(cell, icon) : Rectangle.Empty);
                     PaintTile(g, t, cell, icon, nf, white, placeholder);
-                    paintScale = 1; paintLift = null;
+                    paintScale = 1; paintLift = null; iconOnly = false;
                 }
                 g.Restore(state);
             }
@@ -1499,6 +1559,21 @@ namespace MacDock
                 using (var b = new SolidBrush(Color.FromArgb(170, 255, 255, 255)))
                     g.DrawString(message, Typography.FontFor(NameFont, message), b, new Rectangle(0, area.Top + 40, Width, 30), Typography.Format(StringAlignment.Center));
             }
+        }
+
+        bool iconOnly; // PaintTile leaves the name out
+
+        // One cell of the cached grid, pixel for pixel, except where the icon is (that is drawn over it, scaled).
+        void CopyCachedCell(Graphics g, Rectangle cell, Rectangle icon, int shift, Rectangle growing)
+        {
+            GraphicsState st = g.Save();
+            g.ExcludeClip(Rectangle.Inflate(icon, 3, 3));
+            if (!growing.IsEmpty) g.ExcludeClip(growing); // the growing name is drawn over it
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.DrawImage(gridCache, cell, cell.X, cell.Y + shift, cell.Width, cell.Height, GraphicsUnit.Pixel);
+            g.Restore(st);
         }
 
         int lastStaticKey = int.MinValue; // identifies what the header, search box and background currently show
@@ -1613,11 +1688,14 @@ namespace MacDock
         void PaintTile(Graphics g, Tile t, Rectangle cell, Rectangle icon, StringFormat nameFormat, Brush white, Brush placeholder)
         {
             if (t.Folder == null && t.Icon == null) CachedIcon(t);
-            // only the icon grows or dips, about its centre; the name below is drawn unscaled
-            if (paintScale != 1 && paintLift != null && (t.Folder != null || t.Icon != null)) DrawScaledIcon(g, t, icon);
+            if (paintScale != 1 && paintLift != null && (t.Folder != null || t.Icon != null))
+            {
+                DrawScaledTile(g, t, cell, icon); // growing or dipping (LaunchpadHover.cs)
+            }
             else if (t.Folder != null) DrawFolderIcon(g, t, icon);
             else if (t.Icon != null) { long tq2 = System.Diagnostics.Stopwatch.GetTimestamp(); g.DrawImage(t.Icon, icon); double tm2 = (System.Diagnostics.Stopwatch.GetTimestamp() - tq2) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (tm2 > 80) Program.Log("SLOW tile icon " + tm2.ToString("0") + " ms: " + t.Shown); }
             else using (GraphicsPath p = Layered.RoundedRect(icon, icon.Width * 0.22f)) g.FillPath(placeholder, p);
+            if (iconOnly) return;
             if (panelStyle) { PaintPanelTile(g, t, cell, icon, nameFormat, white); return; }
 
             nameFormat.FormatFlags |= StringFormatFlags.NoWrap;
@@ -1894,7 +1972,7 @@ namespace MacDock
             dropKind = DropKind.None;
             dropTile = null;
             Tile src = dragSource;
-            if (src == null || page != Page.Apps || search.Length > 0) return;
+            if (src == null || page != Page.Apps || search.Length > 0 || (openFolder == null && (category == AllAppsCategory || category == HiddenCategory))) return; // nothing to rearrange there
 
             int index; bool onButton;
             HitTest(p, out index, out onButton);
@@ -2177,18 +2255,37 @@ namespace MacDock
 
         void HideFolder(Tile folderTile)
         {
-            LaunchpadFolders.SetHidden(folderTile.Folder, true);
+            SetFolderHidden(folderTile.Folder, true);
+        }
+
+        void SetFolderHidden(string folder, bool hide)
+        {
+            LaunchpadFolders.SetHidden(folder, hide);
             selected = -1;
             hover = -1;
             ApplyFilter();
             LayoutAll();
             dirty = true;
+            lastStaticKey = int.MinValue; // the Hidden chip may have appeared or gone
+            Kick();
+        }
+
+        void SetAppHidden(Tile t, bool hide)
+        {
+            LaunchpadFolders.SetAppHidden(t.Target, hide);
+            selected = -1;
+            hover = -1;
+            ApplyFilter();
+            LayoutAll();
+            dirty = true;
+            lastStaticKey = int.MinValue;
             Kick();
         }
 
         void DissolveFolder(Tile folderTile)
         {
-            foreach (Tile m in folderTile.Members) LaunchpadFolders.Set(m.Target, null);
+            // Every app in it, hidden ones too.
+            foreach (Tile m in allTiles.Where(a => string.Equals(LaunchpadFolders.Of(a.Target), folderTile.Folder, StringComparison.OrdinalIgnoreCase))) LaunchpadFolders.Set(m.Target, null);
             LaunchpadPins.Remove("folder:" + folderTile.Folder);
             ShowFolder(null);
         }
@@ -2423,6 +2520,12 @@ namespace MacDock
         // Everything else is in Uninstaller.cs and UninstallFlow.cs.
         void UninstallTile(Tile t) { UninstallFlow.Start(t.Name, t.Target); }
 
+        public static Bitmap IconCopy(string target)
+        {
+            Bitmap b;
+            lock (tileIconCache) return tileIconCache.TryGetValue(target, out b) && b != null ? new Bitmap(b) : null;
+        }
+
         // After an uninstall: drop the tile at once; the Start Menu watcher re-reads the app list.
         public static void ForgetTile(string target)
         {
@@ -2518,6 +2621,28 @@ namespace MacDock
         {
             if (folder == null || !(hide ? Hidden().Add(folder) : Hidden().Remove(folder))) return;
             try { System.IO.File.WriteAllLines(HiddenPath, Hidden().ToArray()); }
+            catch (Exception ex) { Program.Log(ex); }
+        }
+
+        // Single apps the user hid, one id per line (launchpad-hidden-apps.txt).
+        static string HiddenAppsPath { get { return AppPaths.Setting("launchpad-hidden-apps.txt"); } }
+        static HashSet<string> hiddenApps;
+
+        static HashSet<string> HiddenApps()
+        {
+            if (hiddenApps != null) return hiddenApps;
+            hiddenApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try { if (System.IO.File.Exists(HiddenAppsPath)) hiddenApps.UnionWith(System.IO.File.ReadAllLines(HiddenAppsPath).Where(l => l.Length > 0)); }
+            catch (Exception ex) { Program.Log(ex); }
+            return hiddenApps;
+        }
+
+        public static bool IsAppHidden(string target) { return target != null && HiddenApps().Contains(target); }
+
+        public static void SetAppHidden(string target, bool hide)
+        {
+            if (target == null || !(hide ? HiddenApps().Add(target) : HiddenApps().Remove(target))) return;
+            try { System.IO.File.WriteAllLines(HiddenAppsPath, HiddenApps().ToArray()); }
             catch (Exception ex) { Program.Log(ex); }
         }
 

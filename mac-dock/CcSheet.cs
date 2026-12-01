@@ -31,6 +31,7 @@ namespace MacDock
                 case "battery": case "saver": return "battery";
                 case "accessibility": return "accessibility";
                 case "hearing": return "hearing";
+                case "iphone": return "share";
                 default: return null;
             }
         }
@@ -177,6 +178,9 @@ namespace MacDock
                         SliderKnob.Draw(g, track, r.Value, v.Dragging == v.Bars.Count, PanelRow.Scale, fg, Color.FromArgb(62, fg), "sheet" + v.Bars.Count, () => { if (media != null) MediaRefresh(); });
                         v.Bars.Add(new DisplayBar { Track = track, Hit = Rectangle.Intersect(rc, area), Value = r.Value,Set = at => { r.Value = at; if (r.ValueChanged != null) r.ValueChanged(at); } });
                         break;
+                    case RowKind.Custom:
+                        DrawShare(g, rc, fg, dim);
+                        break;
                     case RowKind.Separator:
                         using (var pen = new Pen(Color.FromArgb(40, fg))) g.DrawLine(pen, rc.Left + Sx(8), rc.Top + rc.Height / 2, rc.Right - Sx(8), rc.Top + rc.Height / 2);
                         break;
@@ -203,7 +207,12 @@ namespace MacDock
         }
 
         // 200 ms poll: only a spinning row needs a redraw.
-        bool SheetPoll() { return media.SheetRows.Any(r => r.Spin); }
+        bool SheetPoll()
+        {
+            if (media.Sheet != "share") return media.SheetRows.Any(r => r.Spin);
+            if (shareSeen != ShareCard.State) { shareSeen = ShareCard.State; SheetSet(ShareCard.Rows()); }
+            return false;
+        }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -223,6 +232,7 @@ namespace MacDock
         // Shows what is already known at once, then reads the live state in the background.
         internal static List<PanelRow> SheetFirst(string id, GlassPanel panel)
         {
+            if (id == "share") { ShareCard.Enter(); return ShareCard.Rows(); }
             List<PanelRow> rows = null;
             try { if (id != "localsend" && id != "battery") rows = CachedRows(id, panel); }
             catch (Exception ex) { Program.Log(ex); }

@@ -51,9 +51,21 @@ namespace MacDock
 
     sealed partial class IslandForm
     {
-        sealed class ExtraTimer { public DateTime End; public int Minutes; }
-        readonly List<ExtraTimer> extraTimers = new List<ExtraTimer>();
-        readonly List<double> laps = new List<double>(); // stopwatch seconds at each lap, newest last
+        internal sealed class ExtraTimer { public DateTime End; public int Minutes; }
+        internal static readonly List<ExtraTimer> extraTimers = new List<ExtraTimer>();
+        static readonly Queue<int> extraDone = new Queue<int>(); // minutes of the ones the Island has not announced yet
+
+        internal static void CheckExtraTimers()
+        {
+            for (int i = extraTimers.Count - 1; i >= 0; i--)
+            {
+                if (DateTime.Now < extraTimers[i].End) continue;
+                extraDone.Enqueue(extraTimers[i].Minutes);
+                extraTimers.RemoveAt(i);
+                AlertSounds.Timer();
+            }
+        }
+        static List<double> laps { get { return DeskArt.SharedWatch.Laps; } } // stopwatch seconds at each lap, newest last
 
         static bool MultiTimerOn { get { return IslandCfg.TimerOn && SetCfg.GetBool("island-multitimer", true); } }
         bool LiveShown { get { LiveActivity.Load(); return LiveActivity.On && LiveActivity.Active; } }
@@ -67,16 +79,9 @@ namespace MacDock
 
         void TickExtraTimers()
         {
-            if (!swOn) laps.Clear();
             if (!MultiTimerOn) { extraTimers.Clear(); return; }
-            for (int i = extraTimers.Count - 1; i >= 0; i--)
-            {
-                if (DateTime.Now < extraTimers[i].End) continue;
-                int min = extraTimers[i].Minutes;
-                extraTimers.RemoveAt(i);
-                try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
-                ShowToast("Timer done", min + " min", SysOrange, 5, -1, 8, null, null);
-            }
+            CheckExtraTimers();
+            while (extraDone.Count > 0) ShowToast("Timer done", extraDone.Dequeue() + " min", SysOrange, 5, -1, 8, null, null);
         }
 
         void DrawLiveCard(IslandCardContext c, RectangleF r)
@@ -115,7 +120,7 @@ namespace MacDock
             }
             CardButton(c, right, r.Top + 39 * s, w, 22 * s, swRunning ? "Stop" : "Start", () => { if (!swOn) laps.Clear(); SwToggle(); });
             if (swRunning) CardButton(c, right - w - 6, r.Top + 39 * s, w, 22 * s, "Lap", () => { laps.Add(SwElapsed); if (laps.Count > 99) laps.RemoveAt(0); });
-            else if (swOn) CardButton(c, right - w - 6, r.Top + 39 * s, w, 22 * s, "Reset", () => { swOn = swRunning = false; laps.Clear(); });
+            else if (swOn) CardButton(c, right - w - 6, r.Top + 39 * s, w, 22 * s, "Reset", SwReset);
 
             // The strip: running timers on the left (tap to cancel), quick adds on the right.
             float x = r.Left + 18, tw = 58 * s, cy = r.Top + 71 * s;

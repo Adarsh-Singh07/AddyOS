@@ -511,12 +511,14 @@ namespace MacDock
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && !closing && settled && Note == null) Fx.Down(Local(e));
             if (Note != null && !closing && settled && e.Button == MouseButtons.Left && Note.Down(Local(e), e.Clicks, (ModifierKeys & Keys.Shift) != 0)) Again();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (!closing && settled) Fx.Move(Local(e));
             if (Note != null && !closing && e.Button == MouseButtons.Left && Note.Drag(Local(e))) Again();
         }
 

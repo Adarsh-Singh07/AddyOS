@@ -2,7 +2,9 @@
 // the owner presses Download (pinned address and SHA-256). The server listens on 127.0.0.1 only, runs as its own
 // process (so it cannot take the dock down), ends with the dock and after five idle minutes. Nothing typed or said
 // leaves this PC. Files: %LOCALAPPDATA%\MacDockModels, outside the install folder so updates, reinstalls and
-// uninstalling leave them; only the Delete and Cancel buttons here remove them. Setting (dock.txt): siri-model.
+// uninstalling leave them; only the Delete and Cancel buttons here remove them. The owner may name another folder for
+// the models (siri-model-dir); the runtime stays in the default one, and earlier folders are still read, so nothing
+// disappears. Settings (dock.txt): siri-model, siri-model-dir, siri-model-old.
 
 using System;
 using System.Collections.Generic;
@@ -50,8 +52,15 @@ namespace MacDock
         public const long RuntimeSize = 25416071L;
 
         static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
-        public static string Dir { get { return Path.Combine(Local, "MacDockModels"); } }
-        public static string PartOf(SiriModel m) { return PathOf(m) + ".part"; }
+        public static string DefaultDir { get { return Path.Combine(Local, "MacDockModels"); } }
+        // The chosen download folder, or "" for the default one.
+        public static string Chosen { get { return SetCfg.Get("siri-model-dir") ?? ""; } }
+        public static string Dir { get { string c = Chosen; return c.Length == 0 ? DefaultDir : c; } }
+        public static bool DirReachable { get { return WpPlace.Reachable(Path.GetPathRoot(Dir)); } }
+        static IEnumerable<string> Earlier { get { return (SetCfg.Get("siri-model-old") ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries); } }
+        // Every folder that may hold models: the current one first, then the default and earlier choices.
+        static IEnumerable<string> Folders { get { return new[] { Dir, DefaultDir }.Concat(Earlier).Distinct(StringComparer.OrdinalIgnoreCase); } }
+        public static string PartOf(SiriModel m) { return Path.Combine(Dir, m.File + ".part"); }
 
         // Earlier builds kept the files inside the install folder: they are moved out once, never overwriting anything.
         static SiriModels()
@@ -60,10 +69,10 @@ namespace MacDock
             {
                 string old = Path.Combine(Local, "MacDock", "ai");
                 if (!Directory.Exists(old)) return;
-                Directory.CreateDirectory(Dir);
+                Directory.CreateDirectory(DefaultDir);
                 foreach (string from in Directory.GetFileSystemEntries(old))
                 {
-                    string to = Path.Combine(Dir, Path.GetFileName(from));
+                    string to = Path.Combine(DefaultDir, Path.GetFileName(from));
                     if (File.Exists(to) || Directory.Exists(to)) continue;
                     try { if (Directory.Exists(from)) Directory.Move(from, to); else File.Move(from, to); Program.Log("Siri model files moved: " + Path.GetFileName(from)); }
                     catch (Exception e) { Program.Log("Siri model move " + Path.GetFileName(from) + ": " + e.Message); }
@@ -72,9 +81,43 @@ namespace MacDock
             }
             catch (Exception e) { Program.Log("Siri model move: " + e.Message); }
         }
-        static string RuntimeDir { get { return Path.Combine(Dir, "llama-b12847"); } }
-        public static string PathOf(SiriModel m) { return Path.Combine(Dir, m.File); }
-        public static bool Installed(SiriModel m) { return File.Exists(PathOf(m)); }
+        static string RuntimeDir { get { return Path.Combine(DefaultDir, "llama-b12847"); } }
+        // The model in the first reachable folder that has it, else where a download would put it.
+        public static string PathOf(SiriModel m) { return Find(m.File) ?? Path.Combine(Dir, m.File); }
+        public static bool Installed(SiriModel m) { return Find(m.File) != null; }
+        static string Find(string name)
+        {
+            return Folders.Where(d => WpPlace.Reachable(Path.GetPathRoot(d))).Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
+        }
+
+        // Makes "folder" (empty: the default) the download folder; models already downloaded stay put and stay usable.
+        // Null when done, else why not. Call off the UI thread.
+        public static string Choose(string folder)
+        {
+            folder = (folder ?? "").Trim();
+            if (folder.Length > 3) folder = folder.TrimEnd('\\');
+            if (string.Equals(folder, DefaultDir, StringComparison.OrdinalIgnoreCase)) folder = "";
+            if (Downloading != null) return "Wait for the download to finish, or cancel it first.";
+            if (folder.Length > 0)
+            {
+                if (!Path.IsPathRooted(folder) || folder.IndexOf('|') >= 0) return "Choose a full folder path.";
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    string test = Path.Combine(folder, "macdock-write-test-" + Guid.NewGuid().ToString("N") + ".tmp");
+                    File.WriteAllText(test, "x");
+                    File.Delete(test);
+                }
+                catch (Exception e) { Program.Log("Siri model folder: " + e.Message); return "MacDock can't write to that folder."; }
+            }
+            var earlier = Earlier.ToList();
+            if (Chosen.Length > 0) earlier.Add(Chosen);
+            earlier = earlier.Where(e => !string.Equals(e, folder, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            SetCfg.Set("siri-model-old", earlier.Count == 0 ? null : string.Join("|", earlier.ToArray()), true);
+            SetCfg.Set("siri-model-dir", folder.Length == 0 ? null : folder, true);
+            Program.Log("Siri model download folder: " + (folder.Length == 0 ? "default" : folder));
+            return null;
+        }
 
         public static string Server
         {
@@ -112,12 +155,17 @@ namespace MacDock
             Downloading = m; cancel = false; Message = ""; Done = 0; Total = m.Size;
             var t = new Thread(() =>
             {
-                string zip = Path.Combine(Dir, "runtime.zip.part"), part = PartOf(m);
+                string dir = Dir, zip = Path.Combine(DefaultDir, "runtime.zip.part"), part = Path.Combine(dir, m.File + ".part"), target = Path.Combine(dir, m.File);
                 try
                 {
-                    Directory.CreateDirectory(Dir);
-                    long need = m.Size - (File.Exists(part) ? new FileInfo(part).Length : 0) + (Server == null ? RuntimeSize * 6 : 0) + (1L << 30);
-                    if (new DriveInfo(Path.GetPathRoot(Dir)).AvailableFreeSpace < need) { Message = "Not enough disk space. " + Gb(need) + " must be free."; return; }
+                    if (!WpPlace.Reachable(Path.GetPathRoot(dir))) { Message = "The download folder is offline. Reconnect it or choose another."; return; }
+                    Directory.CreateDirectory(dir);
+                    Directory.CreateDirectory(DefaultDir);
+                    long runtime = Server == null ? RuntimeSize * 6 : 0;
+                    bool together = string.Equals(Path.GetPathRoot(dir), Path.GetPathRoot(DefaultDir), StringComparison.OrdinalIgnoreCase);
+                    long need = m.Size - (File.Exists(part) ? new FileInfo(part).Length : 0) + (together ? runtime : 0) + (1L << 30);
+                    if (!WpPlace.Fits(dir, need)) { Message = "Not enough disk space. " + Gb(need) + " must be free."; return; }
+                    if (!together && runtime > 0 && !WpPlace.Fits(DefaultDir, runtime + (1L << 30))) { Message = "Not enough disk space on " + Path.GetPathRoot(DefaultDir) + " for the runtime."; return; }
                     if (Server == null)
                     {
                         Total = RuntimeSize; Done = 0;
@@ -127,8 +175,8 @@ namespace MacDock
                     }
                     Total = m.Size; Done = 0;
                     Fetch(m.Url, part, m.Sha, m.Size);
-                    File.Delete(PathOf(m));
-                    File.Move(part, PathOf(m));
+                    File.Delete(target);
+                    File.Move(part, target);
                     SetCfg.Set("siri-model", m.Id, false);
                     Message = m.Name + " is ready.";
                 }
@@ -238,11 +286,11 @@ namespace MacDock
             SiriEngine.Stop();
             try
             {
-                File.Delete(PathOf(m));
-                File.Delete(PartOf(m));
+                foreach (string path in new[] { PathOf(m), PartOf(m) }) if (File.Exists(path)) File.Delete(path);
                 Program.Log("Siri model deleted from Settings: " + m.File);
                 // the runtime goes only with the last model, and never while another is coming
-                if (Active == null && Downloading == null && !All.Any(x => File.Exists(PartOf(x))) && Directory.Exists(RuntimeDir)) Directory.Delete(RuntimeDir, true);
+                // (an unplugged folder may still hold models, so it stays then too)
+                if (Active == null && Downloading == null && Folders.All(d => WpPlace.Reachable(Path.GetPathRoot(d))) && !All.Any(x => Find(x.File + ".part") != null) && Directory.Exists(RuntimeDir)) Directory.Delete(RuntimeDir, true);
                 Message = m.Name + " was deleted.";
             }
             catch (Exception e) { Program.Log("Siri model delete: " + e.Message); Message = "Could not delete it: " + e.Message; }
@@ -440,6 +488,20 @@ namespace MacDock
             };
             if (current == "island-siri") watch.Start(); else watch.Dispose();
             Head("On-device model");
+            string chosen = SiriModels.Chosen;
+            bool there = SiriModels.DirReachable;
+            SetCard place = NewCard();
+            SetRow shown = Info(place, chosen.Length == 0 ? "Default folder" : "Chosen folder", null);
+            shown.Sub = SiriModels.Dir;
+            Info(place, "Space", !there ? "Not reachable" : WpPlace.FreeSpace(SiriModels.Dir) ?? "Unknown");
+            Drill(place, RowSymbol.Folder, "Choose folder...", null, () =>
+            {
+                using (var d = new FolderBrowserDialog { Description = "Where should downloaded Siri models go?", SelectedPath = SiriModels.Dir })
+                    if (d.ShowDialog(this) == DialogResult.OK) ChangeSiriFolder(d.SelectedPath);
+            });
+            if (chosen.Length > 0) Drill(place, RowSymbol.Folder, "Use the default folder", null, () => ChangeSiriFolder(""));
+            Note(!there ? "That drive or share is offline: reconnect it or choose another." : "Earlier downloads stay where they are and still work.");
+            if (siriFolderStatus.Length > 0) Note(siriFolderStatus);
             var rows = new Dictionary<SiriModel, SetRow>();
             SiriModel active = SiriModels.Active;
             foreach (SiriModel each in SiriModels.All)
@@ -486,6 +548,21 @@ namespace MacDock
                 row.Value = Progress(); row.Invalidate();
             };
             t.Start();
+        }
+
+        static string siriFolderStatus = "";
+
+        // A slow drive or share is checked off the UI thread.
+        void ChangeSiriFolder(string folder)
+        {
+            siriFolderStatus = "Checking the folder...";
+            BuildPage("island-siri");
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { siriFolderStatus = SiriModels.Choose(folder) ?? ""; }
+                catch (Exception e) { Program.Log(e); siriFolderStatus = "That didn't work. The folder may be offline."; }
+                OnUi(() => { if (current == "island-siri") BuildPage("island-siri"); });
+            });
         }
 
         static string Progress()

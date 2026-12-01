@@ -598,6 +598,7 @@ namespace MacDock
                 bool playing = Rt.Get(Rt.Call(session, "GetPlaybackInfo"), "PlaybackStatus").ToString() == "Playing";
                 Timeline = ReadTimeline(session, playing);
                 ReadModes(session);
+                if (playing) RememberPlayer(title, key);
 
                 return new MediaInfo
                 {
@@ -650,7 +651,7 @@ namespace MacDock
             catch { return null; }
         }
 
-        public static void TogglePlayPause() { Fire("TryTogglePlayPauseAsync"); }
+        public static void TogglePlayPause() { if (session == null && held == null) StartMusic(); else Fire("TryTogglePlayPauseAsync"); }
         public static void Next() { Fire("TrySkipNextAsync"); }
         public static void Previous() { Fire("TrySkipPreviousAsync"); }
 

@@ -155,7 +155,7 @@ namespace MacDock
             l.Add(new CcTile { Id = "rec", Build = s => new[] { CaptureTile(true) } });
             l.Add(new CcTile { Id = "dark", Build = s => new[] { DarkModeTile() } });
             l.Add(new CcTile { Id = "mute", Build = s => new[] { MuteTile() } });
-            l.Add(new CcTile { Id = "lock", Build = s => new[] { PanelRow.Tile("Lock Screen", "", "lock", false, false, () => { try { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); } catch { } }) } });
+            l.Add(new CcTile { Id = "lock", Build = s => new[] { PanelRow.Tile("Lock Screen", "", "lock", false, false, Saver.Lock) } });
             l.Add(new CcTile { Id = "battery", Build = s => new[] { PanelRow.Tile(SystemInfo.HasBattery ? SystemInfo.BatteryPercent + "%" : "Battery", "", "battery.full", false, false, Go("battery")) } });
             AddExtraTiles(l);
             foreach (CcTile t in l) t.Name = CcLayout.Info(t.Id).Name;

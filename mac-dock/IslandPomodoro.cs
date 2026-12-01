@@ -96,7 +96,7 @@ namespace MacDock
             var r = new Rectangle((int)(right - w), (int)(cy - h / 2), (int)w, (int)h);
             c.AddHit(r, click);
             using (var path = Layered.RoundedRect(r, r.Height / 2))
-            using (var fb = new SolidBrush(c.Fade(ButtonFill(text, r.Contains(c.Cursor)))))
+            using (var fb = new SolidBrush(c.Fade(ButtonFill(text, !PressFx.On && r.Contains(c.Cursor)))))
                 c.G.FillPath(fb, path);
             using (var tb = new SolidBrush(c.Fade(ButtonInk(text))))
                 ButtonLabel(c.G, text, nameFont, tb, r);

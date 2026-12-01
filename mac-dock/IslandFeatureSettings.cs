@@ -1,5 +1,8 @@
 // Settings > Dynamic Island pages: General, Widgets, Now Playing, Alerts, Pop-ups, Gestures, Advanced (Internet: NetCfg.cs).
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
 
 namespace MacDock
 {
@@ -35,7 +38,7 @@ namespace MacDock
             }
 
             Head("Features");
-            SubPageCard("island-widgets", "island-nowplaying", "island-alerts", "island-popups", "island-gestures", "island-siri", "island-internet", "island-advanced");
+            SubPageCard("island-widgets", "island-alerts", "island-popups", "island-gestures", "island-internet", "island-advanced");
 
             IslandTabBarSettings();
 
@@ -136,6 +139,11 @@ namespace MacDock
             HubToggle(c, "Now Playing on top (pinned above the Smart Stack)", "island-np-strip", true);
             HubToggle(c, "New song in Now Playing", "island-pop-track", true);
 
+            Head("Music");
+            c = NewCard();
+            MusicAppPicker(c);
+            Note("Opens when you press play and nothing is playing.");
+
             Head("Lyrics");
             c = NewCard();
             HubToggle(c, "Show lyrics in the expanded card", LyricsFeed.Key, true);
@@ -143,6 +151,28 @@ namespace MacDock
             Note("Sends song details to lrclib.net; needs internet features.");
             c = NewCard();
             Link(c, "Internet features", null, () => GoTo("island-internet", true));
+        }
+
+        // "Last played" or one of the installed music players, each with its icon.
+        void MusicAppPicker(SetCard c)
+        {
+            string chosen = SetCfg.Get(MediaFeed.MusicAppKey);
+            List<MusicApps.App> apps = MusicApps.Find(chosen);
+            var names = new[] { "Last played" }.Concat(apps.Select(a => a.Name)).ToArray();
+            int at = apps.FindIndex(a => a.Value == chosen) + 1;
+            Program.Log("MUSIC apps: " + string.Join(", ", names));
+            SetRow row = PickerRow(c, "Default music app", names, at, i => { SetCfg.Set(MediaFeed.MusicAppKey, i == 0 ? null : apps[i - 1].Value, true); return true; }, "Couldn't save");
+            var picker = (SetPicker)row.Widget;
+            var icons = picker.Icons = new Image[names.Length];
+            var load = new System.Threading.Thread(() =>
+            {
+                for (int i = 0; i < apps.Count; i++)
+                    try { icons[i + 1] = ShellIcons.Load(apps[i].Icon, 36); }
+                    catch (Exception ex) { Program.Log(ex); }
+                OnUi(() => { if (!picker.IsDisposed) picker.Invalidate(); });
+            }) { IsBackground = true };
+            load.SetApartmentState(System.Threading.ApartmentState.STA); // the shell's icon factory needs it
+            load.Start();
         }
 
         void IslandAlertsPage()
@@ -184,6 +214,7 @@ namespace MacDock
             HubToggle(c, "Low battery pop-up (this PC)", "island-lowbattery", true);
             HubToggle(c, "Copied pop-up (clipboard)", "island-copypop", true);
             HubToggle(c, "Sounds", "island-sounds", false);
+            HubToggle(c, "Timer and reminder sounds", "island-mac-sounds", true);
 
             DevicePopSettings(); // includes More pop-ups
         }

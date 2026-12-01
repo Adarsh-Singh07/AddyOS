@@ -354,7 +354,7 @@ namespace MacDock
                     using (var path = Layered.RoundedRect(Rectangle.Round(box), (int)(7 * Ds)))
                     using (var fb = new SolidBrush(A(Color.FromArgb(40, 255, 255, 255), ra)))
                         g.FillPath(fb, path);
-                    CcGlyphs.Draw(g, c.Files != null ? "doc" : "textlines", box.X + d / 2f, box.Y + d / 2f, d / 36f, A(Color.White, ra));
+                    IslandSharp.Cc(g, c.Files != null ? "doc" : "textlines", box.X + d / 2f, box.Y + d / 2f, d / 36f, A(Color.White, ra));
                 }
                 float tx = box.Right + 10, tw = (hot ? (ClipPinsOn ? pin.Left : x.Left) - 6 : r.Right - (c.Pinned ? 28 : 10)) - tx;
                 var face = c.IsImage ? bodyFont : Typography.FontFor(bodyFont, c.Label);

@@ -1357,7 +1357,7 @@ namespace MacDock
                     m.Add(MenuEntry.Item("Restart...", null, Confirm("Restart this PC now?", () => Process.Start("shutdown", "/r /t 0"))));
                     m.Add(MenuEntry.Item("Shut Down...", null, Confirm("Shut down this PC now?", () => Process.Start("shutdown", "/s /t 0"))));
                     m.Add(MenuEntry.Sep());
-                    m.Add(MenuEntry.Item("Lock Screen", "Win+L", () => Process.Start("rundll32.exe", "user32.dll,LockWorkStation")));
+                    m.Add(MenuEntry.Item("Lock Screen", "Win+L", Saver.Lock));
                     m.Add(MenuEntry.Item("Log Out...", null, Confirm("Sign out of Windows now?", () => Process.Start("shutdown", "/l"))));
                     break;
 

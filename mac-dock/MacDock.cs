@@ -168,6 +168,7 @@ namespace MacDock
             if (args.Length > 1 && args[0] == "--uninstall-cleanup") { Environment.ExitCode = UninstallFlow.Helper(args); return; }
             if (args.Length == 2 && args[0] == "--uninstall-plan") { Environment.ExitCode = UninstallFlow.PlanAll(args[1]); return; }
             if (args.Length == 2 && args[0] == "--uninstall-selftest") { Environment.ExitCode = UninstallFlow.SelfTest(args[1]); return; }
+            if (args.Length == 2 && args[0] == "--uninstall-alerts") { Environment.ExitCode = UninstallFlow.Alerts(args[1]); return; }
 
             // "MacDock.exe --quit" asks the running instance to exit for good (used for rebuilds).
             if (args.Any(a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase) || a.Equals("/quit", StringComparison.OrdinalIgnoreCase)))
@@ -1082,7 +1083,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             CaptureCleanup.Start(); // auto delete of old captures
             Saver.Start(); // screensaver idle check
             // Test hook: a line in mac-dock\scratch\click.trigger names a dock item (part of its target); the dock clicks it, like the user would.
-            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@whatsnew") { WhatsNewForm.Open(); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
+            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want == "@play") { Program.Log("TRIGGER @play"); MediaFeed.TogglePlayPause(); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@whatsnew") { WhatsNewForm.Open(); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
 
             Program.T("ctor-a"); LoadConfig(); Program.T("ctor-config");
             ApplyTaskbarSetting(); Program.T("ctor-taskbar");
@@ -2221,6 +2222,8 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 string exe = MatchRunning(running, e.Target);
                 if (exe != null) pinnedApps.Add(exe); // keeps the running-only duplicate out of the dock
             }
+            string settingsExe = SettingsExe(e.Target, running);
+            if (settingsExe != null) pinnedApps.Add(settingsExe);
             list.Add(NewItem(kind, e.Target, e.Label, e, e.Section, running));
         }
 
@@ -2238,7 +2241,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             // Universal lookup: a running app's window carries its own AppUserModelID, which names the Start-menu entry
             // (proper name + icon) no matter how odd the exe is called.
             List<IntPtr> win;
-            string runKey = kind == Kind.App ? MatchRunning(running, target) : null;
+            string runKey = kind == Kind.App ? MatchRunning(running, target) : SettingsExe(target, running);
             if (runKey != null && !ShellIcons.IsAppsFolderItem(target) && running.TryGetValue(runKey, out win))
             {
                 Program.Mark = "NewItem:aumid " + target;
@@ -2541,6 +2544,13 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 || it.Target.IndexOf("windows.immersivecontrolpanel_", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
+        // The "ms-settings:" gear is Windows Settings: its open window belongs to that icon (running dot, no second icon).
+        static string SettingsExe(string target, Dictionary<string, List<IntPtr>> running)
+        {
+            if (!target.Equals("ms-settings:", StringComparison.OrdinalIgnoreCase)) return null;
+            return running.Keys.FirstOrDefault(k => k.EndsWith(@"\ImmersiveControlPanel\SystemSettings.exe", StringComparison.OrdinalIgnoreCase));
+        }
+
         void Activate(Item it)
         {
             Program.Mark = "Activate";
@@ -2565,18 +2575,6 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 bool wasOpen = preview is DownloadsFan && previewItem != null && previewItem.Key == it.Key;
                 Program.Mark = "Activate:closing-preview"; if (preview != null) preview.Close(); Program.Mark = "Activate:preview-closed";
                 if (!wasOpen) { ShowPreview(it); if (preview is DownloadsFan) ((DownloadsFan)preview).Pinned = true; }
-                return;
-            }
-            // The Settings gear is MacDock Settings: it opens the window, minimizes it when in front, else brings it back.
-            // Windows Settings is in the gear's right-click menu.
-            if (IsSettingsGear(it))
-            {
-                if (preview != null) preview.Close();
-                MissionControl.DismissForLaunch();
-                IntPtr s = SettingsForm.Window;
-                if (s == IntPtr.Zero || !NativeMethods.IsWindowVisible(s)) SettingsForm.ShowSettings();
-                else if (s == Win32.GetForegroundWindow() && !NativeMethods.IsIconic(s)) Minimize(s);
-                else FocusWindow(s); // restores it, through the genie effect when on
                 return;
             }
             // Like the Windows taskbar: clicking an app with several windows shows its previews (pick one to bring it forward).
@@ -2914,7 +2912,21 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             if (e.Button == MouseButtons.Right) ShowMenu(index >= 0 ? items[index] : null, e.Location);
             else if (e.Button == MouseButtons.Middle && index >= 0 && items[index].Kind == Kind.Trash) RecycleBin.Empty(); // middle-click empties the bin
             else if (e.Button == MouseButtons.Left && index >= 0 && items[index].Kind == Kind.Trash && (ModifierKeys & (Keys.Control | Keys.Shift)) != 0) RecycleBin.Empty();
+            // Shift+click an app opens a new window of it, like the Windows taskbar. Async state: the dock never has keyboard focus.
+            else if (e.Button == MouseButtons.Left && index >= 0 && items[index].Kind == Kind.App && !IsSettingsGear(items[index])
+                     && (Win32.GetAsyncKeyState(0x10) & 0x8000) != 0) OpenNewWindow(items[index]);
             else if (e.Button == MouseButtons.Left && index >= 0) Activate(items[index]);
+        }
+
+        void OpenNewWindow(Item it)
+        {
+            Program.Mark = "Activate:new-window " + it.Target;
+            hoverMute = it.Key;
+            if (preview != null) preview.Close();
+            MissionControl.DismissForLaunch();
+            Pwa.Start(it.Target);
+            it.BounceVelocity = LaunchSpeed * 0.7;
+            RebuildSoon();
         }
 
         // Shows or hides the Windows Start icon. Stored as show-start-icon in the settings; the "[start]" pin stays in dock.txt.
@@ -2952,7 +2964,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             else if (it != null)
             {
                 list.Add(MenuEntry.Item(ItemNames.Display(it.Target, it.Label), null, null)); // header, greyed out
-                if (IsSettingsGear(it)) list.Add(MenuEntry.Item("Open Windows Settings", null, () => { try { Process.Start("ms-settings:"); } catch (Exception ex) { Program.Log(ex); } }));
+                if (IsSettingsGear(it)) list.Add(MenuEntry.Item("MacDock Settings...", null, () => { MissionControl.DismissForLaunch(); SettingsForm.ShowSettings(); }));
 
                 if (it.Handles != null && it.Handles.Count > 0)
                 {

@@ -19,18 +19,37 @@ namespace MacDock
     sealed partial class IslandSheet
     {
         bool pressed;
+        // Level sliders as last drawn; a held one follows the pointer until the button is let go.
+        readonly System.Collections.Generic.List<Tuple<RectangleF, Action<float>>> sliders = new System.Collections.Generic.List<Tuple<RectangleF, Action<float>>>();
+        Tuple<RectangleF, Action<float>> sliding;
+
+        void Slide(Point at)
+        {
+            sliding.Item2(Math.Max(0, Math.Min(1, (at.X - sliding.Item1.Left) / sliding.Item1.Width)));
+            Changed();
+        }
 
         Point Drawn(Point p) { return new Point((int)(p.X / us), (int)(p.Y / us)); }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (!closing && e.Button == MouseButtons.Left) pressed = view.Press(Drawn(e.Location));
+            if (closing || e.Button != MouseButtons.Left) return;
+            Point at = Drawn(e.Location);
+            sliding = sliders.FindLast(x => RectangleF.Inflate(x.Item1, 6, 10 * Ds).Contains(at));
+            if (sliding != null) Slide(at);
+            else { Fx.Down(at); pressed = view.Press(at); }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (!closing && sliding == null) Fx.Move(Drawn(e.Location));
+            if (sliding != null && !closing)
+            {
+                if ((e.Button & MouseButtons.Left) == 0) sliding = null; else Slide(Drawn(e.Location));
+                return;
+            }
             if (!pressed || closing) return;
             if ((e.Button & MouseButtons.Left) == 0) { EndPress(); return; }
             view.Dragged(Drawn(e.Location));

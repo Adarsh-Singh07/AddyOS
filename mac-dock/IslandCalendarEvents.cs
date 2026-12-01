@@ -172,7 +172,7 @@ namespace MacDock
             LocalEvent ev = eventAlerts.Dequeue();
             DateTime start;
             if (!LocalEvents.Parse(ev.Alerted, out start)) return;
-            try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
+            AlertSounds.Reminder();
             string title = ev.Title.Length > 22 ? ev.Title.Substring(0, 21) + "…" : ev.Title;
             ShowToast(title, ev.AllDay ? start.ToString("ddd d MMM") : start.ToString(start.Date == DateTime.Today ? "t" : "ddd h:mm tt"), LocalEvents.Colours[Math.Abs(ev.Colour) % LocalEvents.Colours.Length], 5, -1, 12, null, null);
         }

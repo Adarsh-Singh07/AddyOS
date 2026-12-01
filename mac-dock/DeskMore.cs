@@ -501,27 +501,27 @@ namespace MacDock
             public readonly List<double> Laps = new List<double>();
             public double Elapsed { get { return Held + (Running ? (DateTime.UtcNow - Since).TotalSeconds : 0); } }
             public double Value { get { return Watch ? Elapsed : Math.Max(0, Math.Ceiling(Length - Elapsed)); } }
+            public bool Active { get { return Running || Held > 0 && !Done; } } // started and not finished or reset
+            public bool Finished; // ran out and not yet announced by the island
             public void Toggle()
             {
                 if (Running) { Held = Elapsed; Running = false; return; }
                 if (!Watch && Held >= Length) Held = 0;
                 Done = false; Since = DateTime.UtcNow; Running = true;
+                ShowWatch = Watch;
             }
             public void Reset() { Running = Done = false; Held = 0; Laps.Clear(); }
         }
-        static readonly Dictionary<string, TimerState> timers = new Dictionary<string, TimerState>();
-        public static TimerState Clock(DeskItem i)
-        {
-            TimerState s;
-            if (!timers.TryGetValue(i.Id ?? "", out s)) timers[i.Id ?? ""] = s = new TimerState();
-            return s;
-        }
+        // One timer and one stopwatch, shared by the desktop widgets and the Island so both show the same activity.
+        public static readonly TimerState SharedTimer = new TimerState(), SharedWatch = new TimerState { Watch = true };
+        public static bool ShowWatch; // which of the two the widgets show: the last one started or picked
+        public static TimerState Clock(DeskItem i) { return ShowWatch ? SharedWatch : SharedTimer; }
         public static bool AnyRunning(DeskItem i) { return Clock(i).Running; }
 
-        static void TimerCheck()
+        public static void TimerCheck()
         {
-            foreach (TimerState s in timers.Values)
-                if (!s.Watch && s.Running && s.Elapsed >= s.Length) { s.Running = false; s.Held = s.Length; s.Done = true; System.Media.SystemSounds.Asterisk.Play(); }
+            TimerState s = SharedTimer;
+            if (s.Running && s.Elapsed >= s.Length) { s.Running = false; s.Held = s.Length; s.Done = s.Finished = true; AlertSounds.Timer(); }
         }
 
         public static string Mmss(double v, bool tenths)

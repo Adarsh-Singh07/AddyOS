@@ -74,18 +74,14 @@ namespace MacDock
         public override string Desc { get { return "Pomodoro: 25 minutes of focus, 5 minute break, with a soft beep at the end."; } }
         public override string Category { get { return "Productivity"; } }
 
-        const int Work = 25 * 60, Rest = 5 * 60;
-        bool running, rest; int left = Work; DateTime ends;
+        // The Island's focus session: starting, pausing or resetting here or there shows in both.
+        static bool Idle { get { return IslandForm.FocusClock.State == IslandForm.PomoState.Off; } }
+        static bool running { get { return !Idle && !IslandForm.FocusClock.Paused; } }
+        static bool rest { get { return IslandForm.FocusClock.State == IslandForm.PomoState.Break; } }
+        static int Length { get { return Idle ? IslandCfg.FocusMin * 60 : (int)IslandForm.FocusClock.Total; } }
+        static int Left { get { return Idle ? Length : (int)Math.Ceiling(IslandForm.FocusClock.Remain); } }
 
-        int Length { get { return rest ? Rest : Work; } }
-        int Left { get { return running ? Math.Max(0, (int)Math.Ceiling((ends - DateTime.UtcNow).TotalSeconds)) : left; } }
-
-        public override void Tick()
-        {
-            if (!running || Left > 0) return;
-            running = false; rest = !rest; left = Length;
-            System.Media.SystemSounds.Asterisk.Play();
-        }
+        public override void Tick() { IslandForm.FocusClock.Check(); }
 
         public override string Sig() { return running + "|" + rest + "|" + (Left / 10) + "|" + ((Left + 59) / 60); }
 
@@ -107,14 +103,13 @@ namespace MacDock
             {
                 WidgetRow.Title("Focus Timer"),
                 WidgetRow.Big((l / 60).ToString("00") + ":" + (l % 60).ToString("00"), (rest ? "Break" : "Focus") + (running ? "" : " - paused")),
-                WidgetRow.Buttons(B(running ? "Pause" : "Start", Toggle), B("Reset", () => { running = false; rest = false; left = Work; }))
+                WidgetRow.Buttons(B(running ? "Pause" : "Start", Toggle), B("Reset", IslandForm.FocusClock.Stop))
             };
         }
 
         void Toggle()
         {
-            if (running) { left = Left; running = false; }
-            else { ends = DateTime.UtcNow.AddSeconds(left); running = true; }
+            if (Idle) IslandForm.FocusClock.Begin(IslandForm.PomoState.Focus); else IslandForm.FocusClock.TogglePause();
         }
     }
 

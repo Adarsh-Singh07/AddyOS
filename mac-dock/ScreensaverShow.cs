@@ -75,9 +75,12 @@ namespace MacDock
             catch (Exception ex) { Program.Log(ex); return 1; }
         }
 
+        static bool locking; // started by "Lock Screen": input doesn't dismiss it, the lock does
+
         static void End(string why)
         {
             if (ending || app == null) return;
+            if (locking && !why.StartsWith("session") && why != "error" && why != "suspend" && why != "locked") return;
             ending = true;
             Program.Log("SAVER end: " + why);
             // A moment later, so the release of the key or button that ended it does not reach the app underneath.
@@ -99,7 +102,16 @@ namespace MacDock
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => app.Dispatcher.BeginInvoke((Action)(() => End("displays changed")));
 
             bool every = AllScreens;
-            SaverVideo player = style == "video" ? new SaverVideo(video) : null;
+            locking = Environment.GetCommandLineArgs().Contains("lock");
+            // "Wallpaper": the file the desktop is playing or showing, as it is
+            string home = style == "wallpaper" ? Wallpapers.VideoFile : null;
+            double at; long stamp;
+            if (!double.TryParse(opt("at"), NumberStyles.Float, CultureInfo.InvariantCulture, out at)) at = 0;
+            else if (long.TryParse(opt("stamp"), out stamp)) at += Math.Max(0, (DateTime.UtcNow.Ticks - stamp) / (double)TimeSpan.TicksPerSecond);
+            SaverVideo player = style == "video" ? new SaverVideo(video) : home != null && !locking ? new SaverVideo(home, at) : null; // locking: the still the lock screen shows, at once
+            BitmapSource still = style == "wallpaper" ? WallpaperPicture(home) : null;
+            var desktops = new Dictionary<string, BitmapSource>(); // read before any window of ours covers them
+            if (style == "wallpaper" && Transition) foreach (WinScreen screen in WinScreen.AllScreens) desktops[screen.DeviceName] = Snapshot(screen.Bounds);
             SaverPhotos.Library library = style == "photos" || style == "standby" ? new SaverPhotos.Library(style == "standby" && string.IsNullOrWhiteSpace(photos) ? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) : photos) : null;
             StandByState standby = style == "standby" ? new StandByState(opt, library) : null;
             var scenes = new List<SaverScene>();
@@ -112,7 +124,14 @@ namespace MacDock
                 if (every || screen.Primary)
                 {
                     SaverScene scene = standby != null ? new SaverStandBy(standby) : style == "arabesque" ? new SaverArabesque() : style == "clock" ? new SaverClock() : style == "photos" ? new SaverPhotos(library, b.Width) : style == "video" ? (SaverScene)new SaverVideoScene(player) : new SaverDrift(1);
-                    scene.Root.Opacity = 0;
+                    if (style == "wallpaper")
+                    {
+                        BitmapSource desktop;
+                        desktops.TryGetValue(screen.DeviceName, out desktop);
+                        scene = new SaverWallpaperScene(player, still, desktop);
+                    }
+                    var own = scene as SaverWallpaperScene;
+                    scene.Root.Opacity = own != null && own.OwnFade ? 1 : 0;
                     scene.Root.ClipToBounds = true;
                     w.Content = scene.Root;
                     scenes.Add(scene);
@@ -243,12 +262,28 @@ namespace MacDock
                 frames++;
                 foreach (SaverScene sc in scenes)
                 {
-                    sc.Root.Opacity = Math.Min(1, (t - first) / 1.2);
+                    var own = sc as SaverWallpaperScene;
+                    if (own == null || !own.OwnFade) sc.Root.Opacity = Math.Min(1, (t - first) / 1.2);
                     double wd = sc.Root.ActualWidth, ht = sc.Root.ActualHeight;
                     if (wd > 0 && ht > 0) sc.Frame(t - first, wd, ht);
                 }
             };
             CompositionTarget.Rendering += render;
+            if (locking)
+            {
+                // lock once the transition has played; then leave, whether or not the session event arrives
+                var then = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(0.1) };
+                then.Tick += (s, e) =>
+                {
+                    if (!scenes.OfType<SaverWallpaperScene>().All(x => x.Done) && clock.ElapsedMilliseconds < 3500) return;
+                    then.Stop();
+                    LockWorkStation();
+                    var gone = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(1.5) };
+                    gone.Tick += (x, y) => { gone.Stop(); End("locked"); };
+                    gone.Start();
+                };
+                then.Start();
+            }
             app.Run();
             CompositionTarget.Rendering -= render;
             if (frames > 1 && lastT > first) Program.Log(string.Format(CultureInfo.InvariantCulture, "SAVER ran {0:0.0} s, {1:0.0} fps, worst frame {2:0} ms", lastT - first, (frames - 1) / (lastT - first), worst * 1000));
@@ -604,10 +639,27 @@ namespace MacDock
         List<string> files;
         int index, failed;
 
-        public SaverVideo(string path)
+        bool opened, ready;
+        TimeSpan seen;
+        int moved;
+
+        // True once frames are really coming: opened, and the position has moved a few times.
+        public bool Ready
+        {
+            get
+            {
+                if (ready || !opened) return ready;
+                TimeSpan now = player.Position;
+                if (now != seen) { seen = now; moved++; }
+                if (moved >= 3) { ready = true; Program.Log("SAVER video playing at " + now.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s"); }
+                return ready;
+            }
+        }
+
+        public SaverVideo(string path, double at = 0)
         {
             Drawing.Player = player;
-            player.MediaOpened += (s, e) => { failed = 0; if (player.NaturalVideoWidth > 0) Drawing.Rect = new Rect(0, 0, player.NaturalVideoWidth, player.NaturalVideoHeight); Program.Log("SAVER video " + player.NaturalVideoWidth + "x" + player.NaturalVideoHeight); };
+            player.MediaOpened += (s, e) => { opened = true; failed = 0; if (at > 0 && player.NaturalDuration.HasTimeSpan) { double length = player.NaturalDuration.TimeSpan.TotalSeconds; if (length > 1) player.Position = TimeSpan.FromSeconds(at % length); at = 0; } if (player.NaturalVideoWidth > 0) Drawing.Rect = new Rect(0, 0, player.NaturalVideoWidth, player.NaturalVideoHeight); Program.Log("SAVER video " + player.NaturalVideoWidth + "x" + player.NaturalVideoHeight); };
             player.MediaEnded += (s, e) => { if (files.Count == 1) { player.Position = TimeSpan.Zero; player.Play(); } else Next(); };
             player.MediaFailed += (s, e) => { Program.Log("SAVER video failed: " + e.ErrorException.Message); failed++; Next(); };
             var load = Task.Run(() => SaverPhotos.Find(path, new[] { ".mp4", ".mov", ".m4v", ".wmv", ".mkv", ".avi", ".webm" }));
@@ -620,6 +672,8 @@ namespace MacDock
             player.Open(new Uri(files[index++ % files.Count]));
             player.Play();
         }
+
+        public void Hold(bool still) { if (still) player.Pause(); else player.Play(); }
 
         public void Close() { player.Close(); }
     }

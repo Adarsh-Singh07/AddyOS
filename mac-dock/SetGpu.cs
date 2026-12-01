@@ -1,4 +1,4 @@
-// Settings motion (page scroll and page cross-fade) through GpuSurface: the page snapshot is taken once and frames only
+// Settings motion (page scroll and page transitions): the page snapshot is taken once and frames only
 // move or blend it.
 
 using System;
@@ -103,10 +103,13 @@ namespace MacDock
         int changedAt;
         readonly System.Collections.Generic.HashSet<Control> watched = new System.Collections.Generic.HashSet<Control>();
 
+        // Parts of the page that repainted since the snapshot: only those are drawn into it again.
+        readonly System.Collections.Generic.HashSet<Control> dirty = new System.Collections.Generic.HashSet<Control>();
+
         void Watch(Control c)
         {
             if (!watched.Add(c)) return;
-            c.Invalidated += (s, e) => PageChanged();
+            c.Invalidated += (s, e) => PartChanged(c);
             c.SizeChanged += (s, e) => PageChanged();
             c.ControlAdded += (s, e) => { Watch(e.Control); PageChanged(); };
             c.ControlRemoved += (s, e) => PageChanged();
@@ -114,10 +117,20 @@ namespace MacDock
             foreach (Control k in c.Controls) Watch(k);
         }
 
-        void PageChanged()
+        void PartChanged(Control c)
         {
-            pageStale = true;
-            if (!GpuSurface.Usable || IsDisposed) return;
+            if (c == body) { PageChanged(); return; }
+            while (c.Parent != null && c.Parent != body) c = c.Parent;
+            if (c.Parent == null) return; // not on the current page
+            dirty.Add(c);
+            Presnap();
+        }
+
+        void PageChanged() { pageStale = true; Presnap(); }
+
+        void Presnap()
+        {
+            if (IsDisposed) return;
             if (presnapTimer == null)
             {
                 presnapTimer = new System.Windows.Forms.Timer { Interval = 250 };
@@ -133,6 +146,30 @@ namespace MacDock
             if (!presnapTimer.Enabled) presnapTimer.Start();
         }
 
+        // Draws the changed parts into the snapshot, with whatever overlaps them, back to front.
+        void RedrawDirty()
+        {
+            if (dirty.Count == 0) return;
+            try
+            {
+                foreach (Control d in dirty)
+                {
+                    if (d.IsDisposed || d.Parent != body) continue;
+                    Rectangle area = d.Bounds;
+                    using (var g = Graphics.FromImage(pageBmp))
+                    using (var back = new SolidBrush(SetUi.Content)) g.FillRectangle(back, area);
+                    for (int i = body.Controls.Count - 1; i >= 0; i--)
+                    {
+                        Control c = body.Controls[i];
+                        if (c.Width > 0 && c.Height > 0 && c.Bounds.IntersectsWith(area)) c.DrawToBitmap(pageBmp, c.Bounds);
+                    }
+                }
+                if (snapView != null) snapView.Clear(); // its GDI copy is out of date
+            }
+            catch (Exception ex) { Program.Log(ex); pageStale = true; }
+            dirty.Clear();
+        }
+
         bool PageSnapshotCurrent { get { return pageBmp != null && !pageStale && pageOf == body && pageBmp.Width == body.Width && pageBmp.Height == body.Height; } }
 
         void DropPageBitmap()
@@ -145,8 +182,9 @@ namespace MacDock
         // The whole page as a bitmap, or null when it fits the window (nothing to scroll) or is too tall for a texture.
         Bitmap PageSnapshot()
         {
-            if (GpuSurface.Usable && PageSnapshotCurrent) return pageBmp;
+            if (PageSnapshotCurrent) { RedrawDirty(); if (!pageStale) return pageBmp; }
             DropPageBitmap();
+            dirty.Clear();
             int w = body.Width, h = body.Height;
             if (NoSnap || w < 1 || h <= viewport.Height || h > 14000) return null;
             var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
@@ -192,7 +230,7 @@ namespace MacDock
             var img = new Bitmap(viewport.Width, viewport.Height, PixelFormat.Format32bppPArgb);
             try
             {
-                if (GpuSurface.Usable && PageSnapshotCurrent)
+                if (PageSnapshotCurrent && dirty.Count == 0)
                     using (var g = Graphics.FromImage(img)) { g.Clear(SetUi.Content); g.DrawImageUnscaled(pageBmp, 0, -scroll); }
                 else viewport.DrawToBitmap(img, new Rectangle(0, 0, img.Width, img.Height));
                 return img;

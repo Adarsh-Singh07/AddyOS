@@ -29,7 +29,7 @@ namespace MacDock
                 AiEntry e = l[i];
                 var t = new RectangleF(first + i * slot + (slot - d) / 2f, top, d, d);
                 var hit = Rectangle.Round(new RectangleF(first + i * slot, top - 3 * s, slot, d + 27 * s));
-                if (hit.Contains(c.Cursor))
+                if (!PressFx.On && hit.Contains(c.Cursor))
                     using (var p = Layered.RoundedRect(hit, (int)(10 * s)))
                     using (var b = new SolidBrush(c.Fade(Color.FromArgb(30, 255, 255, 255)))) c.G.FillPath(b, p);
                 AiApps.Tile(c.G, e, t, c.Alpha);

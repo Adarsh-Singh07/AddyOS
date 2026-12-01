@@ -259,57 +259,85 @@ namespace MacDock
             switch (toastKind)
             {
                 case 1:
-                    CcGlyphs.DrawAnimated(g, toastText == "Muted" ? "mute" : "speaker", cx, cy, scale, c, aIcon.Value);
+                    IslandSharp.CcAnimated(g, toastText == "Muted" ? "mute" : "speaker", cx, cy, scale, c, aIcon.Value);
                     break;
                 case 2:
-                    CcGlyphs.DrawAnimated(g, toastGlyph.Split('.')[0], cx, cy, scale, c, aIcon.Value);
+                    IslandSharp.CcAnimated(g, toastGlyph.Split('.')[0], cx, cy, scale, c, aIcon.Value);
                     break;
                 case 3: // drop: bounces
                 case 4: // figure: bounces
                     float hop = (float)(6 * fade * Math.Abs(Math.Sin(t * Math.PI * 2)));
-                    CcGlyphs.DrawAnimated(g, toastKind == 3 ? "drop" : "stand", cx, cy + 2 * (float)fade - hop, scale, c, 0);
+                    IslandSharp.CcAnimated(g, toastKind == 3 ? "drop" : "stand", cx, cy + 2 * (float)fade - hop, scale, c, 0);
                     break;
                 case ToastLenovo:
                     LenovoGlyph(g, toastGlyph, cx, cy, scale, c);
                     break;
                 case ToastAction: // drop action result
-                    CcGlyphs.Draw(g, toastGlyph, cx, cy, scale, c);
+                    IslandSharp.Cc(g, toastGlyph, cx, cy, scale, c);
                     break;
                 case ToastRing: DrawBatteryRing(g, cx - 16, cy - 16, 32, ringPct, false, false, toastGlyph, c.A); break;
                 case 7: // moon swings into place
-                    CcGlyphs.DrawAnimated(g, "moon", cx, cy, scale, c, aIcon.Value);
+                    IslandSharp.CcAnimated(g, "moon", cx, cy, scale, c, aIcon.Value);
                     break;
                 case 6:
-                    CcGlyphs.DrawAnimated(g, "sun", cx, cy, scale, c, aLevel.Value);
+                    IslandSharp.CcAnimated(g, "sun", cx, cy, scale, c, aLevel.Value);
                     break;
                 default: // timer: hand turns once, with a soft pulse
                     double turn = Math.Min(1, t / 1.2);
                     turn = 1 - Math.Pow(1 - turn, 3);
-                    CcGlyphs.DrawAnimated(g, "timer", cx, cy, scale * (float)(1 + 0.12 * fade * Math.Sin(t * Math.PI * 2.5)), c, turn);
+                    IslandSharp.CcAnimated(g, "timer", cx, cy, scale * (float)(1 + 0.12 * fade * Math.Sin(t * Math.PI * 2.5)), c, turn);
                     break;
             }
         }
 
         // ---------- Pomodoro ----------
-        enum PomoState { Off, Focus, Break }
-        PomoState pomo = PomoState.Off;
-        bool pomoPaused;
-        DateTime pomoEnd;
-        double pomoLeft;   // seconds, while paused
-        double pomoTotal;
+        internal enum PomoState { Off, Focus, Break }
 
-        bool PomoActive { get { return pomo != PomoState.Off; } }
-        double PomoRemain { get { return pomoPaused ? pomoLeft : Math.Max(0, (pomoEnd - DateTime.Now).TotalSeconds); } }
+        // The one focus session, shared with the dock's Focus widget.
+        internal static class FocusClock
+        {
+            public static PomoState State;
+            public static bool Paused;
+            public static DateTime End;
+            public static double Held, Total; // Held: seconds left while paused
+            public static PomoState Ended;    // the phase that ran out and the Island has not announced yet
+            public static double Remain { get { return Paused ? Held : Math.Max(0, (End - DateTime.Now).TotalSeconds); } }
+            public static void Begin(PomoState st)
+            {
+                State = st; Paused = false;
+                Total = (st == PomoState.Focus ? IslandCfg.FocusMin : IslandCfg.BreakMin) * 60.0;
+                End = DateTime.Now.AddSeconds(Total);
+            }
+            public static void TogglePause()
+            {
+                if (State == PomoState.Off) return;
+                if (Paused) { End = DateTime.Now.AddSeconds(Held); Paused = false; }
+                else { Held = Remain; Paused = true; }
+            }
+            public static void Stop() { State = PomoState.Off; Paused = false; }
+            // A focus session runs into its break; rings once, whoever notices first.
+            public static void Check()
+            {
+                if (State == PomoState.Off || Paused || DateTime.Now < End) return;
+                AlertSounds.Timer();
+                Ended = State;
+                if (State == PomoState.Focus) Begin(PomoState.Break); else Stop();
+            }
+        }
+
+        static PomoState pomo { get { return FocusClock.State; } }
+        static bool pomoPaused { get { return FocusClock.Paused; } }
+        static double pomoTotal { get { return FocusClock.Total; } }
+
+        bool PomoActive { get { return IslandCfg.PomodoroOn && pomo != PomoState.Off; } }
+        double PomoRemain { get { return FocusClock.Remain; } }
         static string Clock(double secs) { int s = (int)Math.Ceiling(secs); return (s / 60) + ":" + (s % 60).ToString("00"); }
 
         void PomoBegin(PomoState st)
         {
             if (!IslandCfg.PomodoroOn) return;
-            pomo = st;
-            pomoPaused = false;
-            pomoTotal = (st == PomoState.Focus ? IslandCfg.FocusMin : IslandCfg.BreakMin) * 60.0;
-            pomoEnd = DateTime.Now.AddSeconds(pomoTotal);
-            if (st == PomoState.Focus) nextStand = pomoEnd; // stand-up waits for the break
+            FocusClock.Begin(st);
+            if (st == PomoState.Focus) nextStand = FocusClock.End; // stand-up waits for the break
         }
 
         void PomoStart()
@@ -319,20 +347,15 @@ namespace MacDock
             ShowToast("Focus", IslandCfg.FocusMin + " min", Color.FromArgb(125, 122, 255), 7, -1, 2.5, null, null);
         }
 
-        void PomoTogglePause()
-        {
-            if (!PomoActive) return;
-            if (pomoPaused) { pomoEnd = DateTime.Now.AddSeconds(pomoLeft); pomoPaused = false; }
-            else { pomoLeft = PomoRemain; pomoPaused = true; }
-        }
+        void PomoTogglePause() { if (PomoActive) FocusClock.TogglePause(); }
 
         void PomoSkip()
         {
             if (pomo == PomoState.Focus) { PomoBegin(PomoState.Break); ShowToast("Break", IslandCfg.BreakMin + " min", Color.FromArgb(48, 209, 88), 5, -1, 2.5, null, null); }
-            else pomo = PomoState.Off;
+            else FocusClock.Stop();
         }
 
-        void PomoStop() { pomo = PomoState.Off; pomoPaused = false; }
+        void PomoStop() { FocusClock.Stop(); }
 
         // ---------- reminders + system watchers ----------
         DateTime nextWater = DateTime.MinValue, nextStand = DateTime.MinValue, lastExtras = DateTime.MinValue, lastVolPoll = DateTime.MinValue;
@@ -383,21 +406,11 @@ namespace MacDock
             if ((now - lastExtras).TotalMilliseconds < 1000) return;
             lastExtras = now;
 
-            if (PomoActive && !IslandCfg.PomodoroOn) PomoStop();
-            if (PomoActive && !pomoPaused && now >= pomoEnd)
-            {
-                try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
-                if (pomo == PomoState.Focus)
-                {
-                    PomoBegin(PomoState.Break);
-                    ShowToast("Focus done", "Break " + IslandCfg.BreakMin + " min", Color.FromArgb(48, 209, 88), 5, -1, 4, null, null);
-                }
-                else
-                {
-                    pomo = PomoState.Off;
-                    ShowToast("Break over", "Ready to focus?", Color.FromArgb(255, 69, 58), 5, -1, 4, null, PomoStart);
-                }
-            }
+            FocusClock.Check();
+            PomoState ended = FocusClock.Ended;
+            FocusClock.Ended = PomoState.Off;
+            if (IslandCfg.PomodoroOn && ended == PomoState.Focus) ShowToast("Focus done", "Break " + IslandCfg.BreakMin + " min", Color.FromArgb(48, 209, 88), 5, -1, 4, null, null);
+            else if (IslandCfg.PomodoroOn && ended == PomoState.Break) ShowToast("Break over", "Ready to focus?", Color.FromArgb(255, 69, 58), 5, -1, 4, null, PomoStart);
 
             if (nextWater == DateTime.MinValue) nextWater = now.AddMinutes(IslandCfg.WaterEvery);
             if (nextStand == DateTime.MinValue) nextStand = now.AddMinutes(IslandCfg.StandEvery);
@@ -460,7 +473,7 @@ namespace MacDock
             float h = 24 * Ds;
             var r = new Rectangle((int)(right - w), (int)(cy - h / 2), (int)w, (int)h);
             hits.Add(new Hit { Rect = r, Click = click });
-            bool hot = r.Contains(PointToClient(Cursor.Position));
+            bool hot = !PressFx.On && r.Contains(PointToClient(Cursor.Position));
             using (var path = Layered.RoundedRect(r, (int)(h / 2)))
             using (var fb = new SolidBrush(A(ButtonFill(text, hot), alpha)))
                 g.FillPath(fb, path);

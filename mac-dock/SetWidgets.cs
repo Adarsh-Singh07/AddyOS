@@ -29,6 +29,7 @@ namespace MacDock
             RegionRow(NewCard());
             Head("Desktop widgets");
             SetCard c = NewCard();
+            Toggle(c, "Press and hover animations (widgets and Dynamic Island)", SetCfg.GetBool("widget-press-motion", true), v => SetCfg.SetBool("widget-press-motion", v));
             Toggle(c, "Dynamic Island look for expanded widgets", DeskArt.IslandLook, v => SetCfg.SetBool("desktop-widget-island-look", v));
             Toggle(c, "Click a widget to expand it", DeskExpand.Enabled, v => { SetCfg.SetBool("desktop-widget-expand", v); if (!v) DeskExpand.Shut(); });
             Toggle(c, "Drag one widget onto another to stack them", DeskWidgets.StacksOn, v => SetCfg.SetBool("desktop-widget-stacks", v));

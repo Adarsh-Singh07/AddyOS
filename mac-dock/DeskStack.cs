@@ -208,6 +208,7 @@ namespace MacDock
             if (frameCount > 1)
                 Program.Log(string.Format("Widget stack frames: {0}, interval avg {1:0.0} ms max {2:0.0} ms, draw avg {3:0.0} ms max {4:0.0} ms", frameCount, gapSum / (frameCount - 1), gapMax, drawSum / frameCount, drawMax));
             if (veiled) Veil(false); else { Render(); Push(); }
+            ResumeHover();
             SwipeEnd();
             DeskWidgets.Save();
         }
@@ -315,6 +316,7 @@ namespace MacDock
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Dots(g, DeskWidgets.Logical(Item.Size), pos);
             }
+            LightUnderPointer(moving);
             moving.Present(Handle, Left, Top);
             double cost = frameWatch.Elapsed.TotalMilliseconds;
             frameCount++; drawSum += cost; drawMax = Math.Max(drawMax, cost);

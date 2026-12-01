@@ -129,7 +129,7 @@ namespace MacDock
                     float valueW = PopWidth(g, known ? "100%" : value, boldFont);
                     PopLine(g, Typography.Safe(d.Name), boldFont, known ? title : detail, x, right - x - valueW - 10, baseline);
                     PopLine(g, value, boldFont, detail, right - valueW, valueW, baseline, StringAlignment.Far);
-                    CcGlyphs.Draw(g, "sunmin", left + 9, top + 22, 0.72f + 0.2f * (float)level, A(known ? Color.White : IslandTheme.TextSecondary, alpha));
+                    IslandSharp.Cc(g, "sunmin", left + 9, top + 22, 0.72f + 0.2f * (float)level, A(known ? Color.White : IslandTheme.TextSecondary, alpha));
 
                     float h = hot ? 8 : 6, cy = top + 30;
                     var track = new RectangleF(x, cy - h / 2, right - x, h);

@@ -18,7 +18,7 @@ namespace MacDock
         // A rounded row: name on the left, value on the right; clickable when an action is given.
         static void SheetRow(IslandSheet s, Graphics g, RectangleF r, string name, string value, int a, Action click)
         {
-            s.Round(g, r, 10 * s.Ds, click != null && r.Contains(s.Pointer) ? IslandSheet.A(Color.FromArgb(50, 255, 255, 255), a) : s.Fill(a));
+            s.Round(g, r, 10 * s.Ds, click != null && !PressFx.On && r.Contains(s.Pointer) ? IslandSheet.A(Color.FromArgb(50, 255, 255, 255), a) : s.Fill(a));
             s.Say(g, name, s.Row, s.White(a), new RectangleF(r.Left + 12, r.Top, r.Width * 0.62f, r.Height));
             if (value != null) s.Say(g, value, s.Caption, s.Gray(a), new RectangleF(r.Left, r.Top, r.Width - 12, r.Height), StringAlignment.Far);
             if (click != null) s.AddHit(Rectangle.Round(r), click);
@@ -147,7 +147,7 @@ namespace MacDock
         {
             float d = 52 * s.Ds;
             var hit = new RectangleF(cx - 48 * s.Ds, top, 96 * s.Ds, d + 30 * s.Ds);
-            s.Dot(g, IslandSheet.A(Color.FromArgb(hit.Contains(s.Pointer) ? 70 : 36, 255, 255, 255), a), cx, top + d / 2, d);
+            s.Dot(g, IslandSheet.A(Color.FromArgb(!PressFx.On && hit.Contains(s.Pointer) ? 70 : 36, 255, 255, 255), a), cx, top + d / 2, d);
             DrawToolGlyph(g, glyph, cx, top + d / 2, 1.35f * s.Ds, IslandSheet.A(color, a));
             s.Say(g, label, s.Caption, s.Gray(a), new RectangleF(hit.Left, top + d + 10 * s.Ds, hit.Width, 18 * s.Ds), StringAlignment.Center);
             s.AddHit(Rectangle.Round(hit), click);

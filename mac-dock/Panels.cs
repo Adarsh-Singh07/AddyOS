@@ -1317,6 +1317,11 @@ namespace MacDock
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (media != null) // sliders in an expanded card follow the held pointer
+            {
+                if (e.Button == MouseButtons.Left && (media.Scrubbing || media.Voluming || media.Dragging >= 0)) MediaDrag(e.X);
+                return;
+            }
             if (dragging != null) SetSlider(dragging, e.X);
             if (resizeRow != null) resizeRow.Resize(e.X - resizeFrom.X, e.Y - resizeFrom.Y, false);
             if (dragRow != null)
@@ -2120,7 +2125,7 @@ namespace MacDock
             rows.Add(PanelRow.Info("Account type", role));
             rows.Add(PanelRow.Separator());
             rows.Add(PanelRow.Button("Account Settings...", Open("ms-settings:yourinfo")));
-            rows.Add(PanelRow.Button("Lock Screen", () => Process.Start("rundll32.exe", "user32.dll,LockWorkStation")));
+            rows.Add(PanelRow.Button("Lock Screen", Saver.Lock));
             rows.Add(PanelRow.Button("Sign Out...", () =>
             {
                 if (MessageBox.Show("Sign out of Windows now?", "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)

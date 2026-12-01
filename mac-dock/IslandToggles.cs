@@ -128,7 +128,7 @@ namespace MacDock
                 using (var b = new SolidBrush(A(fill, ga))) g.FillEllipse(b, r);
                 // the glyph pops a little while the state changes
                 float pop = 1f + 0.18f * (float)Math.Sin(Math.PI * k);
-                CcGlyphs.Draw(g, glyph[i], r.X + d / 2f, r.Y + d / 2f, d / 36f * pop, A(Color.White, ga));
+                IslandSharp.Cc(g, glyph[i], r.X + d / 2f, r.Y + d / 2f, d / 36f * pop, A(Color.White, ga));
                 int index = i;
                 hits.Add(new Hit { Rect = Rectangle.Round(r), Click = () => ToggleFlip(index) });
             }
@@ -152,7 +152,7 @@ namespace MacDock
                 using (var b = new SolidBrush(white)) g.FillPath(b, path);
             if (alpha >= 128) SliderKnob.Draw(g, line, level, togDrag, Ds, white, rest, "toggles", () => { dragDirty = true; Wake(); });
             string speaker = togMuted || togVolume <= 0.001f ? "mute" : togVolume < 0.34f ? "speakerwave1" : togVolume < 0.67f ? "speakerwave2" : "speakerwave";
-            CcGlyphs.Draw(g, speaker, s.X + d / 2f + 2, s.Y + d / 2f, d / 38f, white);
+            IslandSharp.Cc(g, speaker, s.X + d / 2f + 2, s.Y + d / 2f, d / 38f, white);
         }
     }
 }

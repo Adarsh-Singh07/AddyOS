@@ -261,10 +261,10 @@ namespace MacDock
         {
             var r = new Rectangle((int)(cx - 20 * Ds), (int)(cy - 15 * Ds), (int)(40 * Ds), (int)(30 * Ds));
             hits.Add(new Hit { Rect = r, Click = click });
-            if (r.Contains(PointToClient(Cursor.Position)))
+            if (!PressFx.On && r.Contains(PointToClient(Cursor.Position))) // else PressFx lays the one highlight
                 using (var path = Layered.RoundedRect(r, 10 * Ds))
                 using (var b = new SolidBrush(A(Color.FromArgb(34, 255, 255, 255), alpha))) g.FillPath(b, path);
-            IslandGlyphs.Draw(g, glyph, cx, cy, scale * Ds * 0.85f, A(Color.White, alpha));
+            IslandGlyphs.DrawSharp(g, glyph, cx, cy, scale * Ds * 0.85f, A(Color.White, alpha));
         }
 
         // ---------- scrubbing ----------

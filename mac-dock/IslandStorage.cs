@@ -249,7 +249,7 @@ namespace MacDock
             if (!popDriveGone && used > 0.005f)
                 using (var arc = new Pen(A(used > 0.9f ? IslandTheme.Badge : IslandTheme.Accent, alpha), 3.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawArc(arc, ring, -90, 360 * Math.Min(1, used));
-            CcGlyphs.Draw(g, popDriveGone ? "eject" : "externaldrive", left + d / 2, cy, 0.8f, A(Color.White, alpha));
+            IslandSharp.Cc(g, popDriveGone ? "eject" : "externaldrive", left + d / 2, cy, 0.8f, A(Color.White, alpha));
 
             if (!popDriveGone)
             {

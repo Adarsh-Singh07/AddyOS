@@ -729,3 +729,1105 @@ still-karst-lagoons.jpg
   "Karst Lagoons" by Florian Delée
   https://unsplash.com/photos/aerial-view-of-lush-green-islands-and-blue-lagoons-AJ9OkhyXRNY
   Unsplash License
+
+Time of Day sets added later. unsplash.com photos: Unsplash License; the Wikimedia Commons photo carries the licence shown.
+
+dyn-hallstatt-dawn.jpg
+  "Hallstatt" (dawn) by Miroslav Škopek
+  https://unsplash.com/photos/a-view-of-a-town-on-a-lake-with-mountains-in-the-background-7Wd3_WwpPb0
+  Unsplash License, cropped
+
+dyn-hallstatt-noon.jpg
+  "Hallstatt" (noon) by Ahmet AZAKLI
+  https://unsplash.com/photos/scenic-view-of-hallstatt-austria-6AKtdSEuRcY
+  Unsplash License, cropped
+
+dyn-hallstatt-afternoon.jpg
+  "Hallstatt" (afternoon) by GWANGJIN GO
+  https://unsplash.com/photos/hallstatt-village-on-lake-shore-nrUi73McDOA
+  Unsplash License, cropped
+
+dyn-hallstatt-night.jpg
+  "Hallstatt" (night) by Bart Ros
+  https://unsplash.com/photos/village-lights-twinkle-by-a-lake-at-dusk-XMWX4ROBscA
+  Unsplash License, cropped
+
+dyn-santorini-dawn.jpg
+  "Santorini" (dawn) by Massimiliano Morosinotto
+  https://unsplash.com/photos/a-sunset-view-of-a-village-on-a-cliff-YlsAD_HA5rw
+  Unsplash License, cropped
+
+dyn-santorini-noon.jpg
+  "Santorini" (noon) by Tamal Mukhopadhyay
+  https://unsplash.com/photos/white-concrete-houses-near-sea-under-blue-sky-during-daytime-eF28wK4aeYQ
+  Unsplash License, cropped
+
+dyn-santorini-afternoon.jpg
+  "Santorini" (afternoon) by Xiaoqian Shen
+  https://unsplash.com/photos/white-buildings-on-a-cliff-overlooking-the-sea-at-sunset-80w-xeuaXbI
+  Unsplash License, cropped
+
+dyn-santorini-night.jpg
+  "Santorini" (night) by Alex Kulikov
+  https://unsplash.com/photos/white-and-brown-houses-on-top-of-mountain-near-body-of-water-during-daytime-sPQbAah2f98
+  Unsplash License, cropped
+
+dyn-hongkong-dawn.jpg
+  "Hong Kong" (dawn) by Ryan Mac
+  https://unsplash.com/photos/aerial-view-of-city-during-day-time-kCABKZBt4Gk
+  Unsplash License, cropped
+
+dyn-hongkong-noon.jpg
+  "Hong Kong" (noon) by Ryan Le
+  https://unsplash.com/photos/panoramic-view-of-a-bustling-city-skyline-across-a-bay-jvqgq74yH7Q
+  Unsplash License, cropped
+
+dyn-hongkong-afternoon.jpg
+  "Hong Kong" (afternoon) by Ryan Le
+  https://unsplash.com/photos/a-view-of-the-city-of-hong-from-the-peak-of-a-mountain-hu5hlV-ujJM
+  Unsplash License, cropped
+
+dyn-hongkong-night.jpg
+  "Hong Kong" (night) by Ryan Le
+  https://unsplash.com/photos/a-view-of-a-city-at-night-from-the-top-of-a-hill-gUNs-DuQMaw
+  Unsplash License, cropped
+
+dyn-arch-dawn.jpg
+  "Delicate Arch" (dawn) by Jakob Køhn
+  https://unsplash.com/photos/brown-rock-formation-under-blue-sky-during-daytime-iTKzl_Pt4uA
+  Unsplash License, cropped
+
+dyn-arch-noon.jpg
+  "Delicate Arch" (noon) by jewad alnabi
+  https://unsplash.com/photos/arch-at-grand-canyon-national-park-rWCZIDwMVjk
+  Unsplash License, cropped
+
+dyn-arch-afternoon.jpg
+  "Delicate Arch" (afternoon) by Joseph Corl
+  https://unsplash.com/photos/a-large-rock-formation-in-the-middle-of-a-desert-1XlcJ125MvI
+  Unsplash License, cropped
+
+dyn-arch-night.jpg
+  "Delicate Arch" (night) by Hanna May
+  https://unsplash.com/photos/brown-rock-formation-under-blue-sky-during-daytime-xxXJFlVDIWo
+  Unsplash License, cropped
+
+dyn-kirkjufell-dawn.jpg
+  "Kirkjufell" (dawn) by Joseph Corl
+  https://unsplash.com/photos/a-waterfall-flows-beneath-a-majestic-mountain-2XnecsAokho
+  Unsplash License, cropped
+
+dyn-kirkjufell-noon.jpg
+  "Kirkjufell" (noon) by Mateusz Bajdak
+  https://unsplash.com/photos/a-waterfall-with-a-mountain-in-the-background-AcTUJAjYJxk
+  Unsplash License, cropped
+
+dyn-kirkjufell-afternoon.jpg
+  "Kirkjufell" (afternoon) by Joseph Corl
+  https://unsplash.com/photos/green-mountain-with-waterfalls-under-cloudy-sky-5ERrD2oamUc
+  Unsplash License, cropped
+
+dyn-kirkjufell-night.jpg
+  "Kirkjufell" (night) by vaidyanathan
+  https://commons.wikimedia.org/wiki/File:Aurora_Borealis_activity_on_top_of_the_Kirkjufell_mountain_in_September_2018.jpg
+  CC BY-SA 4.0, cropped (https://creativecommons.org/licenses/by-sa/4.0/)
+
+dyn-mountfuji-dawn.jpg
+  "Mount Fuji" (dawn) by Wren Chai
+  https://unsplash.com/photos/a-mountain-covered-in-clouds-and-a-pink-sky-YKQKSpKpVZI
+  Unsplash License
+
+dyn-mountfuji-noon.jpg
+  "Mount Fuji" (noon) by Zion C
+  https://unsplash.com/photos/a-large-snow-covered-mountain-towering-over-a-city-Cnsb8fGhayI
+  Unsplash License
+
+dyn-mountfuji-afternoon.jpg
+  "Mount Fuji" (afternoon) by Steven Lynn
+  https://unsplash.com/photos/mount-fuji-reflected-in-calm-water-at-sunrise-WJAl9CtgdyA
+  Unsplash License
+
+dyn-mountfuji-night.jpg
+  "Mount Fuji" (night) by Takashi Miyazaki
+  https://unsplash.com/photos/a-night-view-of-a-lake-with-a-mountain-in-the-background-R6me1o4eWxg
+  Unsplash License
+
+dyn-mountrainier-dawn.jpg
+  "Mount Rainier" (dawn) by Lucas Davies
+  https://unsplash.com/photos/selective-focus-photography-of-glacier-mountain-under-blue-sky-jF6GX9rX3Bw
+  Unsplash License
+
+dyn-mountrainier-noon.jpg
+  "Mount Rainier" (noon) by David Banning
+  https://unsplash.com/photos/a-snow-covered-mountain-towering-over-a-forest-j7TPlPZ-WgA
+  Unsplash License
+
+dyn-mountrainier-afternoon.jpg
+  "Mount Rainier" (afternoon) by Peter Robbins
+  https://unsplash.com/photos/a-snow-covered-mountain-surrounded-by-trees-under-a-blue-sky-__3mX6udD0w
+  Unsplash License
+
+dyn-mountrainier-night.jpg
+  "Mount Rainier" (night) by Gantavya Bhatt
+  https://unsplash.com/photos/the-night-sky-with-stars-above-a-mountain-range-ExNwSOYfEqM
+  Unsplash License
+
+dyn-mountcook-dawn.jpg
+  "Mount Cook" (dawn) by Arthur Hinton
+  https://unsplash.com/photos/a-view-of-a-mountain-range-at-sunset-9Y1iOQ4rvtw
+  Unsplash License
+
+dyn-mountcook-noon.jpg
+  "Mount Cook" (noon) by Sébastien Goldberg
+  https://unsplash.com/photos/green-grass-field-near-lake-and-snow-covered-mountain-during-daytime-_0hhHG0aD9Y
+  Unsplash License
+
+dyn-mountcook-afternoon.jpg
+  "Mount Cook" (afternoon) by Nils Leonhardt
+  https://unsplash.com/photos/snow-covered-mountain-near-lake-during-daytime-YeBI31kK2_4
+  Unsplash License
+
+dyn-mountcook-night.jpg
+  "Mount Cook" (night) by Sebastian Knoll
+  https://unsplash.com/photos/a-red-cabin-sitting-on-top-of-a-rocky-hillside-under-a-night-sky-filled-with-FjaATQxj9aI
+  Unsplash License
+
+dyn-trecime-dawn.jpg
+  "Tre Cime" (dawn) by GEORGE ALEXANDRU NOVAC
+  https://unsplash.com/photos/landscape-photo-of-mountains-and-lake-OzRUBg8_A3k
+  Unsplash License
+
+dyn-trecime-noon.jpg
+  "Tre Cime" (noon) by Michael Hutter
+  https://unsplash.com/photos/purple-flowers-bloom-before-majestic-mountains-cmNlYYkQXTU
+  Unsplash License
+
+dyn-trecime-afternoon.jpg
+  "Tre Cime" (afternoon) by Tomáš Malík
+  https://unsplash.com/photos/brown-rocky-mountain-under-white-clouds-during-daytime-TCJM2dF7FLM
+  Unsplash License
+
+dyn-trecime-night.jpg
+  "Tre Cime" (night) by Jason Hudson
+  https://unsplash.com/photos/a-long-exposure-photo-of-a-mountain-road-l2scWsGyq_U
+  Unsplash License
+
+dyn-grandteton-dawn.jpg
+  "Grand Teton" (dawn) by Hari Nandakumar
+  https://unsplash.com/photos/body-of-water-near-trees-and-mountains-during-daytime-ZrejSYufFpY
+  Unsplash License
+
+dyn-grandteton-noon.jpg
+  "Grand Teton" (noon) by James Fitzgerald
+  https://unsplash.com/photos/yellow-flower-field-DErnRAdyczI
+  Unsplash License
+
+dyn-grandteton-afternoon.jpg
+  "Grand Teton" (afternoon) by Hans-Jurgen Mager
+  https://unsplash.com/photos/lake-surrounded-by-trees-and-mountains-during-daytime-8-3HH-oC8Aw
+  Unsplash License
+
+dyn-grandteton-night.jpg
+  "Grand Teton" (night) by Zetong Li
+  https://unsplash.com/photos/the-night-sky-with-stars-and-trees-in-the-foreground-KW_HJAmbsT0
+  Unsplash License
+
+dyn-redwoods-dawn.jpg
+  "Redwoods" (dawn) by Zetong Li
+  https://unsplash.com/photos/person-walking-through-a-misty-forest-with-sunbeams-tShk_bW2PtU
+  Unsplash License
+
+dyn-redwoods-noon.jpg
+  "Redwoods" (noon) by Venti Views
+  https://unsplash.com/photos/a-forest-filled-with-lots-of-tall-trees-Vs5ciaxG1Cs
+  Unsplash License
+
+dyn-redwoods-afternoon.jpg
+  "Redwoods" (afternoon) by Billy Huynh
+  https://unsplash.com/photos/redwood-forest-with-sunlit-trees-4M1wucdlANA
+  Unsplash License
+
+dyn-redwoods-night.jpg
+  "Redwoods" (night) by Megan Leong
+  https://unsplash.com/photos/low-angle-photo-of-trees-under-night-sky-W5v_zW9Oog4
+  Unsplash License
+
+dyn-sequoia-dawn.jpg
+  "Sequoia" (dawn) by Caitlin Fluman
+  https://unsplash.com/photos/a-view-of-a-mountain-range-at-sunset-Clc_iLR6zEI
+  Unsplash License
+
+dyn-sequoia-noon.jpg
+  "Sequoia" (noon) by Taisia Karaseva
+  https://unsplash.com/photos/a-wooden-path-through-a-forest-of-tall-trees-QWdbc1TNeJg
+  Unsplash License
+
+dyn-sequoia-afternoon.jpg
+  "Sequoia" (afternoon) by Venki Allu
+  https://unsplash.com/photos/the-sun-is-setting-over-the-trees-on-the-side-of-the-road-s3m8v1A3BX4
+  Unsplash License
+
+dyn-sequoia-night.jpg
+  "Sequoia" (night) by Jonathan Kim
+  https://unsplash.com/photos/low-angle-photography-of-stars-at-night-Vw6BwmKASJo
+  Unsplash License
+
+dyn-blackforest-dawn.jpg
+  "Black Forest" (dawn) by Pascal van de Vendel
+  https://unsplash.com/photos/sun-rays-piercing-through-trees-xhD49fKOzw0
+  Unsplash License
+
+dyn-blackforest-noon.jpg
+  "Black Forest" (noon) by Hungry for Holiday
+  https://unsplash.com/photos/a-view-of-a-valley-in-the-middle-of-a-forest--BHRofMsi_M
+  Unsplash License
+
+dyn-blackforest-afternoon.jpg
+  "Black Forest" (afternoon) by Sören Helmreich
+  https://unsplash.com/photos/sunrise-bathes-the-forested-mountains-in-light-ZKrfmJ1Ixk0
+  Unsplash License
+
+dyn-blackforest-night.jpg
+  "Black Forest" (night) by Kody Dahl
+  https://unsplash.com/photos/photo-of-pine-tree-forest-under-sky-with-stars-PCuuOOTo14g
+  Unsplash License
+
+dyn-smokymountains-dawn.jpg
+  "Smoky Mountains" (dawn) by Mark Kakas
+  https://unsplash.com/photos/pink-and-orange-sunset-over-a-forested-mountain-range-1AfjOhKWpTs
+  Unsplash License
+
+dyn-smokymountains-noon.jpg
+  "Smoky Mountains" (noon) by Wes Hicks
+  https://unsplash.com/photos/aerial-photography-of-mountain-under-blue-and-white-sky-Qa2rx5RSAAI
+  Unsplash License
+
+dyn-smokymountains-afternoon.jpg
+  "Smoky Mountains" (afternoon) by Sean Foster
+  https://unsplash.com/photos/the-sun-is-shining-through-the-trees-in-the-mountains-X0Oa4K-CZ8M
+  Unsplash License
+
+dyn-smokymountains-night.jpg
+  "Smoky Mountains" (night) by David Angel
+  https://unsplash.com/photos/a-view-of-the-mountains-and-the-sky-bACBP1Bzf_0
+  Unsplash License
+
+dyn-olympicforest-dawn.jpg
+  "Olympic Forest" (dawn) by Micah & Sammie Chaffin
+  https://unsplash.com/photos/mountain-range-at-sunset-with-trees-9gJOtgWq3xA
+  Unsplash License
+
+dyn-olympicforest-noon.jpg
+  "Olympic Forest" (noon) by Richard Hedrick
+  https://unsplash.com/photos/a-path-through-a-lush-green-forest-covered-in-trees-xB7uXHkbtn0
+  Unsplash License
+
+dyn-olympicforest-afternoon.jpg
+  "Olympic Forest" (afternoon) by Gagandeep Singh
+  https://unsplash.com/photos/green-forest-at-daytime-h76yDIAoZoQ
+  Unsplash License
+
+dyn-olympicforest-night.jpg
+  "Olympic Forest" (night) by Cody F
+  https://unsplash.com/photos/snow-covered-mountain-under-cloudy-sky-during-daytime-wKdAVGd6vDk
+  Unsplash License
+
+dyn-maldives-dawn.jpg
+  "Maldives" (dawn) by ajaaibu
+  https://unsplash.com/photos/a-small-island-in-the-middle-of-the-ocean-TdDjWmoZ9PM
+  Unsplash License
+
+dyn-maldives-noon.jpg
+  "Maldives" (noon) by Shifaaz shamoon
+  https://unsplash.com/photos/birds-eye-view-photography-beach-Rl9l9mL6Pvs
+  Unsplash License
+
+dyn-maldives-afternoon.jpg
+  "Maldives" (afternoon) by Saud Edum
+  https://unsplash.com/photos/body-of-water-during-golden-hour-3dwLNke4RWg
+  Unsplash License
+
+dyn-maldives-night.jpg
+  "Maldives" (night) by Hushaan @fromtinyisles
+  https://unsplash.com/photos/a-night-sky-with-stars-and-the-milky-wzsjIYyotx4
+  Unsplash License
+
+dyn-riodejaneiro-dawn.jpg
+  "Rio de Janeiro" (dawn) by Wadé
+  https://unsplash.com/photos/a-large-cross-on-a-hill-51AuP0hyVN4
+  Unsplash License
+
+dyn-riodejaneiro-noon.jpg
+  "Rio de Janeiro" (noon) by Davi Costa
+  https://unsplash.com/photos/islet-near-city-during-daytime-VtecdSFlXsI
+  Unsplash License
+
+dyn-riodejaneiro-afternoon.jpg
+  "Rio de Janeiro" (afternoon) by Agnieszka Stankiewicz
+  https://unsplash.com/photos/a-city-next-to-a-body-of-water-nD8MfVju_y4
+  Unsplash License
+
+dyn-riodejaneiro-night.jpg
+  "Rio de Janeiro" (night) by Krys Amon
+  https://unsplash.com/photos/aerial-view-of-buildings-and-seashore-TckBPCVmku8
+  Unsplash License
+
+dyn-lofoten-dawn.jpg
+  "Lofoten" (dawn) by Tim Baumgartl
+  https://unsplash.com/photos/henningsvaer-village-on-snowy-lofoten-islands-WZ4avj5HrtM
+  Unsplash License
+
+dyn-lofoten-noon.jpg
+  "Lofoten" (noon) by Radek Kozák
+  https://unsplash.com/photos/coastal-village-with-colorful-houses-and-mountains-XrgeKovl6ZU
+  Unsplash License
+
+dyn-lofoten-afternoon.jpg
+  "Lofoten" (afternoon) by Michiel Annaert
+  https://unsplash.com/photos/a-body-of-water-with-a-large-rock-in-the-middle-88fY9hcpYPw
+  Unsplash License
+
+dyn-lofoten-night.jpg
+  "Lofoten" (night) by Marek Piwnicki
+  https://unsplash.com/photos/illuminated-coastal-village-and-bridge-at-twilight-83FqVftywZQ
+  Unsplash License
+
+dyn-dubai-dawn.jpg
+  "Dubai" (dawn) by Riyas Mohammed
+  https://unsplash.com/photos/a-view-of-a-city-with-a-lot-of-tall-buildings-CK9BTsQ-I1Y
+  Unsplash License
+
+dyn-dubai-noon.jpg
+  "Dubai" (noon) by Jhonwayne Pumaras
+  https://unsplash.com/photos/an-aerial-view-of-a-city-and-a-body-of-water-qByXClNnygI
+  Unsplash License
+
+dyn-dubai-afternoon.jpg
+  "Dubai" (afternoon) by Ahmed Galal
+  https://unsplash.com/photos/city-skyline-during-sunset-with-body-of-water--K_UEc_kXP8
+  Unsplash License
+
+dyn-dubai-night.jpg
+  "Dubai" (night) by Alex Block
+  https://unsplash.com/photos/high-angle-photo-of-high-rise-buildings-YaEfT8nJbDM
+  Unsplash License
+
+dyn-borabora-dawn.jpg
+  "Bora Bora" (dawn) by Meg von Haartman
+  https://unsplash.com/photos/a-body-of-water-that-has-some-houses-on-it-JzUkEmiX_bc
+  Unsplash License
+
+dyn-borabora-noon.jpg
+  "Bora Bora" (noon) by Tom Donders
+  https://unsplash.com/photos/an-aerial-view-of-an-island-in-the-middle-of-the-ocean-rfppBUhQz2Q
+  Unsplash License
+
+dyn-borabora-afternoon.jpg
+  "Bora Bora" (afternoon) by Cosmic Timetraveler
+  https://unsplash.com/photos/low-angle-photography-of-mountain-near-body-of-water-1rmtbFGjIBs
+  Unsplash License
+
+dyn-borabora-night.jpg
+  "Bora Bora" (night) by Hussan Amir
+  https://unsplash.com/photos/palm-trees-on-beach-shore-during-night-time-DTbBiCc6ND8
+  Unsplash License
+
+dyn-cannonbeach-dawn.jpg
+  "Cannon Beach" (dawn) by Gantavya Bhatt
+  https://unsplash.com/photos/large-rock-formation-reflects-in-wet-sand-at-sunset-d7AObCnumZU
+  Unsplash License
+
+dyn-cannonbeach-noon.jpg
+  "Cannon Beach" (noon) by Sean D'Auria
+  https://unsplash.com/photos/brown-rock-formation-on-sea-shore-during-daytime-XmMPtRpbH7M
+  Unsplash License
+
+dyn-cannonbeach-afternoon.jpg
+  "Cannon Beach" (afternoon) by Dave Hoefler
+  https://unsplash.com/photos/brown-cliff-near-beach-J8ySAkyXkmk
+  Unsplash License
+
+dyn-cannonbeach-night.jpg
+  "Cannon Beach" (night) by Robert Ritchie
+  https://unsplash.com/photos/a-full-moon-shines-over-a-rock-formation-on-the-beach-usEMu_WG4YQ
+  Unsplash License
+
+dyn-reynisfjara-dawn.jpg
+  "Reynisfjara" (dawn) by Jacob Diehl
+  https://unsplash.com/photos/a-couple-of-large-rocks-sticking-out-of-the-ocean-Wpm2RQYmpwI
+  Unsplash License
+
+dyn-reynisfjara-noon.jpg
+  "Reynisfjara" (noon) by Himmel S
+  https://unsplash.com/photos/a-black-sand-beach-with-a-rock-formation-in-the-background-HU0hIOPoOOs
+  Unsplash License
+
+dyn-reynisfjara-afternoon.jpg
+  "Reynisfjara" (afternoon) by Annie Spratt
+  https://unsplash.com/photos/rock-formation-silhouette-during-golden-hour-B1wVZ5eG8AA
+  Unsplash License
+
+dyn-reynisfjara-night.jpg
+  "Reynisfjara" (night) by Daniel Mirlea
+  https://unsplash.com/photos/a-long-exposure-photo-of-a-rock-formation-in-the-ocean-kPyN4psB90I
+  Unsplash License
+
+dyn-waikiki-dawn.jpg
+  "Waikiki" (dawn) by Wen Zhu
+  https://unsplash.com/photos/a-bird-on-a-beach-OE6Yiowx0uw
+  Unsplash License
+
+dyn-waikiki-noon.jpg
+  "Waikiki" (noon) by Yu
+  https://unsplash.com/photos/people-swim-in-the-ocean-near-a-tropical-beach-with-buildings-paAepcLdsfs
+  Unsplash License
+
+dyn-waikiki-afternoon.jpg
+  "Waikiki" (afternoon) by Shinzan Murray
+  https://unsplash.com/photos/the-sun-is-setting-over-the-ocean-with-surfers-in-the-water-rI0fy4kt0nU
+  Unsplash License
+
+dyn-waikiki-night.jpg
+  "Waikiki" (night) by Braden Wagner
+  https://unsplash.com/photos/a-tall-building-with-a-mural-on-the-side-of-it-OYxEPY786ks
+  Unsplash License
+
+dyn-bondibeach-dawn.jpg
+  "Bondi Beach" (dawn) by Matt Hardy
+  https://unsplash.com/photos/city-buildings-near-body-of-water-during-daytime-D00DEMhNptA
+  Unsplash License
+
+dyn-bondibeach-noon.jpg
+  "Bondi Beach" (noon) by Paula-Jorunn Naes
+  https://unsplash.com/photos/a-group-of-people-standing-on-top-of-a-sandy-beach-a80osyu1stE
+  Unsplash License
+
+dyn-bondibeach-afternoon.jpg
+  "Bondi Beach" (afternoon) by Alex King
+  https://unsplash.com/photos/group-of-people-on-seashore-during-daytime-pzM4E7OhWLk
+  Unsplash License
+
+dyn-bondibeach-night.jpg
+  "Bondi Beach" (night) by Jeremy Bishop
+  https://unsplash.com/photos/silhouette-photography-of-man-walking-with-a-surfboard-M2e-hFvTwaQ
+  Unsplash License
+
+dyn-durdledoor-dawn.jpg
+  "Durdle Door" (dawn) by Jack B
+  https://unsplash.com/photos/gray-rock-island-wU-DD2LB2fA
+  Unsplash License
+
+dyn-durdledoor-noon.jpg
+  "Durdle Door" (noon) by Just Jus
+  https://unsplash.com/photos/green-cliffs-and-archway-over-a-sandy-beach-and-ocean-dvC2_RON1b4
+  Unsplash License
+
+dyn-durdledoor-afternoon.jpg
+  "Durdle Door" (afternoon) by Toby Elliott
+  https://unsplash.com/photos/durdle-door-wMr41_LZp0k
+  Unsplash License
+
+dyn-durdledoor-night.jpg
+  "Durdle Door" (night) by Timur Valiev
+  https://unsplash.com/photos/a-view-of-a-beach-at-night-with-the-moon-in-the-sky-r5Xy066US8k
+  Unsplash License
+
+dyn-newyork-dawn.jpg
+  "New York" (dawn) by Mike Chavarri
+  https://unsplash.com/photos/new-york-city-skyline-from-hoboken-kZokA2VTKn4
+  Unsplash License
+
+dyn-newyork-noon.jpg
+  "New York" (noon) by Massimiliano Morosinotto
+  https://unsplash.com/photos/new-york-city-skyline-with-one-world-trade-center-_ZEk8iXVWyI
+  Unsplash License
+
+dyn-newyork-afternoon.jpg
+  "New York" (afternoon) by Partha Narasimhan
+  https://unsplash.com/photos/city-skyline-across-body-of-water-during-daytime-cSNKRFoYREE
+  Unsplash License
+
+dyn-newyork-night.jpg
+  "New York" (night) by Andreas Niendorf
+  https://unsplash.com/photos/city-skyline-during-night-time-4WbKrmdJfU0
+  Unsplash License
+
+dyn-tokyo-dawn.jpg
+  "Tokyo" (dawn) by Ramses Cabello
+  https://unsplash.com/photos/a-view-of-a-city-with-a-very-tall-tower-aIb4wWC03cI
+  Unsplash License
+
+dyn-tokyo-noon.jpg
+  "Tokyo" (noon) by Tobias Wilden
+  https://unsplash.com/photos/a-view-of-a-city-with-tall-buildings-bNeYImiDDbw
+  Unsplash License
+
+dyn-tokyo-afternoon.jpg
+  "Tokyo" (afternoon) by ALEXANDRE LALLEMAND
+  https://unsplash.com/photos/aerial-view-of-city-buildings-during-daytime-UtPC_kz8CAc
+  Unsplash License
+
+dyn-tokyo-night.jpg
+  "Tokyo" (night) by Wenhao Ji
+  https://unsplash.com/photos/the-eiffel-tower-is-lit-up-at-night-MVak6j1LSOA
+  Unsplash License
+
+dyn-singapore-dawn.jpg
+  "Singapore" (dawn) by Christoph Theisinger
+  https://unsplash.com/photos/body-of-water-near-bridge-during-night-time-3AG0Y8qjea0
+  Unsplash License
+
+dyn-singapore-noon.jpg
+  "Singapore" (noon) by Bing Hui Yau
+  https://unsplash.com/photos/city-buildings-near-body-of-water-during-daytime-fv0mbJsrCpk
+  Unsplash License
+
+dyn-singapore-afternoon.jpg
+  "Singapore" (afternoon) by Dennis Schmidt
+  https://unsplash.com/photos/a-view-of-a-city-at-night-from-the-top-of-a-building-_vwVHqGkHUg
+  Unsplash License
+
+dyn-singapore-night.jpg
+  "Singapore" (night) by Roce Vu
+  https://unsplash.com/photos/sydney-opera-house-in-australia-during-night-time-go_HussHCpE
+  Unsplash License
+
+dyn-london-dawn.jpg
+  "London" (dawn) by Veliko Karachiviev
+  https://unsplash.com/photos/tower-bridge-london-hSvagWirWPA
+  Unsplash License
+
+dyn-london-noon.jpg
+  "London" (noon) by Sung Shin
+  https://unsplash.com/photos/gray-concrete-bridge-under-cloudy-sky-during-daytime-FrZCOMCCxLk
+  Unsplash License
+
+dyn-london-afternoon.jpg
+  "London" (afternoon) by Nirmal Rajendharkumar
+  https://unsplash.com/photos/tower-bridge-during-golden-hour-qOW53gmp0cw
+  Unsplash License
+
+dyn-london-night.jpg
+  "London" (night) by Riccardo Ginevri
+  https://unsplash.com/photos/the-tower-bridge-is-lit-up-at-night-mKPp99todf0
+  Unsplash License
+
+dyn-chicago-dawn.jpg
+  "Chicago" (dawn) by Brad Knight
+  https://unsplash.com/photos/landscape-photography-of-high-rise-buildings-huWlb1NP67w
+  Unsplash License
+
+dyn-chicago-noon.jpg
+  "Chicago" (noon) by Rohan Gangopadhyay
+  https://unsplash.com/photos/photography-of-cityscape-heIaYq6A7tg
+  Unsplash License
+
+dyn-chicago-afternoon.jpg
+  "Chicago" (afternoon) by Raf Winterpacht
+  https://unsplash.com/photos/a-view-of-a-city-at-sunset-from-the-top-of-a-skyscraper-IJResNBbAnc
+  Unsplash License
+
+dyn-chicago-night.jpg
+  "Chicago" (night) by stephan cassara
+  https://unsplash.com/photos/landscape-photography-of-cityscape-EETTCFHtzMg
+  Unsplash License
+
+dyn-wadirum-dawn.jpg
+  "Wadi Rum" (dawn) by Accolade Creative
+  https://unsplash.com/photos/silhouette-of-mountain-during-sunset-u8c5cUR8Zl4
+  Unsplash License
+
+dyn-wadirum-noon.jpg
+  "Wadi Rum" (noon) by Accolade Creative
+  https://unsplash.com/photos/brown-sand-under-white-clouds-during-daytime-maOhLY00aCo
+  Unsplash License
+
+dyn-wadirum-afternoon.jpg
+  "Wadi Rum" (afternoon) by Daniele Colucci
+  https://unsplash.com/photos/brown-sand-under-blue-sky-during-night-time-OtXJhYjbKeg
+  Unsplash License
+
+dyn-wadirum-night.jpg
+  "Wadi Rum" (night) by Dylan Shaw
+  https://unsplash.com/photos/a-night-sky-with-stars-and-a-mountain-range-Ug7aq-cS-JY
+  Unsplash License
+
+dyn-sossusvlei-dawn.jpg
+  "Sossusvlei" (dawn) by Philipp Torres
+  https://unsplash.com/photos/brown-sand-during-daytime-UatSxuxMLB0
+  Unsplash License
+
+dyn-sossusvlei-noon.jpg
+  "Sossusvlei" (noon) by Sam Power
+  https://unsplash.com/photos/brown-barn-tree-0cSuTHGAQiI
+  Unsplash License
+
+dyn-sossusvlei-afternoon.jpg
+  "Sossusvlei" (afternoon) by m_oros
+  https://unsplash.com/photos/a-dead-tree-in-the-middle-of-a-desert-CH0aRpgjcPE
+  Unsplash License
+
+dyn-sossusvlei-night.jpg
+  "Sossusvlei" (night) by vinay manda
+  https://unsplash.com/photos/a-purple-and-purple-sky-with-a-mountain-in-the-background-edgvrJhzNZ0
+  Unsplash License
+
+dyn-atacama-dawn.jpg
+  "Atacama" (dawn) by Florian Delée
+  https://unsplash.com/photos/a-body-of-water-with-mountains-in-the-background-EhPafaJzr_Y
+  Unsplash License
+
+dyn-atacama-noon.jpg
+  "Atacama" (noon) by Lucas Rizzi
+  https://unsplash.com/photos/brown-mountain-under-blue-sky-during-daytime-AzLk3fYOwqk
+  Unsplash License
+
+dyn-atacama-afternoon.jpg
+  "Atacama" (afternoon) by Daniel Arroyo
+  https://unsplash.com/photos/a-view-of-a-mountain-range-from-a-high-point-of-view-xGTGUDQDTIA
+  Unsplash License
+
+dyn-atacama-night.jpg
+  "Atacama" (night) by Fernando Rodrigues
+  https://unsplash.com/photos/landscape-photo-of-desert-BsCzEynVuIg
+  Unsplash License
+
+dyn-merzouga-dawn.jpg
+  "Merzouga" (dawn) by Abdou Faiz
+  https://unsplash.com/photos/a-desert-with-sand-dunes-and-a-blue-sky-nzK4ihp3PlI
+  Unsplash License
+
+dyn-merzouga-noon.jpg
+  "Merzouga" (noon) by Wolfgang Hasselmann
+  https://unsplash.com/photos/rolling-sand-dunes-in-desert-landscape-pVr6wvUneMk
+  Unsplash License
+
+dyn-merzouga-afternoon.jpg
+  "Merzouga" (afternoon) by Carlos Leret
+  https://unsplash.com/photos/camels-in-a-desert-kiYzznir-uo
+  Unsplash License
+
+dyn-merzouga-night.jpg
+  "Merzouga" (night) by Lorenzo Lamonica
+  https://unsplash.com/photos/mountain-photograph-PJAXlV_H8-4
+  Unsplash License
+
+dyn-deathvalley-dawn.jpg
+  "Death Valley" (dawn) by Yesheng Liang
+  https://unsplash.com/photos/mountains-are-lit-by-the-sunset-glow-wQRpQ6O48_k
+  Unsplash License
+
+dyn-deathvalley-noon.jpg
+  "Death Valley" (noon) by Yuval Levy
+  https://unsplash.com/photos/person-in-the-middle-of-sand-dunes-zdWFlWYZq1k
+  Unsplash License
+
+dyn-deathvalley-afternoon.jpg
+  "Death Valley" (afternoon) by Leo_Visions
+  https://unsplash.com/photos/sand-dunes-in-the-desert-with-mountains-in-the-background-Vb7TUERCS2Y
+  Unsplash License
+
+dyn-deathvalley-night.jpg
+  "Death Valley" (night) by Jim DeLillo
+  https://unsplash.com/photos/milky-way-galaxy-over-a-dry-lake-bed-yprJIDlVX_U
+  Unsplash License
+
+dyn-lakewanaka-dawn.jpg
+  "Lake Wanaka" (dawn) by Ken Cheung
+  https://unsplash.com/photos/tree-on-body-of-water-near-mountains-KonWFWUaAuk
+  Unsplash License
+
+dyn-lakewanaka-noon.jpg
+  "Lake Wanaka" (noon) by Wenhao Ji
+  https://unsplash.com/photos/yellow-and-black-tree-c9yf1hAC1pQ
+  Unsplash License
+
+dyn-lakewanaka-afternoon.jpg
+  "Lake Wanaka" (afternoon) by Kuno Schweizer
+  https://unsplash.com/photos/tree-on-the-ocean-photography-a386UyKTEvg
+  Unsplash License
+
+dyn-lakewanaka-night.jpg
+  "Lake Wanaka" (night) by Anthony Gomez
+  https://unsplash.com/photos/dark-mountains-overlook-a-calm-lake-at-dusk-N9NMUnWG90c
+  Unsplash License
+
+dyn-morainelake-dawn.jpg
+  "Moraine Lake" (dawn) by Amir Hanna
+  https://unsplash.com/photos/icy-mountain-and-pine-trees-scenery-fpOgweSN2e4
+  Unsplash License
+
+dyn-morainelake-noon.jpg
+  "Moraine Lake" (noon) by John Lee
+  https://unsplash.com/photos/scenery-of-mountain-oMneOBYhJxY
+  Unsplash License
+
+dyn-morainelake-afternoon.jpg
+  "Moraine Lake" (afternoon) by Jacky Huang
+  https://unsplash.com/photos/trees-near-a-mountain-beside-body-of-water-during-golden-hour-6rC8fmNW3pk
+  Unsplash License
+
+dyn-morainelake-night.jpg
+  "Moraine Lake" (night) by Nunzio Guerrera
+  https://unsplash.com/photos/a-lake-surrounded-by-mountains-under-a-cloudy-sky-PEtdrWWIM2k
+  Unsplash License
+
+dyn-lakelucerne-dawn.jpg
+  "Lake Lucerne" (dawn) by Stefan Bütikofer
+  https://unsplash.com/photos/a-body-of-water-with-buildings-and-mountains-in-the-background-pbki2TmobSA
+  Unsplash License
+
+dyn-lakelucerne-noon.jpg
+  "Lake Lucerne" (noon) by Tom Bradley
+  https://unsplash.com/photos/white-and-brown-concrete-building-near-body-of-water-under-blue-sky-during-daytime-rfS5JbQCMF8
+  Unsplash License
+
+dyn-lakelucerne-afternoon.jpg
+  "Lake Lucerne" (afternoon) by Simon Infanger
+  https://unsplash.com/photos/river-between-concrete-buildings-during-daytime-lJU7htWdTYE
+  Unsplash License
+
+dyn-lakelucerne-night.jpg
+  "Lake Lucerne" (night) by Ricardo Gomez Angel
+  https://unsplash.com/photos/photography-of-brown-concrete-buildings-during-nighttime-5pRENh5lTXc
+  Unsplash License
+
+dyn-laketekapo-dawn.jpg
+  "Lake Tekapo" (dawn) by Jim Witkowski
+  https://unsplash.com/photos/calm-body-of-water-CjLPqUF6eIY
+  Unsplash License
+
+dyn-laketekapo-noon.jpg
+  "Lake Tekapo" (noon) by Look Up Look Down Photography
+  https://unsplash.com/photos/turquoise-lake-with-purple-and-white-lupins-in-foreground-JUx3hPMNXLg
+  Unsplash License
+
+dyn-laketekapo-afternoon.jpg
+  "Lake Tekapo" (afternoon) by Eddie Lau
+  https://unsplash.com/photos/a-stone-building-with-a-pond-in-front-of-it-GWoibPcJPF8
+  Unsplash License
+
+dyn-laketekapo-night.jpg
+  "Lake Tekapo" (night) by Ken Cheung
+  https://unsplash.com/photos/brown-wooden-house-under-starry-night-Z5ARQ6WNEqA
+  Unsplash License
+
+dyn-lakecomo-dawn.jpg
+  "Lake Como" (dawn) by Elizabeth Cullen
+  https://unsplash.com/photos/black-and-white-mountain-near-body-of-water-during-daytime-Is5hAJl7JB8
+  Unsplash License
+
+dyn-lakecomo-noon.jpg
+  "Lake Como" (noon) by Stanislav Gulei 🇺🇦
+  https://unsplash.com/photos/a-small-island-with-villa-del-balbianello-on-it-32oHXq6phvA
+  Unsplash License
+
+dyn-lakecomo-afternoon.jpg
+  "Lake Como" (afternoon) by Marco Angelo
+  https://unsplash.com/photos/the-sun-is-setting-over-a-small-village-OU1oC2ufI28
+  Unsplash License
+
+dyn-lakecomo-night.jpg
+  "Lake Como" (night) by Huy Phan
+  https://unsplash.com/photos/a-group-of-boats-parked-next-to-a-pier-KmwmH-I_B-A
+  Unsplash License
+
+dyn-skogafoss-dawn.jpg
+  "Skogafoss" (dawn) by Vincent Yap
+  https://unsplash.com/photos/waterfall-in-grassy-iceland-valley-TycHDh69qf0
+  Unsplash License
+
+dyn-skogafoss-noon.jpg
+  "Skogafoss" (noon) by Sharon Janssens
+  https://unsplash.com/photos/a-group-of-people-standing-in-front-of-a-waterfall-o5ek6OPevbU
+  Unsplash License
+
+dyn-skogafoss-afternoon.jpg
+  "Skogafoss" (afternoon) by SOHAM BANERJEE
+  https://unsplash.com/photos/a-majestic-waterfall-cascades-between-rugged-cliffs-Zcj7gOdJacU
+  Unsplash License
+
+dyn-skogafoss-night.jpg
+  "Skogafoss" (night) by aestelle
+  https://unsplash.com/photos/a-large-waterfall-with-a-man-standing-in-front-of-it-cUdBl_uG47Q
+  Unsplash License
+
+dyn-seljalandsfoss-dawn.jpg
+  "Seljalandsfoss" (dawn) by Pietro Donà
+  https://unsplash.com/photos/a-waterfall-in-the-middle-of-a-grassy-field-MRdpVt2uwGY
+  Unsplash License
+
+dyn-seljalandsfoss-noon.jpg
+  "Seljalandsfoss" (noon) by Pavol Svantner
+  https://unsplash.com/photos/waterfalls-under-gray-cloudy-sky-during-daytime-ycWERAjwEAQ
+  Unsplash License
+
+dyn-seljalandsfoss-afternoon.jpg
+  "Seljalandsfoss" (afternoon) by jossemio
+  https://unsplash.com/photos/brown-rock-formation-under-white-clouds-during-daytime-9gbMS5A_oKY
+  Unsplash License
+
+dyn-seljalandsfoss-night.jpg
+  "Seljalandsfoss" (night) by Daniel Welsh
+  https://unsplash.com/photos/waterfalls-by-the-cliff-bb3jH4BdZYI
+  Unsplash License
+
+dyn-niagarafalls-dawn.jpg
+  "Niagara Falls" (dawn) by Emilio Geremia
+  https://unsplash.com/photos/a-sunset-over-a-city-with-a-bridge-lpf4gagFdbU
+  Unsplash License
+
+dyn-niagarafalls-noon.jpg
+  "Niagara Falls" (noon) by Rikin Katyal
+  https://unsplash.com/photos/waterfalls-under-blue-sky-and-white-clouds-during-daytime-Y2M2RpSOwyw
+  Unsplash License
+
+dyn-niagarafalls-afternoon.jpg
+  "Niagara Falls" (afternoon) by Sergey Pesterev
+  https://unsplash.com/photos/aerial-photography-of-waterfalls-P0nWpyphwks
+  Unsplash License
+
+dyn-niagarafalls-night.jpg
+  "Niagara Falls" (night) by Midhun Harikumar
+  https://unsplash.com/photos/a-waterfall-is-lit-up-with-colorful-lights-Od2CvK_Y844
+  Unsplash License
+
+dyn-godafoss-dawn.jpg
+  "Godafoss" (dawn) by Lucia C.
+  https://unsplash.com/photos/the-sun-is-setting-over-a-large-waterfall-slBSE5w33WM
+  Unsplash License
+
+dyn-godafoss-noon.jpg
+  "Godafoss" (noon) by Richard Dorran
+  https://unsplash.com/photos/waterfalls-beside-grasses-pyIGuqVX6k4
+  Unsplash License
+
+dyn-godafoss-afternoon.jpg
+  "Godafoss" (afternoon) by Delaney Van
+  https://unsplash.com/photos/green-moss-on-brown-rock-near-waterfalls-during-daytime-uL-elopspcg
+  Unsplash License
+
+dyn-godafoss-night.jpg
+  "Godafoss" (night) by Marc Marchal
+  https://unsplash.com/photos/waterfalls-covered-with-snow-fpaSXDuoHkc
+  Unsplash License
+
+dyn-multnomahfalls-dawn.jpg
+  "Multnomah Falls" (dawn) by luke flynt
+  https://unsplash.com/photos/closeup-photography-of-waterfalls-S0pBkD1t7UQ
+  Unsplash License
+
+dyn-multnomahfalls-noon.jpg
+  "Multnomah Falls" (noon) by Somesh Harshavardhan
+  https://unsplash.com/photos/a-tall-waterfall-cascades-down-rocky-cliffs-i5wU-BnYhqI
+  Unsplash License
+
+dyn-multnomahfalls-afternoon.jpg
+  "Multnomah Falls" (afternoon) by Perry Kibler
+  https://unsplash.com/photos/waterfalls-under-bridge-during-daytime-QaqskcbpvCE
+  Unsplash License
+
+dyn-multnomahfalls-night.jpg
+  "Multnomah Falls" (night) by Walter Martin
+  https://unsplash.com/photos/a-waterfall-is-seen-through-a-hole-in-the-woods-UI1wn2KmDlY
+  Unsplash License
+
+dyn-tromso-dawn.jpg
+  "Tromso" (dawn) by Federica Esposito
+  https://unsplash.com/photos/snow-covered-field-during-dusk-Wq_jQF2UIQo
+  Unsplash License
+
+dyn-tromso-noon.jpg
+  "Tromso" (noon) by Felix Rottmann
+  https://unsplash.com/photos/a-city-lit-up-at-night-with-mountains-in-the-background-YOSlKcGTvzQ
+  Unsplash License
+
+dyn-tromso-afternoon.jpg
+  "Tromso" (afternoon) by Henki
+  https://unsplash.com/photos/the-sun-is-setting-over-a-rocky-beach-JLqLV5YheLY
+  Unsplash License
+
+dyn-tromso-night.jpg
+  "Tromso" (night) by Sven Pieren
+  https://unsplash.com/photos/a-green-aurora-bore-is-seen-in-the-night-sky-me-tv9yS_bM
+  Unsplash License
+
+dyn-abisko-dawn.jpg
+  "Abisko" (dawn) by Nils Söderman
+  https://unsplash.com/photos/silhouette-of-mountain-near-body-of-water-during-sunset-HH8KaR07swc
+  Unsplash License
+
+dyn-abisko-noon.jpg
+  "Abisko" (noon) by Anatoliy Gromov
+  https://unsplash.com/photos/lake-and-forest-during-day-fgl89D3gNTw
+  Unsplash License
+
+dyn-abisko-afternoon.jpg
+  "Abisko" (afternoon) by Victor Svistunov
+  https://unsplash.com/photos/clouds-with-warm-golden-light-WaH7WlOPruQ
+  Unsplash License
+
+dyn-abisko-night.jpg
+  "Abisko" (night) by Jian Liu
+  https://unsplash.com/photos/green-lights-in-the-sky-qYXmOe0ok8k
+  Unsplash License
+
+dyn-senja-dawn.jpg
+  "Senja" (dawn) by Ansgar Scheffold
+  https://unsplash.com/photos/man-standing-on-mountain-peak-IZZ78Ugqsow
+  Unsplash License
+
+dyn-senja-noon.jpg
+  "Senja" (noon) by Lukas Seitz
+  https://unsplash.com/photos/snow-covered-mountains-dominate-a-crisp-blue-landscape-iwYm_23zLI0
+  Unsplash License
+
+dyn-senja-afternoon.jpg
+  "Senja" (afternoon) by Sami Matias Breilin
+  https://unsplash.com/photos/brown-and-gray-rock-formation-near-body-of-water-under-white-clouds-during-daytime-vRgVEE9nyc4
+  Unsplash License
+
+dyn-senja-night.jpg
+  "Senja" (night) by Lukas Seitz
+  https://unsplash.com/photos/a-green-and-purple-aurora-above-a-snowy-mountain-hKEkRTw8E80
+  Unsplash License
+
+dyn-jokulsarlon-dawn.jpg
+  "Jokulsarlon" (dawn) by Tomás Robertson
+  https://unsplash.com/photos/glacier-island-and-sea-under-cloudy-sky-during-daytime-ie7EDMpbHTo
+  Unsplash License
+
+dyn-jokulsarlon-noon.jpg
+  "Jokulsarlon" (noon) by Juliette Herlem
+  https://unsplash.com/photos/icebergs-in-the-water-yr7vNSqwzZw
+  Unsplash License
+
+dyn-jokulsarlon-afternoon.jpg
+  "Jokulsarlon" (afternoon) by Jason Hudson
+  https://unsplash.com/photos/a-group-of-icebergs-in-the-water-UWAHCdgare4
+  Unsplash License
+
+dyn-jokulsarlon-night.jpg
+  "Jokulsarlon" (night) by Nicolas J Leclercq
+  https://unsplash.com/photos/landscape-photo-of-aurora-lights-va_nrBLonf8
+  Unsplash License
+
+dyn-fairbanks-dawn.jpg
+  "Fairbanks" (dawn) by Dennis Zhang
+  https://unsplash.com/photos/a-snow-covered-road-with-mountains-in-the-background-TgKBL0ZfLIE
+  Unsplash License
+
+dyn-fairbanks-noon.jpg
+  "Fairbanks" (noon) by Howdy
+  https://unsplash.com/photos/brown-wooden-house-on-snow-covered-ground-89-fb5sEfPU
+  Unsplash License
+
+dyn-fairbanks-afternoon.jpg
+  "Fairbanks" (afternoon) by Yuhan Du
+  https://unsplash.com/photos/a-snow-covered-road-in-the-middle-of-a-forest-crmzi3gO7vY
+  Unsplash License
+
+dyn-fairbanks-night.jpg
+  "Fairbanks" (night) by Nandita Damaraju
+  https://unsplash.com/photos/a-truck-driving-down-a-snow-covered-road-under-a-green-and-purple-sky-AzvAoJPipQ4
+  Unsplash License
+
+dyn-lapland-dawn.jpg
+  "Lapland" (dawn) by Harri P
+  https://unsplash.com/photos/a-snow-covered-forest-with-a-pink-sky-in-the-background-BARjx4dEaCE
+  Unsplash License
+
+dyn-lapland-noon.jpg
+  "Lapland" (noon) by Harri P
+  https://unsplash.com/photos/a-snowy-landscape-with-trees-and-tracks-in-the-snow-EPpyekB6lXU
+  Unsplash License
+
+dyn-lapland-afternoon.jpg
+  "Lapland" (afternoon) by Helena Gunnare
+  https://unsplash.com/photos/green-leafed-trees-near-gray-asphalt-road-during-daytime-0RXypeRu7MY
+  Unsplash License
+
+dyn-lapland-night.jpg
+  "Lapland" (night) by Dylan Shaw
+  https://unsplash.com/photos/a-green-aurora-bore-in-the-sky-above-a-forest-94uGO6XrHcc
+  Unsplash License
+
+dyn-hokkaido-dawn.jpg
+  "Hokkaido" (dawn) by Masa Miyamoto
+  https://unsplash.com/photos/glass-pyramid-on-snowy-hill-cQ5M_Cbp_6w
+  Unsplash License
+
+dyn-hokkaido-noon.jpg
+  "Hokkaido" (noon) by rawkkim
+  https://unsplash.com/photos/white-concrete-building-filled-with-snow-RFm-GM5O5i8
+  Unsplash License
+
+dyn-hokkaido-afternoon.jpg
+  "Hokkaido" (afternoon) by Da-shika
+  https://unsplash.com/photos/the-sun-is-shining-through-the-clouds-over-the-water-cFKUsxC-5tA
+  Unsplash License
+
+dyn-hokkaido-night.jpg
+  "Hokkaido" (night) by Da-shika
+  https://unsplash.com/photos/a-snowy-night-in-a-small-town-with-buildings-XGZ98M9MRrw
+  Unsplash License
+
+dyn-banff-dawn.jpg
+  "Banff" (dawn) by Nunzio Guerrera
+  https://unsplash.com/photos/snowy-mountains-reflecting-in-calm-lake-4yJ531e8Z2g
+  Unsplash License
+
+dyn-banff-noon.jpg
+  "Banff" (noon) by Chen Ling
+  https://unsplash.com/photos/a-lake-surrounded-by-snow-covered-mountains-and-evergreen-trees-tYZH_KWl_IM
+  Unsplash License
+
+dyn-banff-afternoon.jpg
+  "Banff" (afternoon) by Kym MacKinnon
+  https://unsplash.com/photos/a-mountain-with-snow-xE2AXD_vGQg
+  Unsplash License
+
+dyn-banff-night.jpg
+  "Banff" (night) by Braden Jarvis
+  https://unsplash.com/photos/landscape-photography-of-mountain-d0RAldw4zZc
+  Unsplash License
+
+dyn-chamonix-dawn.jpg
+  "Chamonix" (dawn) by Dmitrii E.
+  https://unsplash.com/photos/a-view-of-a-mountain-range-with-trees-in-the-foreground-vKnpzwY-Oek
+  Unsplash License
+
+dyn-chamonix-noon.jpg
+  "Chamonix" (noon) by Reynier Carl
+  https://unsplash.com/photos/snow-covered-mountains-kqzae4Pzb18
+  Unsplash License
+
+dyn-chamonix-afternoon.jpg
+  "Chamonix" (afternoon) by Gerda
+  https://unsplash.com/photos/a-snow-covered-mountain-with-trees-in-the-foreground-yJ9xDUVuQq0
+  Unsplash License
+
+dyn-chamonix-night.jpg
+  "Chamonix" (night) by Marek Piwnicki
+  https://unsplash.com/photos/a-lone-hiker-with-a-headlamp-on-a-mountain-path-7iL5kM8-ga4
+  Unsplash License
+
+dyn-lauterbrunnen-dawn.jpg
+  "Lauterbrunnen" (dawn) by Gianfranco Lanzio
+  https://unsplash.com/photos/brown-mountain-near-green-leafed-trees-Tir2gkW3mYs
+  Unsplash License
+
+dyn-lauterbrunnen-noon.jpg
+  "Lauterbrunnen" (noon) by Julien Riedel
+  https://unsplash.com/photos/snow-covered-mountain-under-blue-sky-during-daytime-CjSR4P3-7xs
+  Unsplash License
+
+dyn-lauterbrunnen-afternoon.jpg
+  "Lauterbrunnen" (afternoon) by Ilia Bronskiy
+  https://unsplash.com/photos/a-mountain-range-with-snow-covered-mountains-in-the-background-OJZHKmcsLiY
+  Unsplash License
+
+dyn-lauterbrunnen-night.jpg
+  "Lauterbrunnen" (night) by Joshua Kettle
+  https://unsplash.com/photos/a-night-time-view-of-a-town-with-mountains-in-the-background-orHbmAgCLlQ
+  Unsplash License

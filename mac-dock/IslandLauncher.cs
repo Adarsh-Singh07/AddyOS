@@ -149,7 +149,7 @@ namespace MacDock
                 var on = new Rectangle((int)(pill.Left + pill.Width / 2 - 55 * Ds), (int)(pill.Top + y + PinRowH + 4), (int)(110 * Ds), (int)(28 * Ds));
                 hits.Add(new Hit { Rect = on, Click = () => { SetCfg.SetBool("island-launcher", true); } });
                 using (var path = Layered.RoundedRect(on, on.Height / 2f))
-                using (var fb = new SolidBrush(A(Color.FromArgb(on.Contains(cur) ? 255 : 220, 10, 132, 255), alpha)))
+                using (var fb = new SolidBrush(A(Color.FromArgb(!PressFx.On && on.Contains(cur) ? 255 : 220, 10, 132, 255), alpha)))
                     g.FillPath(fb, path);
                 g.DrawString("Show apps", nameFont, white, on, mid);
                 y += 2 * PinRowH;

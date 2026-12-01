@@ -50,7 +50,8 @@ namespace MacDock
     {
         // Kept for the life of the dock, so reopening the page doesn't fetch again.
         static readonly List<WpOnline.Photo> online = new List<WpOnline.Photo>();
-        static int onlineTopic, onlineNext, onlinePick = -1;
+        static int onlineTopic, onlineNext;
+        static WpOnline.Photo onlineGetting;
         static bool onlineBusy;
         static string onlineStatus = "";
 
@@ -64,35 +65,31 @@ namespace MacDock
             if (!WpOnline.Wanted) { Note("Photos from Wikimedia Commons. Off: never contacted."); return; }
             PickerRow(c, "Show", WpOnline.Topics, onlineTopic, i => { onlineTopic = i; return true; }, "");
             Link(c, "Browse", null, () => Fetch(true));
-            Note("Goes online only when you press Browse, More or Select.");
+            Note("Goes online only when you press Browse, More or a picture.");
             if (online.Count > 0)
             {
                 var grid = new SetWallGrid();
                 grid.Tag = "grid";
-                foreach (var p in online) grid.Cells.Add(new SetWallGrid.Cell { Title = p.Title, Thumb = p.Thumb });
-                grid.Selected = onlinePick;
-                grid.Picked += i => { onlinePick = i; BeginInvoke((Action)RebuildWallpaper); };
+                foreach (var p in online) grid.Cells.Add(new SetWallGrid.Cell { Title = p.Title, Thumb = p.Thumb, Badge = p == onlineGetting ? WallBadge.Waiting : WallpaperSaved(p) ? WallBadge.None : WallBadge.Get });
+                grid.Selected = Wallpapers.On ? online.FindIndex(p => WallpaperSaved(p) && Wallpapers.UsingOnline(WpOnline.PathFor(p))) : -1;
+                grid.Asked += (n, at) => { if (WallpaperSaved(online[n])) OnlineMenu(at, WpOnline.PathFor(online[n])); };
+                // one click: a saved picture is applied; otherwise it is downloaded
+                grid.Picked += i => BeginInvoke((Action)(() =>
+                {
+                    var p = online[i];
+                    string credit = "Photo: " + p.Author + " (" + p.Licence + ").";
+                    if (WallpaperSaved(p)) { onlineStatus = credit; ApplyWallpaper(() => Wallpapers.UseOnline(WpOnline.PathFor(p))); RebuildWallpaper(); return; }
+                    if (onlineBusy) return;
+                    onlineGetting = p;
+                    Online(() => { try { WpOnline.Download(p); onlineStatus = credit; } finally { onlineGetting = null; } }, "Downloading the 4K picture...");
+                }));
                 Add(grid);
-                if (onlinePick >= 0 && onlinePick < online.Count) PickedPhoto(online[onlinePick]);
                 if (onlineNext > 0) Link(NewCard(), "More", null, () => Fetch(false));
             }
             if (onlineStatus.Length > 0) Note(onlineStatus);
         }
 
-        void PickedPhoto(WpOnline.Photo p)
-        {
-            var view = new SetWallPreview { Picture = p.Thumb, Tag = "grid" };
-            Add(view);
-            SetCard c = NewCard();
-            Info(c, "Photographer", p.Author);
-            Link(c, "Licence", p.Licence, () => SetUi.OpenTarget(p.LicenceUrl));
-            Link(c, "Photo page", "commons.wikimedia.org", () => SetUi.OpenTarget(p.Page));
-            Link(c, "Select: download and set as wallpaper", null, () => Online(() =>
-            {
-                if (!Wallpapers.UseOnline(WpOnline.Download(p))) throw new InvalidOperationException("Windows refused the wallpaper");
-                onlineStatus = "Wallpaper set. Photo: " + p.Author + " (" + p.Licence + ").";
-            }, "Downloading the 4K picture..."));
-        }
+        static bool WallpaperSaved(WpOnline.Photo p) { return System.IO.File.Exists(WpOnline.PathFor(p)); }
 
         void Fetch(bool fresh)
         {
@@ -107,7 +104,7 @@ namespace MacDock
                 }
                 OnUi(() =>
                 {
-                    if (fresh) { online.Clear(); onlinePick = -1; }
+                    if (fresh) online.Clear();
                     online.AddRange(found);
                     onlineNext = next;
                     onlineStatus = online.Count == 0 ? "No pictures found." : "";

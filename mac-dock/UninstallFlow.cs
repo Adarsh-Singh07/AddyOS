@@ -23,15 +23,17 @@ namespace MacDock
         public static void Start(string name, string target)
         {
             if (!busy.Add(target)) return;
+            if (!icons.ContainsKey(target)) icons[target] = MissionControl.IconCopy(target); // Launchpad forgets it on removal
             string appId = target.StartsWith(ShellIcons.AppsFolderPrefix) ? target.Substring(ShellIcons.AppsFolderPrefix.Length) : target;
             Work(() => Uninstaller.Analyze(name, appId), (plan, error) =>
             {
                 try
                 {
-                    if (error != null) Ask(name, "MacDock could not look up this app: " + error.Message, Close);
+                    icon = icons[target];
+                    if (error != null) Ask("Couldn't look up \"" + name + "\"", error.Message, Close);
                     else Decide(plan, target);
                 }
-                finally { if (!running.Contains(target)) busy.Remove(target); }
+                finally { if (!running.Contains(target)) { busy.Remove(target); DropIcon(target); } }
             });
         }
 
@@ -55,14 +57,15 @@ namespace MacDock
         static void Decide(Uninstaller.Plan p, string target)
         {
             if (Environment.GetEnvironmentVariable("MACDOCK_UNINSTALL_DRYRUN") == "1") { Ask(p.Name, "Dry run.\n" + Describe(p), Close); return; }
-            string title = "Uninstall " + p.Name;
+            Bitmap kept; icons.TryGetValue(target, out kept); icon = kept;
+            string title = "Uninstall \"" + p.Name + "\"?", cannot = "\"" + p.Name + "\" can't be uninstalled";
             switch (p.Kind)
             {
                 case Uninstaller.Kind.Protected:
-                    if (Ask(title, p.Reason, SettingsBtn, Close) == SettingsBtn) OpenSettings();
+                    if (Ask(cannot, p.Reason, SettingsBtn, Close) == SettingsBtn) OpenSettings();
                     return;
                 case Uninstaller.Kind.NotFound:
-                    if (Ask(title, p.Reason, SettingsBtn, Close) == SettingsBtn) OpenSettings();
+                    if (Ask(cannot, p.Reason, SettingsBtn, Close) == SettingsBtn) OpenSettings();
                     return;
                 case Uninstaller.Kind.Store:
                 case Uninstaller.Kind.Command:
@@ -72,34 +75,34 @@ namespace MacDock
                     string what = p.Kind == Uninstaller.Kind.Store ? "Windows will remove this Store app and its data for your account."
                         : "This uninstalls " + (p.Entry != null ? p.Entry.DisplayName + " (everything it installed)" : p.Name) + " by running:\n" +
                           (p.Kind == Uninstaller.Kind.Msi ? "Windows Installer, product " + p.ProductCode : p.Exe);
-                    string pick = Ask(title, "Uninstall " + p.Name + "?\n\n" + what, "Uninstall", SettingsBtn, Cancel);
+                    string pick = Ask(title, what, "Uninstall", SettingsBtn, Cancel);
                     if (pick == SettingsBtn) OpenSettings();
                     if (pick != "Uninstall") return;
-                    if (p.Warning != null && Ask("Warning", p.Warning + "\n\nUninstall it anyway?", "Uninstall Anyway", Cancel) != "Uninstall Anyway") return;
+                    if (p.Warning != null && Ask("Uninstall a system component?", p.Warning, "Uninstall Anyway", Cancel) != "Uninstall Anyway") return;
                     Execute(p, target, () => Uninstaller.Run(p), new List<string>());
                     return;
                 }
                 case Uninstaller.Kind.Portable:
                 {
                     var buttons = new List<string>();
-                    if (p.Folder != null) buttons.Add("Move App Folder to Recycle Bin");
+                    if (p.Folder != null) buttons.Add("Move App Folder to Bin");
                     if (p.Shortcuts.Count > 0) buttons.Add("Remove Shortcut Only");
                     buttons.Add(SettingsBtn); buttons.Add(Cancel);
                     string note = p.Folder != null ? "\n\nApp folder: " + p.Folder : "\n\nIts folder is shared with other files, so MacDock will not delete it. Delete the program file yourself if you no longer want it.";
                     string pick = Ask(title, p.Reason + note, buttons.ToArray());
                     if (pick == SettingsBtn) OpenSettings();
                     else if (pick == "Remove Shortcut Only") RemoveItems(p, target, p.Shortcuts, null, null);
-                    else if (pick == "Move App Folder to Recycle Bin")
+                    else if (pick == "Move App Folder to Bin")
                     {
                         string size = FolderSize(p.Folder);
-                        if (Ask("Confirm", "Move this whole folder to the Recycle Bin?\n\n" + p.Folder + "\n" + size + "\n\nEverything inside goes with it.", "Move to Recycle Bin", Cancel) != "Move to Recycle Bin") return;
+                        if (Ask("Move \"" + Path.GetFileName(p.Folder) + "\" to the Bin?", "Everything in this folder goes to the Recycle Bin.\n\n" + p.Folder + "\n" + size, "Move to Bin", Cancel) != "Move to Bin") return;
                         RemoveItems(p, target, p.Shortcuts, p.Folder, null);
                     }
                     return;
                 }
                 case Uninstaller.Kind.Shortcut:
                 {
-                    string pick = Ask(title, p.Reason + "\n\nRemove the shortcut? It goes to the Recycle Bin.\n" + string.Join("\n", p.Shortcuts), "Remove Shortcut", SettingsBtn, Cancel);
+                    string pick = Ask("Remove the \"" + p.Name + "\" shortcut?", p.Reason + "\n\nIt goes to the Recycle Bin:\n" + string.Join("\n", p.Shortcuts), "Remove Shortcut", SettingsBtn, Cancel);
                     if (pick == SettingsBtn) OpenSettings();
                     else if (pick == "Remove Shortcut") RemoveItems(p, target, p.Shortcuts, null, null);
                     return;
@@ -114,7 +117,7 @@ namespace MacDock
                     if (pick != "Remove Leftover Entry") return;
                     string list = (p.Entry != null ? "Uninstall entry: " + p.Entry.DisplayName + "\n" : "") + string.Join("\n", p.Shortcuts);
                     if (p.Warning != null) list += "\n\n" + p.Warning;
-                    if (Ask("Confirm", "Remove these leftovers?\n\n" + list + "\n\nThe registry entry cannot be restored.", "Remove", Cancel) != "Remove") return;
+                    if (Ask("Remove these leftovers?", list + "\n\nThe registry entry cannot be restored.", "Remove", Cancel) != "Remove") return;
                     RemoveItems(p, target, p.Shortcuts, null, p.Entry);
                     return;
                 }
@@ -131,13 +134,16 @@ namespace MacDock
                 busy.Remove(target); running.Remove(target);
                 if (r == null) r = new Uninstaller.Result { Message = error == null ? "Unknown error." : error.Message };
                 Program.Log("UNINSTALL " + p.Name + " ok=" + r.Ok + ": " + r.Message);
+                Bitmap kept; icons.TryGetValue(target, out kept); icon = kept;
                 if (r.Ok)
                 {
                     Forget(p, target, removed);
-                    Ask("Uninstall " + p.Name, r.Message, "OK");
+                    Ask("\"" + p.Name + "\" was removed", r.Message, "OK");
+                    DropIcon(target);
                     return;
                 }
-                string pick = Ask("Uninstall " + p.Name, "Could not remove " + p.Name + ".\n\n" + r.Message, "Retry", SettingsBtn, Close);
+                string pick = Ask("Couldn't remove \"" + p.Name + "\"", r.Message, "Retry", SettingsBtn, Close);
+                if (pick != "Retry") DropIcon(target);
                 if (pick == "Retry") Start(p.Name, target);
                 else if (pick == SettingsBtn) OpenSettings();
             });
@@ -290,37 +296,72 @@ namespace MacDock
             catch { return ""; }
         }
 
-        // A small topmost dialog with named buttons. Returns the label pressed; closing it means the last button.
+        // The app icons shown in the alerts, kept per flow until it ends.
+        static readonly Dictionary<string, Bitmap> icons = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        static Bitmap icon; // the one for the alert being shown
+
+        static void DropIcon(string target)
+        {
+            Bitmap b;
+            if (!icons.TryGetValue(target, out b)) return;
+            icons.Remove(target);
+            if (icon == b) icon = null;
+            if (b != null) b.Dispose();
+        }
+
+        // The sheet for a set of buttons: the first is the blue default, except a permanent removal, which is red and
+        // never answers Return.
+        static MacAlert Sheet(string title, string message, Bitmap picture, string[] buttons)
+        {
+            int red = Array.FindIndex(buttons, b => b == "Uninstall Anyway" || b == "Remove");
+            return new MacAlert(title, message, picture, buttons, red == 0 ? -1 : 0, red);
+        }
+
+        // A macOS-style alert with named buttons. Returns the label pressed; Esc or closing it means the last button.
         static string Ask(string title, string message, params string[] buttons)
         {
             MissionControl.Dismiss();
-            float s;
-            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) s = g.DpiX / 96f;
-            Color back = Theme.Light ? Color.FromArgb(246, 246, 246) : Color.FromArgb(36, 36, 38);
-            Color fore = Theme.Light ? Color.Black : Color.White;
-            string answer = buttons[buttons.Length - 1];
-            using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowIcon = false,
-                StartPosition = FormStartPosition.CenterScreen, TopMost = true, BackColor = back, ForeColor = fore, Font = Typography.Text(9.75f),
-                AutoScaleMode = AutoScaleMode.None, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding((int)(18 * s)) })
+            using (MacAlert f = Sheet(title, message, icon, buttons))
             {
-                var column = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Location = new Point(f.Padding.Left, f.Padding.Top) };
-                string text = Typography.Safe(message);
-                column.Controls.Add(new Label { Text = text, AutoSize = true, UseMnemonic = false, Font = Typography.FontFor(Typography.Text(9.75f), text), MaximumSize = new Size((int)(520 * s), 0), Margin = new Padding(0, 0, 0, (int)(18 * s)) });
-                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size((int)(560 * s), 0), Margin = Padding.Empty };
-                foreach (string label in buttons)
-                {
-                    string chosen = label;
-                    var b = new Button { Text = label, AutoSize = true, FlatStyle = FlatStyle.System, MinimumSize = new Size((int)(86 * s), (int)(30 * s)), Margin = new Padding(0, 0, (int)(8 * s), (int)(6 * s)), UseMnemonic = false };
-                    b.Click += (o, e) => { answer = chosen; f.Close(); };
-                    row.Controls.Add(b);
-                    if (label == Cancel || label == Close) f.CancelButton = b;
-                }
-                column.Controls.Add(row);
-                f.Controls.Add(column);
-                f.Shown += (o, e) => { WinUtil.Focus(f.Handle); f.Activate(); row.Controls[row.Controls.Count - 1].Focus(); }; // Enter never starts something destructive
-                f.ShowDialog();
+                // An owner of its own: left to itself WinForms picks the active window, the closing Launchpad, which takes the dialog with it.
+                var owner = new NativeWindow();
+                owner.CreateHandle(new CreateParams());
+                try { f.ShowDialog(owner); }
+                finally { owner.DestroyHandle(); }
+                Program.Log("UNINSTALL dialog '" + title + "' answered " + f.Answer);
+                return f.Answer;
             }
-            return answer;
+        }
+
+        // "--uninstall-alerts <folder>": draws every alert off screen to PNG files; nothing is shown or removed.
+        public static int Alerts(string folder)
+        {
+            Directory.CreateDirectory(folder);
+            Theme.Refresh();
+            const string path = @"D:\Apps\Sample Tool";
+            var cases = new[] {
+                new[] { "uninstall", "Uninstall \"Sample Tool\"?", "This uninstalls Sample Tool 2.1 (everything it installed) by running:\n" + path + "\\unins000.exe", "Uninstall", SettingsBtn, Cancel },
+                new[] { "warning", "Uninstall a system component?", "Sample Driver looks like a system component or driver. Other programs or Windows itself may stop working without it.", "Uninstall Anyway", Cancel },
+                new[] { "portable", "Uninstall \"Sample Tool\"?", "Sample Tool has no uninstaller (a portable app). Program: " + path + "\\Sample.exe", "Move App Folder to Bin", "Remove Shortcut Only", SettingsBtn, Cancel },
+                new[] { "folder", "Move \"Sample Tool\" to the Bin?", "Everything in this folder goes to the Recycle Bin.\n\n" + path + "\n12 files, 4.2 MB", "Move to Bin", Cancel },
+                new[] { "shortcut", "Remove the \"Sample Help\" shortcut?", "Sample Help is only a web link (https://example.com/help). No program is installed for it.", "Remove Shortcut", SettingsBtn, Cancel },
+                new[] { "leftovers", "Remove these leftovers?", "Uninstall entry: Sample Tool\n\nThe registry entry cannot be restored.", "Remove", Cancel },
+                new[] { "failed", "Couldn't remove \"Sample Tool\"", "The uninstall was cancelled.", "Retry", SettingsBtn, Close },
+                new[] { "done", "\"Sample Tool\" was removed", "Sample Tool was uninstalled.", "OK" } };
+            Bitmap picture = Icon.ExtractAssociatedIcon(Application.ExecutablePath).ToBitmap();
+            foreach (bool light in new[] { false, true })
+            {
+                Theme.Light = light;
+                foreach (string[] c in cases)
+                    using (MacAlert f = Sheet(c[1], c[2], picture, c.Skip(3).ToArray()))
+                    using (Bitmap shot = f.Snapshot())
+                    using (var page = new Bitmap(shot.Width + 40, shot.Height + 40))
+                    {
+                        using (Graphics g = Graphics.FromImage(page)) { g.Clear(light ? Color.FromArgb(120, 150, 190) : Color.FromArgb(40, 60, 90)); g.DrawImage(shot, 20, 20, shot.Width, shot.Height); }
+                        page.Save(Path.Combine(folder, c[0] + (light ? "-light" : "-dark") + ".png"));
+                    }
+            }
+            return 0;
         }
 
         // ---------- command line: read-only plan, and the self-test on throwaway apps only ----------

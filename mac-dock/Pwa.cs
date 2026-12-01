@@ -162,11 +162,17 @@ namespace MacDock
                 IntPtr w = FindWindow(id);
                 if (w != IntPtr.Zero) { WinUtil.Focus(w); return true; }
             }
+            Start(target);
+            return true;
+        }
+
+        // Starts the target even when it is already running; the app decides whether that makes a new window.
+        public static void Start(string target)
+        {
             // ShellExecute can block the calling thread for a second or more (folder handlers, shell extensions), so it never runs on the UI thread.
             var th = new System.Threading.Thread(() => { try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { } }) { IsBackground = true };
             th.SetApartmentState(System.Threading.ApartmentState.STA);
             th.Start();
-            return true;
         }
 
         // ---------- opening what a notification points at ----------

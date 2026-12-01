@@ -24,10 +24,10 @@ namespace MacDock
 
         public sealed class Photo
         {
-            public string File, Title, Group, Set, Moment, By, Page, Licence, Url, Thumb, Error; // Thumb: address of a small preview, for pictures shipped without one
+            public string File, Title, Group, Set, Moment, By, Page, Licence, Url, Alt, Thumb, Error; // Alt: the 3840 px copy, taken when the original is refused. Thumb: address of a small preview, for pictures shipped without one
             public long Bytes, Done, Total;
             public float[] Crop; // part of the downloaded picture that is used (x0, y0, x1, y1), or null: all of it
-            internal bool Queued, Busy, Failed;
+            internal bool Queued, Busy, Failed, Received; // Received: all bytes are here, its download slot is free
             internal CancellationTokenSource Stop;
 
             public State Now
@@ -109,10 +109,10 @@ namespace MacDock
             });
         }
 
-        // Pictures come over HTTPS from these two hosts only.
+        // Pictures come over HTTPS from these hosts only.
         static void Allowed(Uri address)
         {
-            if (address.Scheme != "https" || (address.Host != "images.unsplash.com" && address.Host != "upload.wikimedia.org")) throw new IOException("That address isn't allowed.");
+            if (address.Scheme != "https" || (address.Host != "images.unsplash.com" && address.Host != "upload.wikimedia.org" && address.Host != "thumb.wikimedia.org")) throw new IOException("That address isn't allowed.");
         }
 
         static HttpClient Client()
@@ -158,6 +158,7 @@ namespace MacDock
                                     if (c.Length == 4 && c[2] > c[0] && c[3] > c[1]) p.Crop = c;
                                 }
                                 if (f.Length > 11 && f[11].StartsWith("https://")) p.Thumb = f[11];
+                                if (f.Length > 12 && f[12].StartsWith("https://")) p.Alt = f[12];
                                 list.Add(p);
                             }
                     }
@@ -169,7 +170,7 @@ namespace MacDock
 
         static void Tell() { var h = Changed; if (h != null) h(); }
 
-        // Download or resume; two at a time, the rest wait.
+        // Download or resume; four at a time (two from Wikimedia), the rest wait.
         public static void Start(IEnumerable<Photo> wanted)
         {
             lock (gate)
@@ -184,16 +185,19 @@ namespace MacDock
             lock (gate)
                 foreach (Photo p in All)
                 {
-                    if (running >= 2) return;
+                    if (running >= 4) return;
                     if (!p.Queued) continue;
+                    if (Wiki(p) && All.FindAll(o => o.Busy && !o.Received && Wiki(o)).Count >= 2) continue; // Wikimedia asks for restraint
                     running++;
-                    p.Queued = false; p.Busy = true;
+                    p.Queued = false; p.Busy = true; p.Received = false;
                     p.Stop = new CancellationTokenSource();
                     Photo one = p;
                     CancellationToken stop = p.Stop.Token;
                     Task.Run(() => Run(one, stop));
                 }
         }
+
+        static bool Wiki(Photo p) { return p.Url.Contains(".wikimedia.org/"); }
 
         // Stops; what arrived stays for a later resume.
         public static void Cancel(IEnumerable<Photo> which)
@@ -221,13 +225,16 @@ namespace MacDock
 
         static async Task Run(Photo p, CancellationToken stop)
         {
+            bool crowded = false;
             try
             {
                 var address = new Uri(p.Url);
                 Allowed(address);
                 Client();
+                ServicePointManager.FindServicePoint(address).ConnectionLimit = 6; // .NET's own limit is two per host
                 if (!WpPlace.ChosenReachable) throw new IOException("offline");
                 Directory.CreateDirectory(Dir);
+                if (p.Alt != null) System.IO.File.Delete(Part(p)); // two sources: never resume one with the other's bytes
                 long from = System.IO.File.Exists(Part(p)) ? new FileInfo(Part(p)).Length : 0;
                 HttpResponseMessage answer = null;
                 for (int tries = 0; ; tries++)
@@ -237,25 +244,34 @@ namespace MacDock
                     var head = CancellationTokenSource.CreateLinkedTokenSource(stop);
                     head.CancelAfter(60000);
                     answer = await client.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead, head.Token);
+                    if (!answer.IsSuccessStatusCode && p.Alt != null && address.AbsoluteUri != new Uri(p.Alt).AbsoluteUri)
+                    {
+                        Program.Log("Wallpaper original refused (" + (int)answer.StatusCode + "), taking the 3840 px copy: " + p.File);
+                        answer.Dispose();
+                        address = new Uri(p.Alt); Allowed(address); tries = -1;
+                        continue;
+                    }
                     if ((int)answer.StatusCode != 429 || tries >= 3) break;
                     // "too many requests" (Wikimedia): wait as long as it asks, then try again
                     var retry = answer.Headers.RetryAfter;
                     double seconds = retry != null && retry.Delta.HasValue ? retry.Delta.Value.TotalSeconds : 15 * (tries + 1);
+                    if (seconds > 90) break; // told to stay away for minutes: say so instead of hanging
                     answer.Dispose();
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Max(2, Math.Min(90, seconds))), stop);
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Max(5, seconds + 2)), stop);
                 }
                 using (HttpResponseMessage reply = answer)
                 {
-                    if ((int)reply.StatusCode == 416) { System.IO.File.Delete(Part(p)); throw new IOException("Press Download again."); }
+                    if ((int)reply.StatusCode == 416) { System.IO.File.Delete(Part(p)); throw new IOException("Click the picture again."); }
+                    crowded = (int)reply.StatusCode == 429;
                     reply.EnsureSuccessStatusCode();
                     if (reply.StatusCode != HttpStatusCode.PartialContent) from = 0; // the whole file again
                     long left = reply.Content.Headers.ContentLength ?? 0;
                     p.Total = left > 0 ? from + left : p.Bytes; p.Done = from;
                     using (Stream src = await reply.Content.ReadAsStreamAsync())
-                    using (var dst = new FileStream(Part(p), from > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, true))
+                    using (var dst = new FileStream(Part(p), from > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 18, true))
                     using (stop.Register(() => src.Dispose()))
                     {
-                        var buffer = new byte[1 << 16];
+                        var buffer = new byte[1 << 18];
                         for (;;)
                         {
                             var wait = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -270,6 +286,8 @@ namespace MacDock
                     }
                     if (left > 0 && p.Done < p.Total) throw new IOException("The download ended early.");
                 }
+                lock (gate) { p.Received = true; running--; } // the next download starts while this one is cropped
+                Pump();
                 Finish(p);
                 Program.Log("Wallpaper downloaded: " + p.File + " " + p.Done + " bytes");
             }
@@ -279,13 +297,14 @@ namespace MacDock
                 {
                     p.Failed = true;
                     Program.Log("Wallpaper download failed: " + p.File + ": " + ex.Message);
-                    p.Error = WpPlace.ChosenReachable ? "Couldn't download. Check the connection and press Download again." : "The download location is offline. Reconnect it or choose another.";
+                    p.Error = crowded ? "The photo site is busy. Wait a few minutes, then click the picture again."
+                        : WpPlace.ChosenReachable ? "Couldn't download. Check the connection, then click the picture again." : "The download location is offline. Reconnect it or choose another.";
                     Program.Log(ex);
                 }
             }
             finally
             {
-                lock (gate) { p.Busy = false; running--; }
+                lock (gate) { p.Busy = false; if (!p.Received) running--; }
                 Pump();
                 Tell();
             }
@@ -315,7 +334,7 @@ namespace MacDock
                             }
                             using (var q = new EncoderParameters(1))
                             {
-                                q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 85L);
+                                q.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 92L);
                                 b.Save(done + ".tmp", Array.Find(ImageCodecInfo.GetImageEncoders(), c => c.FormatID == ImageFormat.Jpeg.Guid), q);
                             }
                         }

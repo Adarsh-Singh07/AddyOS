@@ -1,5 +1,31 @@
 # Changelog
 
+## v3.4.0 (2026-12-02)
+### New
+- Island timer view: a ruler to set the time, a running view and a compact dial in the pill. Hover the compact timer to open it; the Control Center Timer tile opens it too.
+- One timer and stopwatch shared by the Dynamic Island and the desktop widgets, with optional alert tones (off by default).
+- Hover and press animation on desktop widgets and the Dynamic Island: a soft light follows the pointer, buttons lift slightly, and it keeps following while you scroll a stack.
+- Launchpad: All Apps and Hidden categories, and single apps can now be hidden (right-click > Hide App).
+- Now Playing: choose your music app in Settings; pressing Play with nothing playing opens it, or the last app you used.
+- StandBy and the screensaver have a Wallpaper style, with a transition from the home screen to the lock screen (off by default).
+- Wallpapers: 60 time-of-day sets, a choice of download location, right-click to delete a downloaded picture, and 258 aerial clips. A Memory saver switch (off by default) plays the 2K copy of an aerial clip to use less memory.
+
+### Improved
+- File Share is faster (about 150 MB/s measured on loopback), shows files as a list, grid or stack, and lets you choose the save folder.
+- Uninstall questions are macOS-style glass alerts with the app's icon and readable buttons in Dark Mode.
+- Launchpad icons grow smoothly under the pointer together with their names, with no wobble.
+- The Dynamic Island has no shadow when closed or compact, and its symbols are drawn sharper.
+- The installer keeps downloaded wallpapers and aerial clips in Pictures\MacDock Wallpapers, so updating never removes them.
+
+### Fixed
+- The Uninstall question in Launchpad no longer disappears together with Launchpad, which left Uninstall doing nothing.
+- One touchpad swipe moved two Island cards; level sliders no longer take over a stack scroll; a fast sideways swipe no longer flips cards; a swipe on a single-card row no longer closes the Island.
+- The Now Playing sheet no longer shows a doubled hover highlight.
+- Long activity titles in the Island are truncated cleanly.
+
+### Not yet verified
+Physical touchpad scrolling, a real phone for File Share, idle start and locking with the new StandBy style, and 4K HEVC aerial playback as a desktop wallpaper.
+
 ## v3.3.0 (2026-12-01)
 ### New
 - Wallpaper photos you download only when you want them (with pause and resume), an online gallery, aerial video wallpapers, automatic wallpaper change (off by default) and a choice of download folder.

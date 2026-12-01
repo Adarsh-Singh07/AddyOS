@@ -234,6 +234,7 @@ namespace MacDock
             }
             inTile = false;
             if (hits.Count > keep) hits.RemoveRange(keep, hits.Count - keep);
+            if (fx != null) fx.Apply(surface, us, pixels);
             if (!noPresent) surface.Present(Handle, Left, Top, 255, pixels);
         }
 

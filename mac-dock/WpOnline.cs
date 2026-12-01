@@ -111,12 +111,18 @@ namespace MacDock
             using (var img = new Bitmap(ms)) p.Thumb = new Bitmap(img);
         }
 
-        // Saves the 4K version (once) with its credit next to it and returns the file.
-        public static string Download(Photo p)
+        // Where the picture is kept once it has been downloaded.
+        public static string PathFor(Photo p)
         {
             string name = Regex.Replace(p.Title, @"[^\w\- ]", "").Trim();
             if (name.Length > 60) name = name.Substring(0, 60).Trim();
-            string path = Path.Combine(Wallpapers.OnlineDir, name + "-" + ((uint)p.File.GetHashCode()).ToString("x8") + ".jpg");
+            return Path.Combine(Wallpapers.OnlineDir, name + "-" + ((uint)p.File.GetHashCode()).ToString("x8") + ".jpg");
+        }
+
+        // Saves the 4K version (once) with its credit next to it and returns the file.
+        public static string Download(Photo p)
+        {
+            string path = PathFor(p);
             if (File.Exists(path)) return path;
             var reply = Json(Api + "&iiprop=url&iiurlwidth=3840&titles=" + Uri.EscapeDataString(p.File));
             string url = null;

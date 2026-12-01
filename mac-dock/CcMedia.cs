@@ -24,6 +24,7 @@ namespace MacDock
         public static App Get(string id)
         {
             if (string.IsNullOrEmpty(id)) return null;
+            if (Generic(id)) { string site = Site(); if (site != null) id = Web + site; } // a web app is named after its site
             lock (known)
             {
                 App a;
@@ -36,8 +37,84 @@ namespace MacDock
             }
         }
 
+        // Browsers and web views report their own name, whatever site is playing; the window title says which it is.
+        const string Web = "web:";
+        static readonly string[] Browsers = { "msedgewebview2", "msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "aerobrowser", "aero browser" };
+        static readonly string[] Sites = { "YouTube Music", "YouTube", "Spotify", "Apple Music", "SoundCloud", "Amazon Music", "JioSaavn", "Gaana", "Deezer", "TIDAL", "Netflix", "Prime Video", "Twitch", "Vimeo" };
+        static string lastSite; static int siteAt = Environment.TickCount - 60000;
+
+        static bool Generic(string id)
+        {
+            string s = id.ToLowerInvariant();
+            return Browsers.Any(b => s == b || s == b + ".exe" || s.EndsWith("." + b));
+        }
+
+        // A browser or web view, which reports its own id for every site; and the site it is playing, if known.
+        public static bool IsBrowser(string id) { return Generic(id); }
+        public static string SiteNow() { return Site(); }
+
+        // True when the Start menu's app list can open this id.
+        public static bool Installed(string id)
+        {
+            try
+            {
+                Type type = Type.GetTypeFromProgID("Shell.Application");
+                object folder = type.InvokeMember("NameSpace", System.Reflection.BindingFlags.InvokeMethod, null, Activator.CreateInstance(type), new object[] { "shell:AppsFolder" });
+                return folder.GetType().InvokeMember("ParseName", System.Reflection.BindingFlags.InvokeMethod, null, folder, new object[] { id }) != null;
+            }
+            catch { return false; }
+        }
+
+        delegate bool EachWindow(IntPtr window, IntPtr state);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr state);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+
+        // The known site in the title of the window showing the track; failing that, the only known site open. Kept while
+        // that window is hidden or on another page.
+        static string Site()
+        {
+            if (unchecked(Environment.TickCount - siteAt) < 1000) return lastSite;
+            siteAt = Environment.TickCount;
+            MediaInfo m = Feed.Media;
+            string track = m == null ? null : m.Title, byTrack = null;
+            var open = new List<string>();
+            var text = new System.Text.StringBuilder(300);
+            EnumWindows((h, p) =>
+            {
+                if (!IsWindowVisible(h)) return true;
+                text.Length = 0;
+                if (Win32.GetWindowText(h, text, text.Capacity) == 0) return true;
+                string title = text.ToString();
+                string[] parts = title.Split(new[] { " | ", " - ", " – ", " — " }, StringSplitOptions.RemoveEmptyEntries);
+                string site = Sites.FirstOrDefault(n => parts.Any(x => x.Trim().Equals(n, StringComparison.OrdinalIgnoreCase)));
+                if (site == null) return true;
+                if (!open.Contains(site)) open.Add(site);
+                if (!string.IsNullOrEmpty(track) && title.IndexOf(track, StringComparison.OrdinalIgnoreCase) >= 0) byTrack = site;
+                return true;
+            }, IntPtr.Zero);
+            if (byTrack != null) lastSite = byTrack;
+            else if (open.Count == 1) lastSite = open[0];
+            return lastSite;
+        }
+
+        // The installed web app with the site's name, for its icon.
+        static string AppIdByName(string name, Type type, object folder)
+        {
+            const System.Reflection.BindingFlags Get = System.Reflection.BindingFlags.GetProperty, Call = System.Reflection.BindingFlags.InvokeMethod;
+            object items = folder.GetType().InvokeMember("Items", Call, null, folder, null);
+            int count = (int)items.GetType().InvokeMember("Count", Get, null, items, null);
+            for (int i = 0; i < count; i++)
+            {
+                object it = items.GetType().InvokeMember("Item", Call, null, items, new object[] { i });
+                if (name.Equals(it.GetType().InvokeMember("Name", Get, null, it, null) as string, StringComparison.OrdinalIgnoreCase))
+                    return it.GetType().InvokeMember("Path", Get, null, it, null) as string;
+            }
+            return null;
+        }
+
         static string Pretty(string id)
         {
+            if (id.StartsWith(Web)) return id.Substring(Web.Length);
             string s = id;
             int i = s.IndexOf('!'); if (i > 0) s = s.Substring(0, i);
             i = s.IndexOf('_'); if (i > 0) s = s.Substring(0, i);
@@ -57,11 +134,12 @@ namespace MacDock
                 Type type = Type.GetTypeFromProgID("Shell.Application");
                 object shell = Activator.CreateInstance(type);
                 object folder = type.InvokeMember("NameSpace", System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { "shell:AppsFolder" });
-                object item = folder.GetType().InvokeMember("ParseName", System.Reflection.BindingFlags.InvokeMethod, null, folder, new object[] { id });
+                string app = id.StartsWith(Web) ? AppIdByName(id.Substring(Web.Length), type, folder) : id;
+                object item = app == null ? null : folder.GetType().InvokeMember("ParseName", System.Reflection.BindingFlags.InvokeMethod, null, folder, new object[] { app });
                 if (item != null)
                 {
                     name = (string)item.GetType().InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, item, null);
-                    icon = ShellIcons.Load(ShellIcons.AppsFolderPrefix + id, 64);
+                    icon = ShellIcons.Load(ShellIcons.AppsFolderPrefix + app, 64);
                 }
             }
             catch { }
@@ -124,7 +202,12 @@ namespace MacDock
 
         readonly List<GlassShape> playerShapes = new List<GlassShape>();
 
-        void MediaDispose() { if (media != null) { media.Dispose(); media = null; } }
+        void MediaDispose()
+        {
+            if (media == null) return;
+            if (media.Sheet == "share") ShareCard.Leave();
+            media.Dispose(); media = null;
+        }
 
         static bool IsSoundCard(PanelRow r) { return r.Card && r.Key == "sound"; }
 

@@ -215,7 +215,7 @@ namespace MacDock
                 if (n.Alerted || n.Due == DateTime.MinValue || n.Due > now) continue;
                 n.Alerted = true;
                 IslandNotes.Save();
-                try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
+                AlertSounds.Reminder();
                 string t = n.Text.Length > 22 ? n.Text.Substring(0, 21) + "…" : n.Text;
                 ShowToast(t, n.Due.ToString("h:mm tt"), SysBlue, 5, -1, 6, null, () => ExpandCard("reminders"));
                 break;
@@ -264,7 +264,7 @@ namespace MacDock
             float left = r.Left + 18, side = 72 * s;
             var plus = new RectangleF(left, r.Top + 8 * s, 28 * s, 28 * s);
             c.AddHit(Rectangle.Round(RectangleF.Inflate(plus, 5 * s, 5 * s)), () => ExpandCard("reminders"));
-            using (var b = new SolidBrush(c.Fade(Color.FromArgb(plus.Contains(c.Cursor) ? 255 : 220, SysBlue)))) g.FillEllipse(b, plus);
+            using (var b = new SolidBrush(c.Fade(Color.FromArgb(!PressFx.On && plus.Contains(c.Cursor) ? 255 : 220, SysBlue)))) g.FillEllipse(b, plus);
             using (var p = new Pen(c.Fade(Color.White), 2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 float mx = plus.Left + plus.Width / 2, my = plus.Top + plus.Height / 2, k = 5.5f * s;

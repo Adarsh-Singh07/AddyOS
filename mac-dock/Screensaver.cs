@@ -12,8 +12,8 @@ namespace MacDock
     static partial class Saver
     {
         public const string Arg = "--screensaver";
-        public static readonly string[] Styles = { "drift", "arabesque", "clock", "photos", "video" };
-        public static readonly string[] StyleNames = { "Drift", "Arabesque", "Clock", "Photos", "My video" };
+        public static readonly string[] Styles = { "drift", "arabesque", "clock", "photos", "video", "wallpaper" };
+        public static readonly string[] StyleNames = { "Drift", "Arabesque", "Clock", "Photos", "My video", "Wallpaper" };
 
         public static bool Enabled { get { return SetCfg.GetBool("screensaver", false); } }
         public static bool AllScreens { get { return SetCfg.GetBool("screensaver-all-screens", true); } }
@@ -56,13 +56,14 @@ namespace MacDock
             idleTimer.Start();
             Microsoft.Win32.SystemEvents.SessionSwitch += (s, e) =>
             {
-                if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock) locked = true;
+                if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock) locked = lockSeen = true;
                 else if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock) locked = false;
             };
         }
 
         static void Tick()
         {
+            SyncLockScreen();
             if (!(Enabled || StandBy || testSeconds > 0) || locked || Running) return;
             uint last = LastInputTick();
             if (last == handled || unchecked((uint)Environment.TickCount - last) < (testSeconds > 0 ? (uint)testSeconds * 1000u : (uint)Minutes * 60000u)) return;
@@ -94,6 +95,7 @@ namespace MacDock
         }
 
         public static void Preview() { Launch(" preview"); }
+        public static void PreviewTransition() { Launch(" preview style=wallpaper"); }
         public static void PreviewStandBy() { Launch(" preview style=standby"); }
 
         // Test hook in click.trigger: "@screensaver" or "@screensaver:clock" (does not change settings).
@@ -109,7 +111,7 @@ namespace MacDock
             if (Running) return;
             try
             {
-                child = Process.Start(new ProcessStartInfo(Application.ExecutablePath, Arg + extra) { UseShellExecute = false });
+                child = Process.Start(new ProcessStartInfo(Application.ExecutablePath, Arg + extra + VideoPlace()) { UseShellExecute = false });
                 if (child != null) AllowSetForegroundWindow(child.Id);
                 Program.Log("SAVER start" + extra);
             }

@@ -90,9 +90,9 @@ namespace MacDock
             void ModeButton(Graphics g, float cx, float cy, bool on, bool repeat, bool one, int a, Action act)
             {
                 float s = S.Ds;
-                var r = new RectangleF(cx - 20 * s, cy - 20 * s, 40 * s, 40 * s);
-                if (on) S.Dot(g, IslandSheet.A(Color.FromArgb(r.Contains(S.Pointer) ? 90 : 56, Tint), a), cx, cy, 36 * s);
-                else if (r.Contains(S.Pointer)) S.Dot(g, IslandSheet.A(Color.FromArgb(36, 255, 255, 255), a), cx, cy, 36 * s);
+                var r = new RectangleF(cx - 18 * s, cy - 18 * s, 36 * s, 36 * s);
+                if (on) S.Dot(g, IslandSheet.A(Color.FromArgb(!PressFx.On && r.Contains(S.Pointer) ? 90 : 56, Tint), a), cx, cy, 36 * s);
+                else if (!PressFx.On && r.Contains(S.Pointer)) S.Dot(g, IslandSheet.A(Color.FromArgb(36, 255, 255, 255), a), cx, cy, 36 * s);
                 Color c = on ? IslandSheet.A(Tint, a) : S.Gray(a);
                 var st = g.Save();
                 g.TranslateTransform(cx, cy); g.ScaleTransform(s, s);
@@ -130,7 +130,7 @@ namespace MacDock
                     using (var pen = new Pen(IslandSheet.A(Color.White, a), 1.4f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
                         g.DrawLines(pen, new[] { new PointF(bx - 1.6f * s, by - 1.4f * s), new PointF(bx + 0.4f * s, by - 3 * s), new PointF(bx + 0.4f * s, by + 3 * s) });
                 }
-                S.AddHit(Rectangle.Round(r), () => { act(); S.Changed(); });
+                S.AddRoundHit(Rectangle.Round(r), () => { act(); S.Changed(); });
             }
         }
     }

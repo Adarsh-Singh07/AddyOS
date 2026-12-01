@@ -224,7 +224,7 @@ namespace MacDock
         // Quick Note: the compose button left of the tabs; opens the typing box.
         void DrawNotePill(Graphics g, RectangleF r, int alpha, bool clickable)
         {
-            bool hot = clickable && r.Contains(PointToClient(Cursor.Position));
+            bool hot = !PressFx.On && clickable && r.Contains(PointToClient(Cursor.Position));
             PillGlass(g, r, 16, hot ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(140, 34, 34, 42), alpha);
             DrawToolGlyph(g, "note", r.Left + r.Width / 2, r.Top + r.Height / 2, 1.1f, A(Color.FromArgb(255, 214, 10), alpha));
             if (!clickable) return;
@@ -243,6 +243,11 @@ namespace MacDock
 
         // SF Symbols-like outlines in a 24-unit box.
         static void TabGlyph(Graphics g, string tab, float cx, float cy, float s, Color c)
+        {
+            IslandSharp.Run(g, cx, cy, 30 * s, c, (o, x, y, k) => TabGlyphArt(o, tab, x, y, s, k));
+        }
+
+        static void TabGlyphArt(Graphics g, string tab, float cx, float cy, float s, Color c)
         {
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -445,7 +450,10 @@ namespace MacDock
             }
             BlendRounded(la, atA, window, rounded, IslandTheme.CardRadius * us);
             if (lb != null) BlendRounded(lb, atB, window, rounded, IslandTheme.CardRadius * us);
-            if (!noPresent) surface.Present(Handle, Left, Top, 255, Rectangle.Ceiling(new RectangleF(band.X * us, band.Y * us, band.Width * us, band.Height * us)));
+            var painted = Rectangle.Ceiling(new RectangleF(band.X * us, band.Y * us, band.Width * us, band.Height * us));
+            fxPages = new RectangleF(pill.Left + IslandTheme.CardInset, pill.Top + top, pill.Width - 2 * IslandTheme.CardInset, Math.Max(0, pill.Height - top - 8));
+            if (fx != null) fx.Apply(surface, us, painted);
+            if (!noPresent) surface.Present(Handle, Left, Top, 255, painted);
             frameCost = IslandTime.Now - start;
         }
     }

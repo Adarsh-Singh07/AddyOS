@@ -225,7 +225,7 @@ namespace MacDock
                     float x = card.Left + i * bw;
                     int pct = d.Bt[i].Percent;
                     Color c = pct <= 20 ? Color.FromArgb(255, 69, 58) : Color.FromArgb(48, 209, 88);
-                    CcGlyphs.Draw(g, "bluetooth", x + 16 * Ds, cy, 0.55f * Ds, A(Color.FromArgb(150, 255, 255, 255), alpha));
+                    IslandSharp.Cc(g, "bluetooth", x + 16 * Ds, cy, 0.55f * Ds, A(Color.FromArgb(150, 255, 255, 255), alpha));
                     string pc = pct + "%";
                     g.DrawString(d.Bt[i].Name, Typography.FontFor(nameFont, d.Bt[i].Name), gray, new RectangleF(x + 25 * Ds, cy - BtRowH / 2f, bw - 70 * Ds, BtRowH), fmt);
                     using (var cb = new SolidBrush(A(c, alpha)))
@@ -238,7 +238,7 @@ namespace MacDock
         void DrawStat(Graphics g, float x, float top, float w, string glyph, Color tint, string value, Brush white, int alpha)
         {
             float cy = top + GlanceRowH / 2f;
-            CcGlyphs.Draw(g, glyph, x + 18 * Ds, cy, 0.7f * Ds, A(tint, alpha));
+            IslandSharp.Cc(g, glyph, x + 18 * Ds, cy, 0.7f * Ds, A(tint, alpha));
             var fmt = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
             g.DrawString(value, nameFont, white, new RectangleF(x + 30 * Ds, top, w - 30 * Ds, GlanceRowH), fmt);
         }

@@ -131,9 +131,9 @@ namespace MacDock
             float d = 30 * Ds;
             var r = new Rectangle((int)(cx - d / 2), (int)(cy - d / 2), (int)d, (int)d);
             hits.Add(new Hit { Rect = r, Click = click });
-            if (r.Contains(PointToClient(Cursor.Position))) fill = Color.FromArgb(Math.Min(255, fill.A + 40), fill);
+            if (!PressFx.On && r.Contains(PointToClient(Cursor.Position))) fill = Color.FromArgb(Math.Min(255, fill.A + 40), fill);
             using (var b = new SolidBrush(A(fill, alpha))) g.FillEllipse(b, r);
-            HubArt.Draw(g, glyph, cx, cy, 0.8f * Ds, A(Color.White, alpha));
+            IslandSharp.Hub(g, glyph, cx, cy, 0.8f * Ds, A(Color.White, alpha));
         }
     }
 }

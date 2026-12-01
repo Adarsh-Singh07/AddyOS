@@ -44,8 +44,6 @@ namespace MacDock
         {
             if (hooked) return;
             hooked = true;
-            // A switch left on without the user ever having used it goes off.
-            if (On && !SetCfg.GetBool("wallpaper-auto-chosen", false)) { SetCfg.SetBool("wallpaper-auto", false); Program.Log("Wallpaper auto change was on without being chosen: switched off"); }
             Program.Log("Wallpaper auto change is " + (On ? "on, every " + Intervals[Interval] : "off"));
             Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) => { if (e.Mode == Microsoft.Win32.PowerModes.Resume) { woke = true; Wallpapers.Sync(); } };
         }

@@ -12,7 +12,6 @@ namespace MacDock
 {
     static class SettingsStore
     {
-        const int KeepUpdates = 5;
         static System.Threading.Timer timer;
         static readonly object gate = new object();
 
@@ -118,10 +117,24 @@ namespace MacDock
                     if (Readable(f)) continue;
                     held.Add(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read));
                     Program.Log("Settings file is damaged and is left as it is (nothing writes to it while MacDock runs): " + f);
+                    Notice(f);
                 }
                 catch (Exception e) { Program.Log("Settings check " + Path.GetFileName(f) + ": " + e.Message); }
             foreach (string copy in Directory.GetFiles(Good).Where(IsSetting))
                 if (!File.Exists(Path.Combine(AppPaths.DataDir, Path.GetFileName(copy)))) Program.Log("Settings file is missing and is not brought back (last copy: " + copy + ")");
+        }
+
+        // Nothing is repaired or brought back: the person is told, and decides.
+        static void Notice(string file)
+        {
+            var show = new System.Threading.Thread(() =>
+            {
+                if (System.Windows.Forms.MessageBox.Show("The settings file " + Path.GetFileName(file) + " is damaged. MacDock has left it untouched.\n\nOpen the folder with the saved copies, so you can choose what to put back?",
+                    "MacDock", System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Warning) != System.Windows.Forms.DialogResult.Yes) return;
+                try { System.Diagnostics.Process.Start("explorer.exe", "\"" + Backups + "\""); } catch (Exception e) { Program.Log(e); }
+            }) { IsBackground = true };
+            show.SetApartmentState(System.Threading.ApartmentState.STA);
+            show.Start();
         }
 
         static void BeforeUpdate()
@@ -133,7 +146,6 @@ namespace MacDock
             Directory.CreateDirectory(to);
             foreach (string f in Directory.GetFiles(AppPaths.DataDir).Where(IsSetting)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
             File.WriteAllText(mark, build);
-            foreach (string old in Directory.GetDirectories(Backups, "before-update-*").OrderByDescending(d => d).Skip(KeepUpdates)) Directory.Delete(old, true);
         }
 
         // Refreshes the last good copies. An unreadable file never replaces a good one.

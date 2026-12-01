@@ -616,7 +616,7 @@ namespace MacDock
             {
                 AlbumArt(g, m, new RectangleF(14, 14, 136, 136), 14);
                 Note(g, 316, 28, 0.5f, MusicRed);
-                T(g, title, 15, true, Ink, 164, 28, 164, 22);
+                T(g, title, 15, true, Ink, 164, 28, 136, 22); // stops short of the note badge at the top right
                 T(g, artist, 12.5f, false, MusicRed, 164, 51, 164, 18);
                 Progress(g, new RectangleF(166, 80, 162, 5), faint, MusicRed, hits, true);
                 Controls(g, 247, 130, 0.95f, 50, playing, MusicRed, hits);

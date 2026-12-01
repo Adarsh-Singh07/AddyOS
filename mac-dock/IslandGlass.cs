@@ -11,6 +11,25 @@ namespace MacDock
     {
         public const byte Floor = 176; // alpha of the black shell when fully open
 
+        // A soft drop shadow: thin layers that add up towards the edge, so it has no visible border.
+        public static void Shadow(Graphics g, RectangleF pill, float radius, float strength)
+        {
+            int a = (int)Math.Round(3 * Math.Max(0f, Math.Min(1f, strength)));
+            if (a <= 0) return;
+            var state = g.Save();
+            if (pill.Width > 2 * radius + 4 && pill.Height > 12) // the body covers the middle: don't fill it eight times
+                g.ExcludeClip(Rectangle.Round(RectangleF.FromLTRB(pill.Left + radius, pill.Top + 2, pill.Right - radius, pill.Bottom - 6)));
+            using (var brush = new SolidBrush(Color.FromArgb(a, 0, 0, 0)))
+                for (int i = 1; i <= 8; i++)
+                {
+                    float grow = i * 1.25f - 3;
+                    RectangleF r = RectangleF.Inflate(pill, grow, grow);
+                    r.Offset(0, 3);
+                    using (var path = Layered.RoundedRect(r, Math.Max(1f, radius + grow))) g.FillPath(brush, path);
+                }
+            g.Restore(state);
+        }
+
         // "pill" and "radius" are in canvas units, "us" the canvas-to-pixel scale, "open" 0 (closed) to 1.
         public static void Apply(Control host, Surface surface, RectangleF pill, float radius, double open, float us)
         {

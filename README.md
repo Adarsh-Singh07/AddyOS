@@ -6,7 +6,7 @@ A macOS-style desktop shell for Windows 11, written in C# (WinForms). It builds 
 
 By [@gadgetcue](https://github.com/gadgetcue) · [YouTube](https://www.youtube.com/@gadgetcue) · [Instagram](https://www.instagram.com/gadgetcue) · Telegram
 
-See the [changelog](CHANGELOG.md) for what's new in v3.3.0.
+See the [changelog](CHANGELOG.md) for what's new in v3.4.0.
 
 ## Installation guide
 **Requirements:** Windows 11 (Windows 10 mostly works), x64, .NET Framework 4.x (already part of Windows). No admin rights and no SDK needed.

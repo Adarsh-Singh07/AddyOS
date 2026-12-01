@@ -65,7 +65,7 @@ namespace MacDock
         void CardHeader(IslandCardContext c, RectangleF r, string symbol, string title, Color tint)
         {
             float s = c.Scale, y = r.Top + 6 * s, h = 18 * s;
-            StackSymbols.Draw(c.G, symbol, r.Left + 18 + 7 * s, y + h / 2f, 0.62f * s, c.Fade(tint));
+            IslandSharp.Stack(c.G, symbol, r.Left + 18 + 7 * s, y + h / 2f, 0.62f * s, c.Fade(tint));
             CardText(c, title, nameFont, tint, r.Left + 18 + 18 * s, y, r.Width - 36 - 18 * s, h);
         }
 
@@ -136,8 +136,8 @@ namespace MacDock
             float cy = r.Top + 46 * s, rad = 16 * s;
             bool on = net != NetKind.None;
             using (var b = new SolidBrush(c.Fade(on ? SysBlue : Color.FromArgb(50, 255, 255, 255)))) c.G.FillEllipse(b, r.Left + 18, cy - rad, rad * 2, rad * 2);
-            if (net == NetKind.Ethernet) StackSymbols.Draw(c.G, "network", r.Left + 18 + rad, cy, 0.8f * s, c.Fade(Color.White));
-            else CcGlyphs.Draw(c.G, "wifi", r.Left + 18 + rad, cy, 0.75f * s, c.Fade(Color.White));
+            if (net == NetKind.Ethernet) IslandSharp.Stack(c.G, "network", r.Left + 18 + rad, cy, 0.8f * s, c.Fade(Color.White));
+            else IslandSharp.Cc(c.G, "wifi", r.Left + 18 + rad, cy, 0.75f * s, c.Fade(Color.White));
             float x = r.Left + 26 + rad * 2, half = r.Right - 18 - x - 100 * s;
             CardText(c, net == NetKind.Wifi ? "Wi-Fi" : net == NetKind.Ethernet ? "Ethernet" : "Offline", boldFont, Color.White, x, cy - 18 * s, half, 18 * s);
             CardText(c, on ? "Connected" : "Not connected", nameFont, Secondary, x, cy, half, 18 * s);
@@ -287,7 +287,7 @@ namespace MacDock
             using (var g = new LinearGradientBrush(RectangleF.Inflate(shade, 0, 1), Color.Transparent, c.Fade(Color.FromArgb(170, 0, 0, 0)), LinearGradientMode.Vertical))
                 c.G.FillRectangle(g, shade);
             c.G.Restore(state);
-            StackSymbols.Draw(c.G, "photo", box.Left + 16 * s, box.Bottom - 14 * s, 0.62f * s, c.Fade(Color.White));
+            IslandSharp.Stack(c.G, "photo", box.Left + 16 * s, box.Bottom - 14 * s, 0.62f * s, c.Fade(Color.White));
             CardText(c, DateTime.Now.ToString("dddd, d MMMM"), boldFont, Color.White, box.Left + 28 * s, box.Bottom - 24 * s, box.Width - 36 * s, 20 * s);
         }
     }

@@ -24,6 +24,9 @@ namespace MacDock
         float gestureFrom;                  // stack position or scrub position at the start
         double gestureW, gestureH;          // pill size at the start of a vertical drag
         float listAt;                       // travel already given to the clipboard or shelf list
+        const double CardTail = 0.25;       // after a card swipe, same-way events this close are still that swipe
+        double tailT;                       // last event of a swipe that has already moved a card
+        int tailSign, lastDeltaSign;
         Spring gestureX = new Spring(0), nudgeX = new Spring(0); // offsets of the tab body / popup, and of the media card
 
         static bool GesturesOn { get { return SetCfg.GetBool("island-gestures", true); } }
@@ -58,14 +61,21 @@ namespace MacDock
             double now = IslandTime.Now, since = now - gestureT;
             if (gesture == Gesture.None || since > GestureQuiet)
             {
-                if (Math.Abs(delta) >= 120) return false; // a mouse wheel notch
                 if (gesture != Gesture.None) EndGesture();
+                if (Math.Abs(delta) >= 120) // a mouse wheel notch, or the first step of a fast flick
+                {
+                    if (!horizontal && OnRow(RowAt(wheelAt), () => stackRect.Contains(wheelAt))) { tailT = stackScrollT = now; tailSign = Math.Sign(delta); }
+                    return false;
+                }
+                // A hiccup or the fading inertia of that swipe must not move a second card.
+                if (!horizontal && now - tailT < CardTail && Math.Sign(delta) == tailSign) { tailT = stackScrollT = now; lastHover = DateTime.Now; return true; }
                 gesture = Gesture.Pending;
                 gx = gy = 0; gestureV = 0; listAt = 0;
                 gestureFlip = GestureFlipped();
                 since = GestureQuiet;
             }
             gestureT = now;
+            lastDeltaSign = Math.Sign(delta);
             lastHover = DateTime.Now;
 
             int d = gestureFlip ? -delta : delta;
@@ -82,6 +92,7 @@ namespace MacDock
                 gestureV = gestureV * 0.6 + speed * 0.4;
                 if (gesture == Gesture.Rows) OnHorizontalWheel((int)(step * 2 * IslandCfg.Scale));
             }
+            if (gesture == Gesture.Cards) stackScrollT = now;
             // A card swipe only moves the cached cards; Wake() would force a full repaint on every touchpad event.
             if (gesture == Gesture.Cards || gesture == Gesture.Tabs || gesture == Gesture.Pending) StartFrames(); else Wake();
             return true;
@@ -94,7 +105,7 @@ namespace MacDock
             if (vertical)
             {
                 // Over the stack, up and down moves between cards (anywhere else it still opens and closes the island).
-                if (mode == Mode.Panel && HomeTab && IslandStack.On && stackRect.Contains(p) && IslandStack.Shown().Count > 1)
+                if (mode == Mode.Panel && HomeTab && IslandStack.On && stackRect.Contains(p) && IslandStack.Shown().Count > 0) // a lone card gives a little and settles
                 {
                     // Starts where the card is now (it may still be moving), without jumping by the travel used to lock.
                     gesture = Gesture.Cards; stackDragging = true; stackVel = 0; gestureFrom = (float)stackPos.Value + gy / StackPitch;
@@ -211,6 +222,7 @@ namespace MacDock
                     break;
                 case Gesture.Cards:
                     stackDragging = false;
+                    tailT = gestureT; tailSign = lastDeltaSign;
                     int started = stackAt;
                     StackRelease(gestureFrom, -gestureV / StackPitch);
                     // One short step (a high-resolution wheel notch) still turns a card instead of springing back.

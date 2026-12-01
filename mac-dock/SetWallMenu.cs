@@ -95,7 +95,7 @@ namespace MacDock
             TileMenu(at, clip.Name, Aerial.PathOf(clip), inUse, "Delete the clip \"" + clip.Name + "\"?", () =>
             {
                 if (inUse) Wallpapers.SwitchAway(i => false);
-                lock (thumbs) thumbs.Remove("aerial|" + clip.File);
+                lock (thumbs) foreach (string key in thumbs.Keys.Where(k => k.StartsWith("aerial|" + clip.File + "|")).ToList()) thumbs.Remove(key);
                 Program.Log("Wallpaper deleted: " + clip.File + " (aerial clip, by right-click)");
                 Aerial.Delete(clip);
             });

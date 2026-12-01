@@ -602,6 +602,7 @@ namespace MacDock
         {
             if (veiled == on || IsDisposed || surface == null) return;
             veiled = on;
+            if (on && fx != null) fx.Reset();
             if (on) { surface.Present(Handle, Left, Top, 1); return; } // alpha 0 would also stop mouse hits: the rest of a swipe must still reach the tile
             LiveBlur.Set(this, new GlassShape(new RectangleF(0, 0, Width, Height), DeskArt.Radius * scale));
             Render(); Push();
@@ -609,7 +610,13 @@ namespace MacDock
 
         public void SavePicture(string path) { if (surface != null) surface.Bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png); }
 
-        void Push() { if (veiled) return; LiveBlur.Transform(this, 1, 0, 0, 0); surface.Present(Handle, Left, Top); }
+        void Push()
+        {
+            if (veiled) return;
+            Surface s = fx == null ? surface : fx.Compose(surface, scale);
+            LiveBlur.Transform(this, fx == null ? 1 : fx.WholeScale(Whole, scale), Width / 2f, Height / 2f, 0); // a pressed tile takes its blur with it
+            s.Present(Handle, Left, Top);
+        }
 
         void Frame()
         {
@@ -646,16 +653,17 @@ namespace MacDock
             if (settling) { settling = false; frames.Stop(); }
             pressed = true; dragged = false; grabbed = Cursor.Position; start = Location;
             Capture = true;
+            Fx.Down(new PointF(e.X / scale, e.Y / scale));
             HoldStart();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (!pressed) return;
+            if (!pressed) { if (!vanishing && !settling) Fx.Move(new PointF(e.X / scale, e.Y / scale)); return; }
             Point c = Cursor.Position;
             int dx = c.X - grabbed.X, dy = c.Y - grabbed.Y;
             if (!dragged && Math.Abs(dx) + Math.Abs(dy) < 6 * scale) return;
-            if (!dragged) { DeskExpand.Shut(); DeskStackEdit.Shut(); HoldEnd(); dragged = true; Lift(); }
+            if (!dragged) { DeskExpand.Shut(); DeskStackEdit.Shut(); HoldEnd(); dragged = true; Fx.Reset(); Lift(); }
             Location = new Point(start.X + dx, start.Y + dy);
             Hover();
         }
@@ -666,6 +674,7 @@ namespace MacDock
             HoldEnd();
             if (!pressed) return;
             pressed = false; Capture = false;
+            Fx.Up();
             if (!dragged)
             {
                 var at = new PointF(e.X / scale, e.Y / scale);
@@ -673,11 +682,12 @@ namespace MacDock
                 for (int i = hits.Count - 1; i >= 0; i--)
                     if (hits[i].Key.Contains(at))
                     {
+                        Fx.Fade(surface);
                         try { hits[i].Value(); } catch (Exception ex) { Program.Log(ex); }
                         Refresh(true);
                         return;
                     }
-                if (DeskExpand.Enabled) DeskExpand.Open(this);
+                if (DeskExpand.Enabled) { Fx.Reset(); DeskExpand.Open(this); }
                 return;
             }
             Land();
@@ -742,6 +752,7 @@ namespace MacDock
             if (disposing)
             {
                 frames.Dispose();
+                if (fx != null) fx.Dispose();
                 if (surface != null) { surface.Dispose(); surface = null; }
                 if (moving != null) { moving.Dispose(); moving = null; }
             }

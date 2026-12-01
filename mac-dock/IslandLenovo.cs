@@ -156,7 +156,7 @@ namespace MacDock
                 float cx = r.Left + edge + slot * (i + 0.5f);
                 var o = new RectangleF(cx - d / 2f, top, d, d);
                 float k = (float)Math.Max(0, Math.Min(1, lvAnim[i].Value));
-                bool down = usable && Control.MouseButtons == MouseButtons.Left && o.Contains(c.Cursor);
+                bool down = !PressFx.On && usable && Control.MouseButtons == MouseButtons.Left && o.Contains(c.Cursor);
                 lvPressTo[i] = down ? 1f : 0f;
                 float pk = (float)Math.Max(0, Math.Min(1, lvPress[i].Value));
                 float sc = 1f - 0.06f * pk;
@@ -170,14 +170,14 @@ namespace MacDock
                 using (var path = Layered.RoundedRect(o, 10 * s))
                 {
                     using (var b = new SolidBrush(c.Fade(fill))) g.FillPath(b, path);
-                    if (usable && o.Contains(c.Cursor)) using (var b = new SolidBrush(c.Fade(Color.FromArgb(22, 255, 255, 255)))) g.FillPath(b, path);
+                    if (!PressFx.On && usable && o.Contains(c.Cursor)) using (var b = new SolidBrush(c.Fade(Color.FromArgb(22, 255, 255, 255)))) g.FillPath(b, path);
                     if (pk > 0.01f) using (var b = new SolidBrush(c.Fade(Color.FromArgb((int)(40 * pk), 0, 0, 0)))) g.FillPath(b, path);
                 }
                 // white glyph; dark on the yellow tile; it pops a little while the state changes
                 float pop = 1f + 0.15f * (float)Math.Sin(Math.PI * k);
                 Color dark = i == LvSaver ? Color.FromArgb(40, 40, 40) : Color.White;
                 Color ink = Color.FromArgb(usable ? 255 : 80, (int)(255 + (dark.R - 255) * k), (int)(255 + (dark.G - 255) * k), (int)(255 + (dark.B - 255) * k));
-                if (i == LvSaver) CcGlyphs.Draw(g, "saver", cx, top + d / 2f, d / 40f * pop, c.Fade(ink));
+                if (i == LvSaver) IslandSharp.Cc(g, "saver", cx, top + d / 2f, d / 40f * pop, c.Fade(ink));
                 else LenovoGlyph(g, lvGlyph[i], cx, top + d / 2f, d / 40f * pop, c.Fade(ink));
                 g.Restore(st);
                 g.DrawString(lvLabel[i], nameFont, usable ? (k > 0.5f ? c.White : c.Gray) : c.Gray, new RectangleF(cx - slot / 2f, o.Bottom + 7 * s, slot, 16 * s), center);
@@ -190,6 +190,11 @@ namespace MacDock
         }
 
         static void LenovoGlyph(Graphics g, string name, float cx, float cy, float scale, Color color)
+        {
+            IslandSharp.Run(g, cx, cy, 30 * scale, color, (o, x, y, k) => LenovoGlyphArt(o, name, x, y, scale, k));
+        }
+
+        static void LenovoGlyphArt(Graphics g, string name, float cx, float cy, float scale, Color color)
         {
             if (name == "bolt") { IslandGlyphs.Draw(g, name, cx, cy, scale, color); return; }
             GraphicsState state = g.Save();

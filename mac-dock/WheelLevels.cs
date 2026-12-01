@@ -112,7 +112,7 @@ namespace MacDock
             if (gesture != Gesture.None && IslandTime.Now - gestureT <= GestureQuiet) return false; // a swipe passing over
             int delta = (short)((w >> 16) & 0xFFFF);
             Point at = PointToClient(new Point((short)(l & 0xFFFF), (short)((l >> 16) & 0xFFFF)));
-            if (delta == 0) return false;
+            if (delta == 0 || StackScrolling(at)) return false;
 
             if (mode == Mode.Panel && TogglesOn && togSlider.Contains(at))
             {

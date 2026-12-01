@@ -66,12 +66,13 @@ namespace MacDock
             Action<string, string, Action> add = (id, title, click) =>
                 l.Add(new CcTile { Id = id, Build = s => new[] { PanelRow.Tile(title, "", id, false, false, click) } });
             l.Add(new CcTile { Id = "airdrop", Build = s => new[] { PanelRow.Tile("AirDrop", AirDropSub(), "airdrop", false, false, Go("airdrop")) } });
-            add("iphone", "File Share", () => PhoneShareWindow.Open(null));
+            add("iphone", "File Share", () => ShareCard.Open(null));
             add("accessibility", "Accessibility", Go("accessibility"));
             add("hearing", "Hearing", Go("hearing"));
-            add("timer", "Timer", Open("ms-clock:"));
+            add("timer", "Timer", IslandForm.OpenTimerFromTile);
             add("calculator", "Calculator", Open("calc.exe"));
             add("quicknote", "Quick Note", IslandForm.OpenQuickNoteFromTile);
+            l.Add(new CcTile { Id = "settings", Build = s => new[] { PanelRow.Tile("System Settings", "", "gear", false, false, Open("ms-settings:")) } });
         }
 
         static string AirDropSub()
@@ -267,6 +268,18 @@ namespace MacDock
                     using (GraphicsPath screen = Round(-4.8f, -7.4f, 9.6f, 4.6f, 1.2f)) g.FillPath(b, screen);
                     for (int row = 0; row < 3; row++)
                         for (int i = 0; i < 3; i++) g.FillEllipse(b, -4.9f + i * 3.8f, -0.4f + row * 3.4f, 2.2f, 2.2f);
+                    return true;
+                case "gear": // gearshape: eight rounded teeth and a hub, one stroke weight
+                    p.Width = 1.8f;
+                    var teeth = new PointF[32];
+                    for (int i = 0; i < 32; i++)
+                    {
+                        double a = (i / 4 * 45 + new[] { -14, -8, 8, 14 }[i % 4]) * Math.PI / 180;
+                        float rad = i % 4 == 1 || i % 4 == 2 ? 10.2f : 7.5f;
+                        teeth[i] = new PointF((float)Math.Cos(a) * rad, (float)Math.Sin(a) * rad);
+                    }
+                    g.DrawPolygon(p, teeth);
+                    g.DrawEllipse(p, -3.3f, -3.3f, 6.6f, 6.6f);
                     return true;
                 case "quicknote": // note.text
                     p.Width = 1.8f;

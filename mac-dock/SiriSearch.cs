@@ -64,7 +64,7 @@ namespace MacDock
         {
             "general|General|", "appearance|Appearance|theme dark light accent", "icons|Icons|", "dock|Dock|size magnification hide", "windows|Windows & Previews|", "launchpad|Launchpad|", "widgets|Widgets|",
             "capture|Screenshots & Recording|", "screensaver|Screensaver|", "menubar|Menu Bar|clock status", "controlcenter|Control Center|", "island|Dynamic Island|", "island-widgets|Island Widgets|",
-            "island-nowplaying|Island Now Playing|music", "island-alerts|Island Alerts|", "island-popups|Island Pop-ups|", "island-gestures|Island Gestures|", "island-siri|Siri|model assistant",
+            "island-nowplaying|Now Playing|music", "island-alerts|Island Alerts|", "island-popups|Island Pop-ups|", "island-gestures|Island Gestures|", "island-siri|Siri|model assistant",
             "island-internet|Island Internet|online weather", "island-advanced|Island Advanced|", "touchpad|Touchpad Gestures|", "shortcuts|Shortcuts & Gestures|hotkey keyboard", "advanced|Advanced|", "about|About MacDock|version",
         };
 
@@ -258,7 +258,7 @@ namespace MacDock
                     act("Brightness Up", "screen brighter", "", Command("brightness up")), act("Brightness Down", "screen dimmer", "", Command("brightness down")),
                     act("Take Screenshot", "capture screen", "", Later(ScreenCapture.Screenshot)),
                     act(ScreenCapture.Recording ? "Stop Recording" : "Record Screen", "screen recording video", "", Later(ScreenCapture.ToggleRecord)),
-                    act("Lock Screen", "lock pc", "", Later(() => Start("rundll32.exe", "user32.dll,LockWorkStation"))),
+                    act("Lock Screen", "lock pc", "", Later(Saver.Lock)),
                     act("Sleep", "suspend standby", "", Later(() => Application.SetSuspendState(PowerState.Suspend, false, false))),
                 }, 3);
 

@@ -28,7 +28,7 @@ namespace MacDock
             CardHeader(c, r, "search", "Search", SysBlue);
             var box = new RectangleF(r.Left + 18, r.Top + 38 * s, r.Width - 36, 34 * s);
             using (var p = Layered.RoundedRect(Rectangle.Round(box), (int)(box.Height / 2)))
-            using (var b = new SolidBrush(c.Fade(Color.FromArgb(box.Contains(c.Cursor) ? 60 : 40, 255, 255, 255)))) c.G.FillPath(b, p);
+            using (var b = new SolidBrush(c.Fade(Color.FromArgb(!PressFx.On && box.Contains(c.Cursor) ? 60 : 40, 255, 255, 255)))) c.G.FillPath(b, p);
             CardText(c, "Apps, files, maths and units", bodyFont, Secondary, box.Left + 16, box.Top, box.Width - 32, box.Height);
             c.AddHit(Rectangle.Round(box), () => ExpandCard("search"));
             ExpandTap("search", r);
@@ -127,7 +127,7 @@ namespace MacDock
                 {
                     Row row = rows[i];
                     var r = new RectangleF(left, y, w, 34 * s);
-                    if (i == selected || r.Contains(S.Pointer)) S.Round(g, r, 10 * s, IslandSheet.A(Color.FromArgb(i == selected ? 90 : 44, SysBlue), a));
+                    if (i == selected || !PressFx.On && r.Contains(S.Pointer)) S.Round(g, r, 10 * s, IslandSheet.A(Color.FromArgb(i == selected ? 90 : 44, SysBlue), a));
                     string name = Typography.Safe(row.Name);
                     S.Say(g, name, Typography.FontFor(S.Row, name), S.White(a), new RectangleF(r.Left + 12, r.Top, r.Width - 90 * s, r.Height));
                     S.Say(g, row.Kind, S.Caption, S.Gray(a), new RectangleF(r.Right - 76 * s, r.Top, 64 * s, r.Height), StringAlignment.Far);

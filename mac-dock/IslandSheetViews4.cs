@@ -357,7 +357,7 @@ namespace MacDock
                     float cx = r.Left + 34 * s, cy = r.Top + r.Height / 2;
                     S.Dot(g, IslandSheet.A(on ? (i == LvSaver ? lvYellow : lvBlue) : Color.FromArgb(46, 255, 255, 255), a), cx, cy, 40 * s);
                     Color ink = IslandSheet.A(on ? Color.FromArgb(20, 45, 80) : Color.White, a);
-                    if (i == LvSaver) CcGlyphs.Draw(g, "saver", cx, cy, 1.1f * s, ink); else LenovoGlyph(g, lvGlyph[i], cx, cy, 1.1f * s, ink);
+                    if (i == LvSaver) IslandSharp.Cc(g, "saver", cx, cy, 1.1f * s, ink); else LenovoGlyph(g, lvGlyph[i], cx, cy, 1.1f * s, ink);
                     S.Say(g, lvLabel[i] + (on ? "  ·  On" : ""), S.Row, usable ? S.White(a) : S.Gray(a), new RectangleF(r.Left + 64 * s, r.Top + 12 * s, w - 76 * s, 22 * s));
                     S.Say(g, usable ? about[i] : "Needs a Lenovo PC", S.Caption, S.Gray(a), new RectangleF(r.Left + 64 * s, r.Top + 36 * s, w - 76 * s, 20 * s));
                     if (usable) S.AddHit(Rectangle.Round(r), () => { f.LenovoClick(index); S.Changed(); });
@@ -394,7 +394,7 @@ namespace MacDock
                 var zone = new RectangleF(left, y, w, 150 * s);
                 using (var path = Layered.RoundedRect(zone, 18 * s))
                 using (var pen = new Pen(IslandSheet.A(SysTeal, a), 1.6f * s) { DashStyle = DashStyle.Dash }) g.DrawPath(pen, path);
-                StackSymbols.Draw(g, "photo", left + w / 2, y + 50 * s, 1.8f * s, IslandSheet.A(SysTeal, a));
+                IslandSharp.Stack(g, "photo", left + w / 2, y + 50 * s, 1.8f * s, IslandSheet.A(SysTeal, a));
                 S.Say(g, done ?? "Drop images or PDFs here", S.Row, S.White(a), new RectangleF(left, y + 82 * s, w, 22 * s), StringAlignment.Center);
                 S.Say(g, "or tap to pick files", S.Caption, S.Gray(a), new RectangleF(left, y + 106 * s, w, 20 * s), StringAlignment.Center);
                 S.AddHit(Rectangle.Round(zone), () => S.CloseThen(() => ImageToolUi.Pick(convert)));

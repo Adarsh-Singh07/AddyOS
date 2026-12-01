@@ -27,7 +27,7 @@ namespace MacDock
 
         static void DrawWeatherIcon(Graphics g, int code, bool day, float cx, float cy, float scale, int alpha)
         {
-            WxArt.Icon(g, code, day, cx, cy, scale, alpha);
+            IslandSharp.Run(g, cx, cy, 34 * scale, Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), Color.White), (o, x, y, k) => WxArt.Icon(o, code, day, x, y, scale, 255));
         }
 
         internal sealed class WeatherView : SheetView

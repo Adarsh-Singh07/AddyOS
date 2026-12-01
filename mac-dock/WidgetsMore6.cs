@@ -19,51 +19,16 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
-    // A soft two-note chime, built in memory.
-    static class Chime
-    {
-        static SoundPlayer player;
-        public static void Play()
-        {
-            try
-            {
-                if (player == null) { player = new SoundPlayer(Wave()); player.Load(); }
-                player.Stream.Position = 0; player.Play();
-            }
-            catch (Exception e) { Program.Log(e); }
-        }
-
-        static Stream Wave()
-        {
-            const int rate = 22050; int n = rate * 9 / 10;
-            var m = new MemoryStream(); var w = new BinaryWriter(m);
-            w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
-            w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
-            w.Write(Encoding.ASCII.GetBytes("data")); w.Write(n * 2);
-            for (int i = 0; i < n; i++)
-            {
-                double t = i / (double)rate, v = Note(t, 0, 880) + Note(t, 0.22, 1175);
-                w.Write((short)(v * 6000));
-            }
-            w.Flush(); m.Position = 0; return m;
-        }
-        static double Note(double t, double from, double hz)
-        {
-            double x = t - from;
-            return x < 0 ? 0 : Math.Sin(2 * Math.PI * hz * x) * Math.Exp(-5 * x) * Math.Min(1, x * 120);
-        }
-    }
-
     // A widget that can ring: chimes every 3 s for up to a minute while its tile pulses and its panel offers Stop.
     abstract class RingWidget : GlyphWidget
     {
         protected string ringing; DateTime ringFrom, chimedAt;
-        protected void Ring(string what) { ringing = what; ringFrom = DateTime.UtcNow; chimedAt = DateTime.MinValue; Chime.Play(); chimedAt = ringFrom; Show(); }
+        protected void Ring(string what) { ringing = what; ringFrom = DateTime.UtcNow; chimedAt = ringFrom; AlertSounds.Timer(); Show(); }
         protected void RingTick()
         {
             if (ringing == null) return;
             if ((DateTime.UtcNow - ringFrom).TotalSeconds > 60) { ringing = null; return; }
-            if ((DateTime.UtcNow - chimedAt).TotalSeconds >= 3) { Chime.Play(); chimedAt = DateTime.UtcNow; }
+            if ((DateTime.UtcNow - chimedAt).TotalSeconds >= 3) { AlertSounds.Timer(); chimedAt = DateTime.UtcNow; }
         }
         void Show()
         {
@@ -237,17 +202,22 @@ namespace MacDock
         public override string Desc { get { return "Stopwatch with laps and quick countdowns that keep running when the panel is closed."; } }
         public override string Category { get { return "Productivity"; } }
 
-        readonly Stopwatch watch = new Stopwatch(); readonly List<TimeSpan> laps = new List<TimeSpan>();
-        DateTime timerEnds = DateTime.MinValue;
+        // The same timer and stopwatch as the desktop widgets and the Island.
+        static DeskArt.TimerState Tm { get { return DeskArt.SharedTimer; } }
+        static DeskArt.TimerState Sw { get { return DeskArt.SharedWatch; } }
+        bool mine; // the running timer was started here: this widget rings until stopped
 
-        bool Counting { get { return timerEnds != DateTime.MinValue; } }
-        TimeSpan Left { get { return Counting && timerEnds > DateTime.UtcNow ? timerEnds - DateTime.UtcNow : TimeSpan.Zero; } }
-        public override bool Live { get { return watch.IsRunning || Counting; } }
-        public override void Removed() { watch.Reset(); laps.Clear(); timerEnds = DateTime.MinValue; ringing = null; }
+        static bool Counting { get { return Tm.Active; } }
+        static TimeSpan Left { get { return Counting ? TimeSpan.FromSeconds(Math.Max(0, Tm.Length - Tm.Elapsed)) : TimeSpan.Zero; } }
+        static TimeSpan Run { get { return TimeSpan.FromSeconds(Sw.Elapsed); } }
+        public override bool Live { get { return Sw.Running || Tm.Running; } }
+        public override void Removed() { mine = false; ringing = null; }
 
         public override void Tick()
         {
-            if (Counting && timerEnds <= DateTime.UtcNow) { timerEnds = DateTime.MinValue; Ring("Timer finished"); }
+            DeskArt.TimerCheck();
+            IslandForm.CheckExtraTimers();
+            if (mine && !Tm.Active) { mine = false; if (Tm.Done) Ring("Timer finished"); }
             RingTick();
         }
 
@@ -257,7 +227,7 @@ namespace MacDock
             return tenths ? s + "." + (t.Milliseconds / 10).ToString("00") : s;
         }
         static TimeSpan Up(TimeSpan t) { return TimeSpan.FromSeconds(Math.Ceiling(t.TotalSeconds)); }
-        string Face_ { get { return Counting ? Clock(Up(Left), false) : Clock(watch.Elapsed, false); } }
+        string Face_ { get { return Counting ? Clock(Up(Left), false) : Clock(Run, false); } }
         public override string Sig() { return Face_ + "|" + (ringing != null); }
 
         public override void DrawTile(Graphics g, int s)
@@ -265,14 +235,14 @@ namespace MacDock
             Canvas(g, s, Rgb(0x2C2F38), Rgb(0x14161B));
             using (var pen = new Pen(Rgb(0x5A5F6C), 3)) g.DrawEllipse(pen, 13, 15, 38, 38);
             Box(g, Rgb(0xFF9F0A), 28, 8, 8, 5, 2);
-            double a = (Counting ? Left.TotalSeconds : watch.Elapsed.TotalSeconds) % 60 * Math.PI / 30;
+            double a = (Counting ? Left.TotalSeconds : Run.TotalSeconds) % 60 * Math.PI / 30;
             Stroke(g, Rgb(0xFF9F0A), 3, P(32, 34), P(32 + (float)Math.Sin(a) * 12, 34 - (float)Math.Cos(a) * 12));
             Box(g, Color.FromArgb(215, 12, 13, 17), 15, 39, 34, 12, 5);
             Label(g, Face_, 8, Color.White, 45);
             Pulse(g);
         }
 
-        void Countdown(int minutes) { ringing = null; timerEnds = DateTime.UtcNow.AddMinutes(minutes); Widgets.Refresh(); }
+        void Countdown(int minutes) { ringing = null; Tm.Reset(); Tm.Length = minutes * 60; Tm.Toggle(); mine = true; Widgets.Refresh(); }
 
         public override List<WidgetRow> Rows()
         {
@@ -284,17 +254,25 @@ namespace MacDock
                 return l;
             }
             l.Add(WidgetRow.Title("Stopwatch"));
-            l.Add(WidgetRow.Big(Clock(watch.Elapsed, true), watch.IsRunning ? "Running" : watch.ElapsedTicks > 0 ? "Paused" : "Ready"));
-            l.Add(WidgetRow.Buttons(B(watch.IsRunning ? "Pause" : "Start", () => { if (watch.IsRunning) watch.Stop(); else watch.Start(); }),
-                B(watch.IsRunning ? "Lap" : "Reset", () => { if (watch.IsRunning) laps.Insert(0, watch.Elapsed); else { watch.Reset(); laps.Clear(); } })));
-            for (int i = 0; i < Math.Min(4, laps.Count); i++) l.Add(WidgetRow.Line("Lap " + (laps.Count - i), Clock(laps[i], true)));
+            l.Add(WidgetRow.Big(Clock(Run, true), Sw.Running ? "Running" : Sw.Active ? "Paused" : "Ready"));
+            l.Add(WidgetRow.Buttons(B(Sw.Running ? "Pause" : "Start", Sw.Toggle),
+                B(Sw.Running ? "Lap" : "Reset", () => { if (Sw.Running) Sw.Laps.Add(Sw.Elapsed); else Sw.Reset(); })));
+            for (int i = Sw.Laps.Count - 1; i >= Math.Max(0, Sw.Laps.Count - 4); i--) l.Add(WidgetRow.Line("Lap " + (i + 1), Clock(TimeSpan.FromSeconds(Sw.Laps[i]), true)));
             l.Add(WidgetRow.Title("Timer"));
             if (Counting)
             {
                 l.Add(WidgetRow.Line("Time left", Clock(Up(Left), false)));
-                l.Add(WidgetRow.Buttons(B("Cancel timer", () => timerEnds = DateTime.MinValue)));
+                l.Add(WidgetRow.Buttons(B(Tm.Running ? "Pause" : "Resume", Tm.Toggle), B("Cancel timer", () => { mine = false; Tm.Reset(); })));
             }
             else l.Add(WidgetRow.Buttons(B("1 min", () => Countdown(1)), B("5 min", () => Countdown(5)), B("10 min", () => Countdown(10)), B("Other", () => Dialog(Custom))));
+            foreach (IslandForm.ExtraTimer each in IslandForm.extraTimers.ToArray())
+            {
+                IslandForm.ExtraTimer extra = each;
+                var row = WidgetRow.Entry(null, extra.Minutes + " min timer", Clock(Up(TimeSpan.FromSeconds(Math.Max(0, (extra.End - DateTime.Now).TotalSeconds))), false),
+                    () => IslandForm.extraTimers.Remove(extra));
+                row.Side = "Cancel";
+                l.Add(row);
+            }
             return l;
         }
 
@@ -684,7 +662,7 @@ namespace MacDock
         public override void Tick()
         {
             if (next == DateTime.MinValue) Reset();
-            if (InBreak) { if (Since >= Pulsing + Resting) { Chime.Play(); Reset(); } return; }
+            if (InBreak) { if (Since >= Pulsing + Resting) { AlertSounds.Reminder(); Reset(); } return; }
             if (paused) return;
             if (IdleSeconds() > 180) { Reset(); return; } // away from the PC: that was a break
             if (DateTime.UtcNow >= next) breakFrom = DateTime.UtcNow;

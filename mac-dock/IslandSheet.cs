@@ -276,11 +276,11 @@ namespace MacDock
         // A capsule button tinted like the card's own buttons.
         public void Button(Graphics g, RectangleF r, string label, Color tint, int a, Action click)
         {
-            Round(g, r, r.Height / 2, A(Color.FromArgb(r.Contains(Pointer) ? 90 : 52, tint), a));
+            Round(g, r, r.Height / 2, A(Color.FromArgb(!PressFx.On && r.Contains(Pointer) ? 90 : 52, tint), a));
             var fit = IslandForm.FitText(g, label, Row, RectangleF.Inflate(r, -6, 0));
             Say(g, label, Row, A(tint, a), RectangleF.Inflate(r, r.Width, 0), StringAlignment.Center);
             g.Restore(fit);
-            AddHit(Rectangle.Round(r), click);
+            AddRoundHit(Rectangle.Round(r), click);
         }
 
         // A capsule track; a click sets the value when "set" is given.
@@ -293,7 +293,7 @@ namespace MacDock
             if (set == null) return;
             bool held = (Control.MouseButtons & MouseButtons.Left) != 0 && RectangleF.Inflate(r, 6, 10 * Ds).Contains(Pointer);
             if (a >= 128) SliderKnob.Draw(g, r, value, held, r.Height / 6f, color, A(Color.FromArgb(50, 255, 255, 255), a), "view" + (int)r.Left + "," + (int)r.Top, Changed);
-            AddHit(Rectangle.Round(RectangleF.Inflate(r, 6, 10 * Ds)), () => { set(Math.Max(0, Math.Min(1, (Pointer.X - r.Left) / r.Width))); Changed(); });
+            sliders.Add(Tuple.Create(r, set));
         }
 
         // Set while a desktop widget opens a view: the sheet grows out of that widget instead of the top of the screen.
@@ -423,6 +423,7 @@ namespace MacDock
         {
             if (closing) return;
             StopMotion();
+            if (fx != null) fx.Reset();
             closing = true; toStack = backToStack;
             // back into the widget it came from, with the picture taken before the view lets go of its content
             if (DeskMove(true, () => { handedBack = true; Action run = then; Close(); if (run != null) run(); }))
@@ -448,6 +449,7 @@ namespace MacDock
         public void Show(SheetView next)
         {
             StopMotion();
+            if (fx != null) fx.Reset();
             view.Closed();
             view = next; next.Attach(this);
             ScrollTop();
@@ -456,6 +458,10 @@ namespace MacDock
         }
 
         public void AddHit(Rectangle r, Action click) { hits.Add(new KeyValuePair<Rectangle, Action>(r, click)); }
+
+        // A circle or capsule button: its hover and press highlight takes the same shape.
+        public void AddRoundHit(Rectangle r, Action click) { AddHit(r, click); roundHits.Add(r); }
+        readonly List<Rectangle> roundHits = new List<Rectangle>();
 
         // Level sliders the wheel adjusts: area, name, current value (0..1), setter.
         readonly List<Tuple<Rectangle, string, float, Action<float>>> wheels = new List<Tuple<Rectangle, string, float, Action<float>>>();
@@ -496,11 +502,13 @@ namespace MacDock
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (fx != null) fx.Up();
             if (closing || e.Button != MouseButtons.Left) return;
+            if (sliding != null) { sliding = null; Changed(); return; } // the knob goes back to its resting shape
             if (EndPress()) return; // the end of a drag taps nothing
             var p = new Point((int)(e.X / us), (int)(e.Y / us));
             for (int i = hits.Count - 1; i >= 0; i--)
-                if (hits[i].Key.Contains(p)) { hits[i].Value(); return; }
+                if (hits[i].Key.Contains(p)) { Fx.Fade(surface); hits[i].Value(); return; }
             // the empty canvas around the sheet counts as outside
             if (view.Free ? !view.Contains(p) : Math.Abs(p.X - canvasW / 2.0) > sw.Value / 2 || p.Y > 4 + sh.Value) Dismiss(false);
         }
@@ -547,6 +555,7 @@ namespace MacDock
                 if (!closing) view.Closed();
                 StopMotion();
                 if (mover != null) mover.Dispose();
+                if (fx != null) fx.Dispose();
                 timer.Dispose();
                 if (frames != null) frames.Dispose();
                 if (surface != null) surface.Dispose();
@@ -574,6 +583,7 @@ namespace MacDock
             if (view.Free) view.Glass(this, surface, us);
             else if (desk) { surface.GlassBase = 0; LiveBlur.Set(this, new GlassShape(new RectangleF((canvasW - (float)targetW) / 2f * us, 4 * us, (float)targetW * us, (float)targetH * us), DeskArt.PanelRadius * us)); }
             else IslandGlass.Apply(this, surface, new RectangleF((canvasW - gw) / 2f, 4, gw, gh), Math.Min(gh / 2f, 32f), closing ? 0 : (gh - 120 * Ds) / (targetH - 120 * Ds), us);
+            if (fx != null) fx.Apply(surface, us, new Rectangle(0, 0, surface.Width, surface.Height));
             surface.Present(Handle, Left, Top);
         }
 
@@ -583,7 +593,9 @@ namespace MacDock
         void PaintSheet(Graphics g, bool stillOnly)
         {
             hits.Clear();
+            roundHits.Clear();
             wheels.Clear();
+            sliders.Clear();
             g.ScaleTransform(us, us);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Typography.Prepare(g);
@@ -601,9 +613,7 @@ namespace MacDock
             }
             else
             {
-                using (var shadow = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
-                using (var sp = Layered.RoundedRect(new RectangleF(pill.X - 4, pill.Y - 1, pill.Width + 8, pill.Height + 7), radius + 4))
-                    g.FillPath(shadow, sp);
+                IslandGlass.Shadow(g, pill, radius, (float)((h - 120 * Ds) / (targetH - 120 * Ds)));
                 using (var path = Layered.RoundedRect(pill, radius))
                 using (var fill = new SolidBrush(Color.Black))
                 {
@@ -626,7 +636,7 @@ namespace MacDock
         {
             SheetView shown = view;
             var back = new RectangleF(p.Left + 18, p.Top + 14 * Ds, 74 * Ds, 28 * Ds);
-            Round(g, back, back.Height / 2, A(Color.FromArgb(back.Contains(Pointer) ? 66 : 36, 255, 255, 255), a));
+            Round(g, back, back.Height / 2, A(Color.FromArgb(!PressFx.On && back.Contains(Pointer) ? 66 : 36, 255, 255, 255), a));
             float cx = back.Left + 16 * Ds, cy = back.Top + back.Height / 2, u = back.Height / 8f;
             if (shown.BackLabel == "Back")
             {
@@ -635,21 +645,21 @@ namespace MacDock
                 Say(g, "Back", Caption, A(Color.White, a), new RectangleF(back.Left + 22 * Ds, back.Top, back.Width - 26 * Ds, back.Height));
             }
             else Say(g, shown.BackLabel, Caption, A(shown.Tint, a), back, StringAlignment.Center);
-            AddHit(Rectangle.Round(back), () => shown.Back());
+            AddRoundHit(Rectangle.Round(back), () => shown.Back());
             float tw = Math.Min(p.Width - 220 * Ds, g.MeasureString(shown.Title, Row).Width + 4), x = p.Left + (p.Width - tw) / 2 + (shown.Symbol == null ? 0 : 9 * Ds);
-            if (shown.Symbol != null) StackSymbols.Draw(g, shown.Symbol, x - 12 * Ds, cy, 0.65f * Ds, A(shown.Tint, a));
+            if (shown.Symbol != null) IslandSharp.Stack(g, shown.Symbol, x - 12 * Ds, cy, 0.65f * Ds, A(shown.Tint, a));
             Say(g, shown.Title, Row, A(Color.White, a), new RectangleF(x, back.Top, tw + 8, back.Height));
             if (shown.ActionLabel != null)
             {
                 var r = new RectangleF(p.Right - 18 - 74 * Ds, back.Top, 74 * Ds, back.Height);
                 Round(g, r, r.Height / 2, shown.ActionEnabled ? A(shown.Tint, a) : A(Color.FromArgb(36, 255, 255, 255), a));
                 Say(g, shown.ActionLabel, Row, shown.ActionEnabled ? A(Color.White, a) : Faint(a), r, StringAlignment.Center);
-                AddHit(Rectangle.Round(r), () => shown.Act());
+                AddRoundHit(Rectangle.Round(r), () => shown.Act());
             }
             else if (shown.HasPlus)
             {
                 var r = new RectangleF(p.Right - 18 - back.Height, back.Top, back.Height, back.Height);
-                Round(g, r, r.Height / 2, A(Color.FromArgb(r.Contains(Pointer) ? 66 : 36, 255, 255, 255), a));
+                Round(g, r, r.Height / 2, A(Color.FromArgb(!PressFx.On && r.Contains(Pointer) ? 66 : 36, 255, 255, 255), a));
                 float px = r.Left + r.Width / 2, py = r.Top + r.Height / 2, arm = 7 * Ds;
                 if (shown.PlusGlyph != null) NoteGlyphs.Draw(g, shown.PlusGlyph, px, py, 1.05f * Ds, A(shown.Tint, a));
                 else using (var pen = new Pen(A(shown.Tint, a), 2.2f * Ds) { StartCap = LineCap.Round, EndCap = LineCap.Round })
@@ -657,7 +667,7 @@ namespace MacDock
                     g.DrawLine(pen, px - arm, py, px + arm, py);
                     g.DrawLine(pen, px, py - arm, px, py + arm);
                 }
-                AddHit(Rectangle.Round(r), () => shown.Act());
+                AddRoundHit(Rectangle.Round(r), () => shown.Act());
             }
         }
 

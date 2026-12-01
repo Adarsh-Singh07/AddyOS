@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("GadgetCue")]
 [assembly: AssemblyProduct("MacDock")]
 [assembly: AssemblyCopyright("Copyright (c) GadgetCue and MacDock contributors")]
-[assembly: AssemblyVersion("3.3.0.0")]
-[assembly: AssemblyFileVersion("3.3.0.0")]
+[assembly: AssemblyVersion("3.4.0.0")]
+[assembly: AssemblyFileVersion("3.4.0.0")]
 
 static class Setup
 {
@@ -63,6 +63,18 @@ static class Setup
                     if (File.Exists(from) && !File.Exists(to)) { Directory.CreateDirectory(data); File.Copy(from, to); }
                 }
                 CopyTree(Path.Combine(dir, "online-wallpapers"), Path.Combine(data, "online-wallpapers"));
+                // downloaded wallpapers and Aerial clips go to Pictures, never away with the install folder
+                string walls = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MacDock Wallpapers");
+                CopyTree(Path.Combine(dir, "wallpapers"), walls);
+                CopyTree(Path.Combine(dir, "aerial"), Path.Combine(walls, "aerial"));
+                string earlier = Path.Combine(dir, "photos"); // where earlier versions put photographs
+                if (Directory.Exists(earlier))
+                    foreach (string f in Directory.GetFiles(earlier, "*.jpg"))
+                    {
+                        Directory.CreateDirectory(Path.Combine(walls, "photos"));
+                        string t = Path.Combine(walls, "photos", Path.GetFileName(f));
+                        if (!File.Exists(t)) File.Copy(f, t);
+                    }
                 CopyTree(Path.Combine(dir, "Recordings"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "MacDock Recordings"));
                 CopyTree(Path.Combine(dir, "Screenshots"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MacDock Screenshots"));
             }
@@ -165,7 +177,7 @@ static class Setup
             // Settings > Apps > Installed apps entry (per-user)
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock"))
             {
-                k.SetValue("DisplayName", "MacDock"); k.SetValue("DisplayVersion", "3.3.0"); k.SetValue("Publisher", "GadgetCue");
+                k.SetValue("DisplayName", "MacDock"); k.SetValue("DisplayVersion", "3.4.0"); k.SetValue("Publisher", "GadgetCue");
                 k.SetValue("DisplayIcon", exe); k.SetValue("InstallLocation", dest);
                 k.SetValue("UninstallString", "\"" + Path.Combine(dest, "Setup.exe") + "\" /uninstall");
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);

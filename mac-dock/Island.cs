@@ -13,7 +13,7 @@ namespace MacDock
 {
     sealed partial class IslandForm : Form
     {
-        enum Mode { Idle, Notif, Power, Panel, Copy, Toast }
+        enum Mode { Idle, Notif, Power, Panel, Copy, Toast, Timer }
 
         sealed class Hit
         {
@@ -220,6 +220,7 @@ namespace MacDock
         {
             closing = true;
             if (vd != null) vd.Dispose();
+            if (fx != null) fx.Dispose();
             if (disposing)
             {
                 timer.Dispose();
@@ -456,7 +457,11 @@ namespace MacDock
                 case Mode.Toast:
                     if (!HoldDisplayPop(hover) && now > until && !hover) mode = Mode.Idle;
                     break;
+                case Mode.Timer:
+                    TimerViewMode(hover, now);
+                    break;
                 case Mode.Idle:
+                    if (hover && !gestureShut && compact == Compact.Timer && timerOn) { OpenTimerRunning(); lastHover = now; break; }
                     if (hover && !gestureShut)
                     {
                         mode = Mode.Panel;
@@ -486,6 +491,7 @@ namespace MacDock
                 case Mode.Power: targetW = 280; targetH = 48; break;
                 case Mode.Copy: targetW = 340; targetH = 48; break;
                 case Mode.Toast: targetW = ToastWidth; targetH = ToastHeight; break;
+                case Mode.Timer: TimerViewTarget(); break;
                 default:
                     targetW = 420; targetH = PanelHeight();
                     break;
@@ -500,8 +506,9 @@ namespace MacDock
             }
             else { clock.Reset(); dt = vsyncDt; } // first frame after idling
 
-            springW.Step(targetW, Omega, Zeta, dt);
-            springH.Step(targetH, Omega, Zeta, dt);
+            double zeta = timerShape && (mode == Mode.Timer || mode == Mode.Idle) ? TimerZeta : Zeta;
+            springW.Step(targetW, Omega, zeta, dt);
+            springH.Step(targetH, Omega, zeta, dt);
             // The under-damped bounce must never shrink the pill below its idle size.
             if (springW.Value < IdleW) { springW.Value = IdleW; if (springW.Velocity < 0) springW.Velocity = 0; }
             if (springH.Value < IdleH) { springH.Value = IdleH; if (springH.Velocity < 0) springH.Velocity = 0; }
@@ -515,8 +522,9 @@ namespace MacDock
             bool stackBusy = StepStack(dt);
             bool tabsBusy = StepTabs(dt);
             DemoTick();
-            bool otherBusy = StepToast(dt) | StepShelf(dt) | StepClip(dt) | StepLenovo(dt) | StepTools(dt);
+            bool otherBusy = StepToast(dt) | StepShelf(dt) | StepClip(dt) | StepLenovo(dt) | StepTools(dt) | StepTimerView(dt);
             bool iconBusy = stackBusy || otherBusy;
+            fxSliding = stackBusy || tabsBusy;
             bool cached = sizing && !iconBusy && !swipeBusy && !dragging && !dragDirty;
             int fx = cached ? 0 : (StepToggles(dt) ? FxToggles : 0) | (StepRings(dt) ? FxRings : 0) | (StepShots(dt) ? FxShots : 0);
             bool still = springW.IsSettled(targetW, 0.3) && springH.IsSettled(targetH, 0.3) && !swipeBusy;
@@ -654,7 +662,7 @@ namespace MacDock
 
                 var pill = new RectangleF((CanvasW - (float)curW) / 2f, TopY + IdleYOff(), (float)curW, (float)curH);
                 if (mode == Mode.Idle && curW < IdleW + 1.5 && curH < IdleH + 1.5) pill = new RectangleF((CanvasW - IdleW) / 2, TopY + IdleYOff(), IdleW, IdleH); // exact pixel-aligned circle
-                float radius = Math.Min(pill.Height / 2f, 34f); // a true capsule while short; continuous through every morph
+                float radius = Math.Min(pill.Height / 2f, corner); // a true capsule while short; continuous through every morph
 
                 if (cached && !IdleGhost)
                 {
@@ -677,7 +685,7 @@ namespace MacDock
                     // Strength follows how open the pill is, so it fades in/out instead of popping.
                     float open = (float)Math.Max(0, Math.Min(1, (curW - IdleW) / 100.0));
                     int shadowA = (int)(22 * open);
-                    if (shadowA > 0)
+                    if (shadowA > 0 && !TimerEdged) // the timer island has a hard edge, no halo
                         using (var sb = new SolidBrush(Color.FromArgb(shadowA, 0, 0, 0)))
                             for (int i = 2; i >= 2; i--)
                             {
@@ -713,7 +721,12 @@ namespace MacDock
                     else
                     {
                         g.SetClip(RectangleF.Inflate(pill, -1f, -1f));
-                        if (mode != Mode.Idle && grow < 0.995f) // pop-ups swell into place with the pill
+                        if (timerShape && (mode == Mode.Timer || mode == Mode.Idle))
+                        {
+                            if (mode == Mode.Idle) DrawContent(g, layout, (int)(alpha * 255));
+                            DrawTimerView(g, pill, us);
+                        }
+                        else if (mode != Mode.Idle && grow < 0.995f) // pop-ups swell into place with the pill
                         {
                             float k = 0.85f + 0.15f * grow, cx = pill.Left + pill.Width / 2f, cy = pill.Top + pill.Height / 2f;
                             var st = g.Save();
@@ -723,14 +736,20 @@ namespace MacDock
                         }
                         else DrawContent(g, layout, (int)(alpha * 255));
                         g.ResetClip();
+                        if (TimerEdged) DrawTimerEdge(g, pill, radius);
                     }
                 }
             }
-            if (!cached && !IdleGhost) DrawGhost(new RectangleF((CanvasW - (float)curW) / 2f, TopY + IdleYOff(), (float)curW, (float)curH), Math.Min((float)curH / 2f, 34f), us);
+            if (!cached && !IdleGhost) DrawGhost(new RectangleF((CanvasW - (float)curW) / 2f, TopY + IdleYOff(), (float)curW, (float)curH), Math.Min((float)curH / 2f, corner), us);
             if (cached) BlendContent(reveal, solid, (int)Math.Round(IdleYOff() * us), (byte)blend, grow); // after GDI+ has let go of the surface
             // The closed pill stays solid black; as it opens it turns into dark glass over the live blur.
             var shell = new RectangleF((CanvasW - (float)curW) / 2f, TopY + IdleYOff(), (float)curW, (float)curH);
-            IslandGlass.Apply(this, surface, shell, Math.Min(shell.Height / 2f, 34f), (curH - IdleH) / 60.0, us);
+            IslandGlass.Apply(this, surface, shell, Math.Min(shell.Height / 2f, corner), timerShape && mode != Mode.Panel ? 0 : (curH - IdleH) / 60.0, us); // the timer card stays solid black
+            if (fx != null)
+            {
+                if (Math.Abs(curW - targetW) > 1 || Math.Abs(curH - targetH) > 1) fx.DropFade(); // the pill's own morph is the transition
+                fx.Apply(surface, us, pixels);
+            }
             if (!noPresent) surface.Present(Handle, Left, Top, 255, pixels);
             lastPaint = IslandTime.Now;
             paintCost = frameCost = lastPaint - paintStart;
@@ -776,6 +795,7 @@ namespace MacDock
                     case Mode.Toast:
                         DrawToast(g, pill, wb, gb, alpha);
                         break;
+                    case Mode.Timer: break; // DrawTimerView
                     default:
                         DrawPanel(g, pill, wb, gb, left, right, alpha);
                         break;
@@ -847,7 +867,7 @@ namespace MacDock
         {
             hits.Add(new Hit { Rect = new Rectangle((int)cx, (int)(cy - 15 * Ds), (int)(30 * Ds), (int)(30 * Ds)), Click = click });
             string[] symbol = { "backward", "pause", "play", "forward" };
-            IslandGlyphs.Draw(g, symbol[Math.Max(0, Math.Min(3, kind))], cx + 15 * Ds, cy, 0.85f, A(Color.White, alpha));
+            IslandGlyphs.DrawSharp(g, symbol[Math.Max(0, Math.Min(3, kind))], cx + 15 * Ds, cy, 0.85f, A(Color.White, alpha));
         }
 
         // What a notification shows: the sender's avatar for a chat or mail message, else the app's icon.
@@ -1053,7 +1073,7 @@ namespace MacDock
             float th = (float)Math.Ceiling(bodyFont.GetHeight(g)) + 2, sh = (float)Math.Ceiling(nameFont.GetHeight(g)) + 2, ly = top + (h - th - sh) / 2f;
             DrawRich(g, OneLine(n.Title), bodyFont, white, new RectangleF(tx, ly, tw, th), left);
             float mark = photo ? 18 * Ds : 0;
-            if (photo) StackSymbols.Draw(g, "photo", tx + 7 * Ds, ly + th + sh / 2f, 0.6f * Ds, ((SolidBrush)gray).Color);
+            if (photo) IslandSharp.Stack(g, "photo", tx + 7 * Ds, ly + th + sh / 2f, 0.6f * Ds, ((SolidBrush)gray).Color);
             DrawRich(g, sub, nameFont, gray, new RectangleF(tx + mark, ly + th, tw - mark, sh), left);
             g.DrawString(n.Time.ToString("h:mm tt"), nameFont, gray, new RectangleF(end - 70 * Ds, top, 70 * Ds, h), right);
         }
@@ -1128,6 +1148,7 @@ namespace MacDock
         {
             if (m.Msg == 0x031D) { OnClipboardChanged(); m.Result = IntPtr.Zero; return; }
             if (m.Msg == 0x02E0) { Reposition(); m.Result = IntPtr.Zero; return; } // WM_DPICHANGED: layout is ours, ignore the suggested rect
+            if (TimerWheel(ref m)) { m.Result = IntPtr.Zero; return; }
             if (LevelWheel(ref m)) { m.Result = IntPtr.Zero; return; }
             if (PinchWheel(ref m)){ m.Result = IntPtr.Zero; return; }
             if ((m.Msg == 0x020A || m.Msg == 0x020E) && CardWheel(ref m)) { m.Result = IntPtr.Zero; return; }
@@ -1186,6 +1207,8 @@ namespace MacDock
             e = Unscaled(e);
             base.OnMouseDown(e);
             if (e.Button == MouseButtons.Left && DisplayPopMouseDown(e)) return;
+            if (e.Button == MouseButtons.Left && TimerViewMouseDown(e)) return;
+            if (e.Button == MouseButtons.Left && mode != Mode.Panel) Fx.Down(e.Location);
             if (e.Button != MouseButtons.Left || mode != Mode.Panel || swipeN != null) return;
             if (editing) { EditMouseDown(e); return; }
             editPressDone = false;
@@ -1193,6 +1216,7 @@ namespace MacDock
             StripMouseDown(e);
             if (ControlsMouseDown(e) || ScrubMouseDown(e)) return;
             if (ToggleMouseDown(e)) return;
+            Fx.Down(e.Location);
             foreach (Hit h in hits)
                 if (h.Rect.Contains(e.Location)) { StackMouseDown(e); return; } // a plain click goes to the button; a drag swipes the cards
             if (ShelfMouseDown(e) || ClipMouseDown(e) || StackMouseDown(e)) return;
@@ -1217,6 +1241,8 @@ namespace MacDock
             e = Unscaled(e);
             base.OnMouseMove(e);
             if (editing) { EditMouseMove(e); return; }
+            if (TimerViewMouseMove(e)) return;
+            Fx.Move(e.Location);
             ToolsPointer(e.Location, false);
             TabHover(e.Location);
             if (DisplayPopMouseMove(e)) return;
@@ -1240,8 +1266,10 @@ namespace MacDock
             e = Unscaled(e);
             base.OnMouseUp(e);
             if (e.Button != MouseButtons.Left) return;
+            if (fx != null) fx.Up();
             shelfPressed = false;
             if (DisplayPopMouseUp()) return; // a slider drag is never also a click
+            if (TimerViewMouseUp(e)) return;
             if (editing || editPressDone) { editPressDone = false; EditDrop(); return; } // the long press and edit taps are not clicks
             if (PinOutMouseUp() || ControlsMouseUp() || ScrubMouseUp(e)) return;
             if (ToggleMouseUp() || ClipMouseUp(e)) { Wake(); return; }
@@ -1266,6 +1294,7 @@ namespace MacDock
                     if (clickProbe) { probeHit = true; return; } // test hook: delivered, not acted on
                     if (HubCfg.Sounds) IslandSounds.Action();
                     TapPulse();
+                    Fx.Fade(surface);
                     h.Click();
                     Wake();
                     return;
@@ -1293,6 +1322,12 @@ namespace MacDock
                 case Mode.Toast:
                     { Action tc = toastClick; toastClick = null; if (tc != null) tc(); }
                     mode = Mode.Idle;
+                    break;
+                case Mode.Timer: // the empty part of the card opens the whole panel
+                    if (tvRuler) break;
+                    mode = Mode.Panel;
+                    Feed.Unread = 0;
+                    lastHover = DateTime.Now;
                     break;
                 case Mode.Idle:
                     mode = Mode.Panel;

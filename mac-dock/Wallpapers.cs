@@ -90,20 +90,6 @@ namespace MacDock
             }
         }
 
-        // The drawn "macOS Stills" and the "macOS Designs" folder are gone: forget their settings. The desktop keeps
-        // the picture it has until another one is picked.
-        static void Migrate()
-        {
-            if (SetCfg.Get("wallpaper-designs-folder") != null) SetCfg.Set("wallpaper-designs-folder", null, true);
-            string source = SetCfg.Get("wallpaper-auto-source");
-            if (source == "macOS Stills" || source == "macOS Designs") SetCfg.Set("wallpaper-auto-source", null, false);
-            string s = SetCfg.Get("wallpaper-design");
-            if (s == null || s.IndexOf(':') >= 0 || Chosen >= 0 || WpStore.All.Count == 0) return;
-            SetCfg.Set("wallpaper-design", null, false);
-            if (Mode != 0) SetCfg.Set("wallpaper-mode", ModeKeys[2], false);
-            Program.Log("Wallpaper \"" + s + "\" is no longer part of MacDock: the desktop keeps its picture");
-        }
-
         public static int Count { get { return Designs.Length; } }
         public static string Name(int i) { return Designs[i].Name; }
         public static int GroupOf(int i) { return Designs[i].Group; }
@@ -205,6 +191,9 @@ namespace MacDock
                 return WpPlace.Find(WpPlace.Online, Path.GetFileName(s.Substring(7)));
             }
         }
+
+        // The clip the desktop plays, for the screensaver; null when it shows a picture.
+        public static string VideoFile { get { return On && Mode != 0 ? Video : null; } }
 
         // The video clip file in use, or null.
         static string Video
@@ -392,11 +381,9 @@ namespace MacDock
                 {
                     lock (gate)
                     {
-                        Migrate();
-                        Retire();
                         if (!On || (Mode != 0 && !Chose)) return;
                         string cur = SetSys.GetWallpaper();
-                        if (cur.Length > 0 && !Ours(cur)) { Program.Log("Wallpaper changed outside MacDock (" + cur + "): MacDock wallpaper off"); SetCfg.SetBool("wallpaper-mac", false); WpLayer.Hide(); return; }
+                        if (cur.Length > 0 && !Ours(cur)) { Program.Log("Wallpaper changed outside MacDock (" + cur + "): MacDock leaves it, settings unchanged"); WpLayer.Hide(); return; }
                         if (Mode != 0 && WpAuto.Due()) { if (ChangeNow("Auto change timer (" + WpAuto.Intervals[WpAuto.Interval] + ")")) return; WpAuto.Done(); }
                         why = Mode == 0 ? "time of day" : Mode == 1 ? "Windows light / dark theme (same picture)" : "putting your picked picture back";
                         Show(false);
@@ -484,7 +471,7 @@ namespace MacDock
             if (video != null)
             {
                 if (WpLayer.Broken) return false;
-                WpLayer.ShowVideo(video);
+                WpLayer.ShowVideo(Aerial.Playable(video));
                 if (fill) Program.Log("Wallpaper video " + Path.GetFileName(video) + " [" + why + "]");
                 string still = Path.ChangeExtension(video, ".jpg");
                 if (!File.Exists(still) || (!fill && string.Equals(still, SetSys.GetWallpaper(), StringComparison.OrdinalIgnoreCase))) return true;
@@ -512,12 +499,5 @@ namespace MacDock
 
         static void Delete(string file) { try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
-        // Pictures an earlier version drew into wallpapers\: removed, except the one the desktop is showing.
-        static void Retire()
-        {
-            if (!Directory.Exists(Dir)) return;
-            string cur = SetSys.GetWallpaper();
-            foreach (string file in Directory.GetFiles(Dir)) if (!string.Equals(file, cur, StringComparison.OrdinalIgnoreCase)) Delete(file);
-        }
     }
 }

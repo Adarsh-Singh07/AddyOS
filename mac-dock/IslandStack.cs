@@ -485,6 +485,7 @@ namespace MacDock
                 if (k < DepthSharp) { y -= DepthPull(i, pos, k, us); s = DepthLayer(s, k, us, px, py, y, a); opacity = 255; }
                 BlendRounded(s, new Point(px, y), window, PanelInside(us), IslandTheme.CardRadius * us, (byte)opacity); // at rest a 1:1 copy
             }
+            if (fx != null) fx.Apply(surface, us, band);
             if (!noPresent) surface.Present(Handle, Left, Top, 255, band);
             frameCost = IslandTime.Now - start;
             return true;
@@ -538,6 +539,7 @@ namespace MacDock
         bool StackWheelRow(int delta)
         {
             if (mode != Mode.Panel || !HomeTab || !IslandStack.On || delta == 0 || !stackRect.Contains(wheelAt)) return false;
+            stackScrollT = IslandTime.Now;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             double quiet = (now - stackWheelT) / (double)System.Diagnostics.Stopwatch.Frequency;
             if (quiet > 0.25) stackWheelSum = 0;

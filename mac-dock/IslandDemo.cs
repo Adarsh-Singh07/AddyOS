@@ -164,6 +164,7 @@ namespace MacDock
             if (ReopenTick(now)) return;
             if (ProbeTick(now)) return;
             if (CornerTick(now)) return;
+            if (TimerTestTick(now)) return;
             if (tourStep >= 0) { TourTick(now); return; }
             if (rowStep >= 0) { RowTestTick(now); return; }
             if (demoStart < 0)
@@ -189,6 +190,8 @@ namespace MacDock
                 if (what == "rows") { StartRowsTest(); return; }
                 if (what == "strip") { StartStripTest(); return; }
                 if (what == "wheel") { StartWheelTest(); return; }
+                if (what == "timer") { StartTimerTest(now); return; }
+                if (what == "cctimer") { OpenTimerFromTile(); return; }
                 if (what == "typing") { StartTypingTest(); return; }
                 if (what == "reminders") { StartRemindersTest(); return; }
                 if (what == "siri" || what.StartsWith("siri:")) { SiriTest(what.Length > 5 ? what.Substring(5) : ""); return; }

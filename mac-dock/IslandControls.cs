@@ -109,7 +109,7 @@ namespace MacDock
                 using (var b = new SolidBrush(c.Fade(on ? lit[i] : Color.FromArgb(46, 255, 255, 255)))) c.G.FillEllipse(b, circle);
                 Color ink = c.Fade(ctlState[i] == null ? Color.FromArgb(90, 255, 255, 255) : Color.White);
                 if (i == 3) DrawHotspotGlyph(c.G, circle.X + d / 2, circle.Y + d / 2, d / 36f, ink);
-                else CcGlyphs.Draw(c.G, glyph[i], circle.X + d / 2, circle.Y + d / 2, d / 36f, ink);
+                else IslandSharp.Cc(c.G, glyph[i], circle.X + d / 2, circle.Y + d / 2, d / 36f, ink);
                 CardText(c, label[i], tinyFont, on ? Color.White : Secondary, x - 2, circle.Bottom + 4 * s, slot + 4, 14 * s, StringAlignment.Center);
                 c.AddHit(Rectangle.Round(new RectangleF(x, circle.Top, slot, d + 18 * s)), () => ControlsFlip(n));
             }
@@ -122,7 +122,7 @@ namespace MacDock
             float s = c.Scale, h = 16 * s;
             var track = new RectangleF(r.Left + 40, top + h / 2 - 2.5f * s, r.Width - 58, 5 * s);
             Bar(c, track.X, track.Y, track.Width, track.Height, Math.Max(0, value), Color.White);
-            CcGlyphs.Draw(c.G, glyph, r.Left + 18 + h / 2, top + h / 2, h / 34f, c.Fade(Color.FromArgb(value < 0 ? 70 : 220, 255, 255, 255)));
+            IslandSharp.Cc(c.G, glyph, r.Left + 18 + h / 2, top + h / 2, h / 34f, c.Fade(Color.FromArgb(value < 0 ? 70 : 220, 255, 255, 255)));
             if (value < 0) return Rectangle.Empty;
             SliderKnob.Draw(c.G, track, value, ctlDrag == (glyph == "sun" ? 1 : 2), s * 0.75f, c.Fade(Color.White), c.Fade(Color.FromArgb(46, 255, 255, 255)), "card-" + glyph, () => { dragDirty = true; Wake(); });
             var hit = Rectangle.Round(RectangleF.Inflate(track, 0, 8 * s));
@@ -131,6 +131,11 @@ namespace MacDock
         }
 
         void DrawHotspotGlyph(Graphics g, float cx, float cy, float s, Color c)
+        {
+            IslandSharp.Run(g, cx, cy, 36 * s, c, (o, x, y, k) => DrawHotspotGlyphArt(o, x, y, s, k));
+        }
+
+        void DrawHotspotGlyphArt(Graphics g, float cx, float cy, float s, Color c)
         {
             using (var p = new Pen(c, 1.8f * s) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
             using (var b = new SolidBrush(c))

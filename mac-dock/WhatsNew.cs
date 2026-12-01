@@ -27,16 +27,14 @@ namespace MacDock
         // Rewrite for each release, headline features first: icon (see Symbol), tint, title, one short line.
         static readonly string[][] Items =
         {
-            new[] { "photo", "30D158", "Wallpapers", "Download photos, aerial videos and auto change." },
-            new[] { "airplayaudio", "FF9F0A", "File Share", "Scan a QR code, or drop files on the island." },
-            new[] { "widgets-line", "32ADE6", "Desktop widgets", "Edit Stack and a new Screen Time widget." },
-            new[] { "moon-line", "7D7AFF", "StandBy screens", "Choose the screens you swipe between." },
-            new[] { "textlines", "E8A200", "Sticky notes", "Formatting, lists and colours." },
-            new[] { "launch", "BF5AF2", "Launchpad", "Hover animation and hidden folders." },
-            new[] { "sidebar", "34C759", "Status bar", "Hide it, or let it hide itself." },
-            new[] { "touch", "8E8E93", "Swipe between apps", "Part of Touchpad gestures, off by default." },
-            new[] { "switches", "0A84FF", "Refined glass", "A cleaner rim and a new slider knob." },
-            new[] { "lock", "8E9BB0", "Safer updates", "Checked downloads and no scheduled task." },
+            new[] { "airplayaudio", "FF9F0A", "File Share", "Faster, with list, grid and stack views." },
+            new[] { "photo", "30D158", "Wallpapers", "60 time-of-day sets and 258 aerial clips." },
+            new[] { "moon-line", "7D7AFF", "StandBy", "A wallpaper style and a lock transition." },
+            new[] { "widgets-line", "32ADE6", "Timers", "One timer for the Island and widgets." },
+            new[] { "switches", "0A84FF", "Hover and press", "A soft light that follows the pointer." },
+            new[] { "launch", "BF5AF2", "Launchpad", "All Apps, Hidden, and a smoother grow." },
+            new[] { "textlines", "E8A200", "Uninstall", "Mac-style alerts for every app type." },
+            new[] { "touch", "8E8E93", "Now Playing", "Pick your music app; Play opens it." },
         };
 
         const int BaseW = 600, BaseH = 800, RowH = 58, ListTop = 190, ListH = 6 * RowH + 22;

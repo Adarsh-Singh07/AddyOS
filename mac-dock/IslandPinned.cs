@@ -114,6 +114,8 @@ namespace MacDock
             readonly List<Hit> clicks = new List<Hit>();
             float us = IslandCfg.Scale; // of the monitor the card is on
             Surface surface;
+            PressFx fx;
+            PressFx Fx { get { return fx ?? (fx = new PressFx(this, p => { var at = Point.Round(p); foreach (Hit h in clicks) if (h.Rect.Contains(at)) return h.Rect; return null; }, () => Paint_())); } }
             Point grab, pressed;
             bool down, moved, hover;
 
@@ -191,6 +193,7 @@ namespace MacDock
                         }
                     }
                 }
+                if (fx != null) fx.Apply(surface, us, new Rectangle(0, 0, surface.Width, surface.Height));
                 surface.Present(Handle, Left, Top);
             }
 
@@ -200,12 +203,14 @@ namespace MacDock
             {
                 if (e.Button != MouseButtons.Left) return;
                 down = true; moved = false; grab = e.Location; pressed = Cursor.Position;
+                Fx.Down(Local(e.Location));
             }
 
             protected override void OnMouseMove(MouseEventArgs e)
             {
                 bool was = hover;
                 hover = true;
+                Fx.Move(Local(e.Location));
                 if (down)
                 {
                     Point now = Cursor.Position;
@@ -215,22 +220,23 @@ namespace MacDock
                 else if (!was) Paint_();
             }
 
-            protected override void OnMouseLeave(EventArgs e) { hover = false; Paint_(); }
+            protected override void OnMouseLeave(EventArgs e) { hover = false; if (fx != null) fx.Leave(); Paint_(); }
 
             protected override void OnMouseUp(MouseEventArgs e)
             {
                 if (!down) return;
                 down = false;
+                if (fx != null) fx.Up();
                 if (moved) { island.SavePinned(); return; }
                 Point at = Local(e.Location);
                 if (CloseBox.Contains(at)) { island.pinned.Remove(this); island.SavePinned(); Close(); return; }
                 Hit hit = clicks.FirstOrDefault(h => h.Rect.Contains(at));
-                if (hit.Click != null) { hit.Click(); Paint_(); }
+                if (hit.Click != null) { Fx.Fade(surface); hit.Click(); Paint_(); }
             }
 
             protected override void Dispose(bool disposing)
             {
-                if (disposing) { timer.Dispose(); if (surface != null) surface.Dispose(); }
+                if (disposing) { timer.Dispose(); if (fx != null) fx.Dispose(); if (surface != null) surface.Dispose(); }
                 base.Dispose(disposing);
             }
         }

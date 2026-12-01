@@ -151,43 +151,35 @@ namespace MacDock
 
     sealed partial class IslandForm
     {
-        bool timerOn, timerPaused, swOn, swRunning;
-        DateTime timerEnd, swFrom;
-        double timerLeft, timerTotal, swBase;
+        // The timer and stopwatch live in DeskArt, so the desktop widgets and the Island stay in step.
+        static DeskArt.TimerState Tm { get { return DeskArt.SharedTimer; } }
+        static DeskArt.TimerState Sw { get { return DeskArt.SharedWatch; } }
+        bool timerOn { get { return IslandCfg.TimerOn && Tm.Active; } }
+        bool timerPaused { get { return !Tm.Running; } }
+        bool swOn { get { return IslandCfg.TimerOn && Sw.Active; } }
+        bool swRunning { get { return swOn && Sw.Running; } }
+        double timerTotal { get { return Tm.Length; } }
+        double TimerRemain { get { return Math.Max(0, Tm.Length - Tm.Elapsed); } }
+        double SwElapsed { get { return Sw.Elapsed; } }
 
-        double TimerRemain { get { return timerPaused ? timerLeft : Math.Max(0, (timerEnd - DateTime.Now).TotalSeconds); } }
-        double SwElapsed { get { return swBase + (swRunning ? (DateTime.Now - swFrom).TotalSeconds : 0); } }
-
-        void TimerStart(int minutes)
-        {
-            timerOn = true; timerPaused = false; timerTotal = minutes * 60; timerEnd = DateTime.Now.AddSeconds(timerTotal);
-        }
-
-        void TimerPause()
-        {
-            if (timerPaused) timerEnd = DateTime.Now.AddSeconds(timerLeft); else timerLeft = TimerRemain;
-            timerPaused = !timerPaused;
-        }
-
-        void SwToggle()
-        {
-            if (!swOn) { swOn = true; swBase = 0; swRunning = true; swFrom = DateTime.Now; return; }
-            if (swRunning) { swBase = SwElapsed; swRunning = false; }
-            else { swRunning = true; swFrom = DateTime.Now; }
-        }
+        void TimerStart(int minutes) { TimerStartSeconds(minutes * 60); }
+        void TimerStartSeconds(double secs) { Tm.Reset(); Tm.Length = secs; Tm.Toggle(); }
+        void TimerPause() { if (Tm.Active) Tm.Toggle(); }
+        void TimerCancel() { Tm.Reset(); }
+        void SwToggle() { if (!Sw.Active) Sw.Reset(); Sw.Toggle(); }
+        void SwReset() { Sw.Reset(); }
 
         void TickActivities()
         {
             ActivityFeed.Enabled = ActivitiesOn;
-            if (!IslandCfg.TimerOn) timerOn = swOn = swRunning = false;
+            DeskArt.TimerCheck(); // rings once, whether the widgets or the Island notice first
+            if (Tm.Finished)
+            {
+                Tm.Finished = false;
+                if (IslandCfg.TimerOn && ActivitiesOn) ShowToast("Timer done", Elapsed(timerTotal), Color.FromArgb(255, 159, 10), 5, -1, 8, null, null);
+            }
             if (!ActivitiesOn) return;
             ActivityFeed.Ensure();
-            if (timerOn && !timerPaused && DateTime.Now >= timerEnd)
-            {
-                timerOn = false;
-                try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
-                ShowToast("Timer done", Elapsed(timerTotal), Color.FromArgb(255, 159, 10), 5, -1, 8, null, null);
-            }
             ActivityFeed.Finished = null; // finished downloads are announced by the download tracker (island-downloads)
         }
 
@@ -219,14 +211,14 @@ namespace MacDock
             if (timerOn && top < end)
             {
                 float x = ActivityRow(g, pill, top, "timer", orange, "Timer", Clock(TimerRemain), 1 - TimerRemain / Math.Max(1, timerTotal), alpha);
-                x = RoundButton(g, x, top + ActRowH / 2f, "xmark", alpha, () => timerOn = false);
+                x = RoundButton(g, x, top + ActRowH / 2f, "xmark", alpha, TimerCancel);
                 RoundButton(g, x, top + ActRowH / 2f, timerPaused ? "play" : "pause", alpha, TimerPause);
                 top += ActRowH;
             }
             if (swOn && top < end)
             {
                 float x = ActivityRow(g, pill, top, "stopwatch", orange, "Stopwatch", Elapsed(SwElapsed), -1, alpha);
-                x = RoundButton(g, x, top + ActRowH / 2f, "xmark", alpha, () => { swOn = swRunning = false; });
+                x = RoundButton(g, x, top + ActRowH / 2f, "xmark", alpha, SwReset);
                 RoundButton(g, x, top + ActRowH / 2f, swRunning ? "pause" : "play", alpha, SwToggle);
                 top += ActRowH;
             }
@@ -253,7 +245,7 @@ namespace MacDock
             if (!IslandCfg.TimerOn) return;
             // Quick start: timer presets and the stopwatch.
             float qy = pill.Top + y + ActivityCount * ActRowH + QuickRowH / 2f + 2, qx = pill.Left + 28;
-            IslandGlyphs.Draw(g, "timer", qx, qy, 0.7f * Ds, A(Color.FromArgb(160, 255, 255, 255), alpha));
+            TimerRulerButton(g, qx - 2, qy, alpha);
             qx += 16 * Ds;
             // Four presets and a stopwatch chip 1.5x as wide, sharing the row.
             float cw = (pill.Right - 10 - qx - 4 * 6) / 5.5f;
@@ -262,7 +254,7 @@ namespace MacDock
                 int m = min;
                 qx = Chip(g, qx, qy, m + " min", cw, alpha, () => TimerStart(m));
             }
-            Chip(g, qx, qy, "Stopwatch", cw * 1.5f, alpha, () => { if (swOn) swOn = swRunning = false; else SwToggle(); });
+            Chip(g, qx, qy, "Stopwatch", cw * 1.5f, alpha, () => { if (swOn) SwReset(); else SwToggle(); });
         }
 
         // Glyph, title, value and an optional progress line. Returns the x where buttons may start (right to left).
@@ -271,14 +263,16 @@ namespace MacDock
             var card = new RectangleF(pill.Left + 12, top + 2, pill.Width - 24, ActRowH - 4);
             DrawCard(g, card, alpha);
             float cy = card.Top + card.Height / 2f;
-            IslandGlyphs.Draw(g, glyph, card.Left + 20, cy, 0.8f * Ds, A(color, alpha));
+            IslandGlyphs.DrawSharp(g, glyph, card.Left + 20, cy, 0.8f * Ds, A(color, alpha), GlyphPose(glyph));
             var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            float tx = card.Left + 38, vx = card.Right - 210 * Ds;
+            float tx = card.Left + 38, valueRight = card.Right - 70 * Ds;
+            // The value takes only the width it needs (never under 56 units, so the line below keeps still); the title gets the rest.
+            float vx = valueRight - Math.Max(56 * Ds, g.MeasureString(value, boldFont).Width + 8);
             using (var wb = new SolidBrush(A(Color.White, alpha)))
             using (var cb = new SolidBrush(A(color, alpha)))
             {
                 g.DrawString(title, Typography.FontFor(bodyFont, title), wb, new RectangleF(tx, card.Top, vx - tx, card.Height - (progress >= 0 ? 4 : 0)), fmt);
-                g.DrawString(value, boldFont, cb, new RectangleF(vx, card.Top, 140 * Ds, card.Height), new StringFormat(fmt) { Alignment = StringAlignment.Far });
+                g.DrawString(value, boldFont, cb, new RectangleF(vx, card.Top, valueRight - vx, card.Height), new StringFormat(fmt) { Alignment = StringAlignment.Far });
             }
             if (progress >= 0)
             {
@@ -298,9 +292,9 @@ namespace MacDock
             float d = 24 * Ds;
             var r = new Rectangle((int)(right - d), (int)(cy - d / 2), (int)d, (int)d);
             hits.Add(new Hit { Rect = r, Click = click });
-            bool hot = r.Contains(PointToClient(System.Windows.Forms.Cursor.Position));
+            bool hot = !PressFx.On && r.Contains(PointToClient(System.Windows.Forms.Cursor.Position));
             using (var b = new SolidBrush(A(Color.FromArgb(hot ? 90 : 48, 255, 255, 255), alpha))) g.FillEllipse(b, r);
-            IslandGlyphs.Draw(g, glyph, r.Left + r.Width / 2f, cy, 0.52f * Ds, A(Color.White, alpha));
+            IslandGlyphs.DrawSharp(g, glyph, r.Left + r.Width / 2f, cy, 0.52f * Ds, A(Color.White, alpha));
             return right - d - 6;
         }
 
@@ -309,7 +303,7 @@ namespace MacDock
             float h = 22 * Ds;
             var r = new Rectangle((int)x, (int)(cy - h / 2), (int)w, (int)h);
             hits.Add(new Hit { Rect = r, Click = click });
-            bool hot = r.Contains(PointToClient(System.Windows.Forms.Cursor.Position));
+            bool hot = !PressFx.On && r.Contains(PointToClient(System.Windows.Forms.Cursor.Position));
             using (var path = Layered.RoundedRect(r, r.Height / 2f))
             using (var b = new SolidBrush(A(Color.FromArgb(hot ? 80 : 40, 255, 255, 255), alpha))) g.FillPath(b, path);
             using (var wb = new SolidBrush(A(Color.White, alpha)))

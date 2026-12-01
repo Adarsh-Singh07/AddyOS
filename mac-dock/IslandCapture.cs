@@ -41,7 +41,7 @@ namespace MacDock
             if (left > 0)
             {
                 Color yellow = A(Color.FromArgb(255, 214, 10), alpha);
-                CcGlyphs.Draw(g, "shot", pill.Left + 15, cy, 0.7f, yellow);
+                IslandSharp.Cc(g, "shot", pill.Left + 15, cy, 0.7f, yellow);
                 using (var b = new SolidBrush(yellow))
                 using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
                     g.DrawString(left + " s", nameFont, b, new RectangleF(pill.Left + 22, pill.Top, pill.Width - 33, pill.Height), sf);
