@@ -27,25 +27,16 @@ namespace MacDock
         // Rewrite for each release, headline features first: icon (see Symbol), tint, title, one short line.
         static readonly string[][] Items =
         {
-            new[] { "widgets-line", "32ADE6", "Desktop widgets", "Over 40 widgets that open on click and stack." },
-            new[] { "pill", "BF5AF2", "Dynamic Island", "A new tab bar with timers, apps and notes." },
-            new[] { "switches", "0A84FF", "Control Center", "Rebuilt Edit Controls and tiles that expand." },
-            new[] { "photo", "30D158", "Wallpapers", "Photos and time-of-day looks, in light and dark." },
-            new[] { "moon-line", "7D7AFF", "StandBy screensaver", "Full-screen clocks and panels when you are away." },
-            new[] { "airplayaudio", "FF9F0A", "File Share", "Send files over Wi-Fi by scanning a QR code." },
-            new[] { "siri", "AF52DE", "Siri-style assistant", "Type or speak. It runs on your PC." },
-            new[] { "textlines", "E8A200", "Quick Note", "Keep several notes at once." },
-            new[] { "reminders", "FF9F0A", "Reminders", "iOS-style reminders in the Dynamic Island." },
-            new[] { "stage", "30B0C7", "Stage Manager", "Keep one window up front and recent apps at the side." },
-            new[] { "rec", "FF3B30", "Screen capture", "Screen recording and a macOS-style screenshot pop-up." },
-            new[] { "touch", "8E8E93", "Touchpad gestures", "Includes three-finger drag. Turn them on in Settings." },
-            new[] { "mirror", "0A84FF", "Displays", "Wireless display and external monitor brightness." },
-            new[] { "calendar", "FF9500", "Clock, calendar and weather", "World Clock, a calendar and live weather." },
-            new[] { "sidebar", "34C759", "Menu bar order", "Drag status icons into the order you like." },
-            new[] { "warm", "F2B800", "Scroll to adjust", "Use the mouse wheel on volume and brightness." },
-            new[] { "launch", "BF5AF2", "Launchpad", "A redesigned grid for all your apps." },
-            new[] { "lock", "8E9BB0", "Dock lock", "Lock icons in place and rename apps in Launchpad." },
-            new[] { "calendar", "30B0C7", "Your region", "Holidays, units and currency that match where you are." },
+            new[] { "photo", "30D158", "Wallpapers", "Download photos, aerial videos and auto change." },
+            new[] { "airplayaudio", "FF9F0A", "File Share", "Scan a QR code, or drop files on the island." },
+            new[] { "widgets-line", "32ADE6", "Desktop widgets", "Edit Stack and a new Screen Time widget." },
+            new[] { "moon-line", "7D7AFF", "StandBy screens", "Choose the screens you swipe between." },
+            new[] { "textlines", "E8A200", "Sticky notes", "Formatting, lists and colours." },
+            new[] { "launch", "BF5AF2", "Launchpad", "Hover animation and hidden folders." },
+            new[] { "sidebar", "34C759", "Status bar", "Hide it, or let it hide itself." },
+            new[] { "touch", "8E8E93", "Swipe between apps", "Part of Touchpad gestures, off by default." },
+            new[] { "switches", "0A84FF", "Refined glass", "A cleaner rim and a new slider knob." },
+            new[] { "lock", "8E9BB0", "Safer updates", "Checked downloads and no scheduled task." },
         };
 
         const int BaseW = 600, BaseH = 800, RowH = 58, ListTop = 190, ListH = 6 * RowH + 22;

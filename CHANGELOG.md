@@ -1,6 +1,6 @@
 # Changelog
 
-## v3.3.0 (not yet released)
+## v3.3.0 (2026-12-01)
 ### New
 - Wallpaper photos you download only when you want them (with pause and resume), an online gallery, aerial video wallpapers, automatic wallpaper change (off by default) and a choice of download folder.
 - New drawn profile pictures: symbols and illustrations.
