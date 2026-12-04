@@ -6,7 +6,7 @@ By [@gadgetcue](https://github.com/gadgetcue) · [YouTube](https://www.youtube.c
 
 See the [changelog](CHANGELOG.md) for what's new in v3.4.0.
 
-![MacDock desktop: menu bar, Dynamic Island, widgets and Dock](docs/v3.4/mockups/desktop.png)
+![MacDock desktop: menu bar, Dynamic Island, widgets and Dock](docs/v3.4/mockups/desktop.jpg)
 
 ![Dock magnification](docs/v3.4/mockups/clip-magnify.gif)
 
@@ -29,7 +29,7 @@ All pictures and clips are real captures of v3.4 on Windows 11, shown in a MacBo
 ### Dock
 Magnification, running indicators, drag to reorder, drop files on apps, folders as Fan, Grid or List, minimized-window thumbnails, position lock and a working Recycle Bin.
 
-![Magnified Dock](docs/v3.4/mockups/dock-magnify.png)
+![Magnified Dock](docs/v3.4/mockups/dock-magnify.jpg)
 
 ### Genie minimize and maximize
 Windows are drawn into their Dock thumbnail and flow back out.
@@ -43,77 +43,69 @@ Mission Control lays out the open windows. Hovering or clicking a Dock icon can 
 
 ![Mission Control](docs/v3.4/mockups/clip-mission.gif)
 
-![Mission Control, still](docs/v3.4/mockups/mission-control.png)
+![Mission Control, still](docs/v3.4/mockups/mission-control.jpg)
 
-<img src="docs/v3.4/mockups/settings-windows-stage.png" width="49%" alt="Stage Manager settings"> <img src="docs/v3.4/mockups/settings-windows-previews.png" width="49%" alt="Window preview settings">
+<img src="docs/v3.4/mockups/settings-windows-stage.jpg" width="49%" alt="Stage Manager settings"> <img src="docs/v3.4/mockups/settings-windows-previews.jpg" width="49%" alt="Window preview settings">
 
 ### Launchpad and Spotlight
 Categories, folders, renaming, hiding and uninstall, in three styles (Settings > Launchpad > Launchpad style): **Applications panel** (default), **Classic** and **Full screen**. Spotlight (Win+Space by default) searches from the keyboard.
 
 **Applications panel**
 
-![Launchpad](docs/v3.4/mockups/launchpad.png)
+![Launchpad](docs/v3.4/mockups/launchpad.jpg)
 
 ![Launchpad opening and closing](docs/v3.4/mockups/clip-launchpad.gif)
 
-**Classic** (rendered off screen, without the live blur)
-
-![Classic Launchpad style](docs/v3.4/mockups/launchpad-classic.png)
-
-**Full screen** (rendered off screen, without the live blur)
-
-![Full screen Launchpad style](docs/v3.4/mockups/launchpad-fullscreen.png)
-
-<img src="docs/v3.4/mockups/settings-launchpad.png" width="49%" alt="Launchpad settings">
+<img src="docs/v3.4/mockups/settings-launchpad.jpg" width="49%" alt="Launchpad settings">
 
 ### Dynamic Island
 A pill at the top for media, notifications, power events, timers, clipboard history and files, with a sliding tab bar and Smart Stack cards.
 
 ![Island expanding into Now Playing and lyrics](docs/v3.4/mockups/clip-island.gif)
 
-![Island with music player and calendar](docs/v3.4/mockups/island.png)
+![Island with music player and calendar](docs/v3.4/mockups/island.jpg)
 
-![Island clipboard tab](docs/v3.4/mockups/island-clipboard.png)
+![Island clipboard tab](docs/v3.4/mockups/island-clipboard.jpg)
 
 #### Music player (Now Playing)
 Cover art, scrubber, favourite, volume, output picker, and optional lyrics from LRCLIB.
 
-![Now Playing in the Island](docs/v3.4/mockups/island-nowplaying.png)
+![Now Playing in the Island](docs/v3.4/mockups/island-nowplaying.jpg)
 
-![Media card in Control Center](docs/v3.4/mockups/control-center-media.png)
+![Media card in Control Center](docs/v3.4/mockups/control-center-media.jpg)
 
 #### Siri-style assistant
 Type, or speak after clicking the microphone. It runs on your PC; an optional on-device model is downloaded only when you ask.
 
-![Assistant answering a sum](docs/v3.4/mockups/island-siri.png)
+![Assistant answering a sum](docs/v3.4/mockups/island-siri.jpg)
 
 ### Notification banners and phone notifications
 Windows notifications appear as macOS-style banners. Android (KDE Connect, or Bluetooth for calls and SMS) and iPhone (Bluetooth) notifications can show in the Island.
 
-![A demo notification banner](docs/v3.4/mockups/notification-banner.png)
+![A demo notification banner](docs/v3.4/mockups/notification-banner.jpg)
 
-<img src="docs/v3.4/mockups/settings-phone.png" width="49%" alt="Phone notification settings">
+<img src="docs/v3.4/mockups/settings-phone.jpg" width="49%" alt="Phone notification settings">
 
 ### Control Center
 Wi-Fi, Bluetooth, File Share, Focus, Night Light, mirroring, screen recording, media, display and sound.
 
-![Control Center](docs/v3.4/mockups/control-center.png)
+![Control Center](docs/v3.4/mockups/control-center.jpg)
 
 ![Opening Control Center and Edit Controls](docs/v3.4/mockups/clip-control-center.gif)
 
 #### Edit Controls (customisation)
 Add, remove, resize and rearrange tiles: pick from the gallery, drag them into place, or drag a corner to resize.
 
-![Edit Controls window](docs/v3.4/mockups/control-center-edit.png)
+![Edit Controls window](docs/v3.4/mockups/control-center-edit.jpg)
 
 ### Menu bar
 Per-app menus, readouts, draggable status items, and panels for weather, world clock, calendar, sound, battery, Wi-Fi and Bluetooth.
 
-<img src="docs/v3.4/mockups/menu-weather.png" width="32%" alt="Weather"> <img src="docs/v3.4/mockups/menu-worldclock.png" width="32%" alt="World Clock"> <img src="docs/v3.4/mockups/menu-calendar.png" width="32%" alt="Calendar">
+<img src="docs/v3.4/mockups/menu-weather.jpg" width="32%" alt="Weather"> <img src="docs/v3.4/mockups/menu-worldclock.jpg" width="32%" alt="World Clock"> <img src="docs/v3.4/mockups/menu-calendar.jpg" width="32%" alt="Calendar">
 
-<img src="docs/v3.4/mockups/menu-sound.png" width="32%" alt="Sound"> <img src="docs/v3.4/mockups/menu-wifi.png" width="32%" alt="Wi-Fi"> <img src="docs/v3.4/mockups/menu-bluetooth.png" width="32%" alt="Bluetooth">
+<img src="docs/v3.4/mockups/menu-sound.jpg" width="32%" alt="Sound"> <img src="docs/v3.4/mockups/menu-wifi.jpg" width="32%" alt="Wi-Fi"> <img src="docs/v3.4/mockups/menu-bluetooth.jpg" width="32%" alt="Bluetooth">
 
-<img src="docs/v3.4/mockups/menu-battery.png" width="32%" alt="Battery">
+<img src="docs/v3.4/mockups/menu-battery.jpg" width="32%" alt="Battery">
 
 ### Desktop widgets
 Over 40 kinds in three sizes. Online widgets are off until you turn them on.
@@ -121,37 +113,37 @@ Over 40 kinds in three sizes. Online widgets are off until you turn them on.
 #### Customising widgets
 Open the **Edit Widgets** gallery to add a widget in a chosen size, drag to move and snap, right-click to resize or remove, and drop one widget onto another to stack them.
 
-![Edit Widgets gallery](docs/v3.4/mockups/widget-gallery.png)
+![Edit Widgets gallery](docs/v3.4/mockups/widget-gallery.jpg)
 
-![Widget edit mode](docs/v3.4/mockups/widget-edit.png)
+![Widget edit mode](docs/v3.4/mockups/widget-edit.jpg)
 
 #### Calendar widget
 Click it to expand the month with your events and holidays.
 
-![Expanded Calendar widget](docs/v3.4/mockups/widget-calendar-expanded.png)
+![Expanded Calendar widget](docs/v3.4/mockups/widget-calendar-expanded.jpg)
 
 ### Apps
 #### Activity Monitor (task manager)
 CPU, memory, disk, network and GPU by process.
 
-![Activity Monitor](docs/v3.4/mockups/app-activity-monitor.png)
+![Activity Monitor](docs/v3.4/mockups/app-activity-monitor.jpg)
 
 #### Calendar
 Day, week, month and year views.
 
-![Calendar app](docs/v3.4/mockups/app-calendar.png)
+![Calendar app](docs/v3.4/mockups/app-calendar.jpg)
 
 #### Notes and Reminders
 Notes with formatting, folders and sharing (note text blurred here); Reminders with lists and dates.
 
-<img src="docs/v3.4/mockups/app-notes.png" width="49%" alt="Notes"> <img src="docs/v3.4/mockups/app-reminders.png" width="49%" alt="Reminders">
+<img src="docs/v3.4/mockups/app-notes.jpg" width="49%" alt="Notes"> <img src="docs/v3.4/mockups/app-reminders.jpg" width="49%" alt="Reminders">
 
 #### Calculator, Quick Look and PC Manager
-<img src="docs/v3.4/mockups/app-calculator.png" width="30%" alt="Calculator">
+<img src="docs/v3.4/mockups/app-calculator.jpg" width="30%" alt="Calculator">
 
-![Quick Look](docs/v3.4/mockups/app-quick-look.png)
+![Quick Look](docs/v3.4/mockups/app-quick-look.jpg)
 
-![PC Manager](docs/v3.4/mockups/app-pc-manager.png)
+![PC Manager](docs/v3.4/mockups/app-pc-manager.jpg)
 
 #### Everything included
 Activity Monitor, Quick Look, Notes, Calculator, Reminders, Calendar, PC Manager, Control Center editor, Settings, Launchpad, Stage Manager, StandBy screensaver, dictation, emoji, avatar and GIF picker, screenshots and screen recording, phone notifications, AI app shortcuts (opens an installed assistant or its web page), File Share (any browser on the same Wi-Fi), LocalSend, and image and PDF tools (Reduce File Size, Convert File).
@@ -161,32 +153,32 @@ Select an area, window or preset size; the picture appears as a floating thumbna
 
 ![Selecting and capturing an area](docs/v3.4/mockups/clip-screenshot.gif)
 
-![Selection tool](docs/v3.4/mockups/screenshot-select.png)
+![Selection tool](docs/v3.4/mockups/screenshot-select.jpg)
 
-![Screenshot pop-up](docs/v3.4/mockups/screenshot-popup.png)
+![Screenshot pop-up](docs/v3.4/mockups/screenshot-popup.jpg)
 
-![Recording toolbar](docs/v3.4/mockups/record-toolbar.png)
+![Recording toolbar](docs/v3.4/mockups/record-toolbar.jpg)
 
 ### Dictation and emoji
 Voice typing recognised on your PC (Settings > Dictation), and an emoji picker with GIFs and emoji suggestions.
 
-![Dictation bubble](docs/v3.4/mockups/dictation.png)
+![Dictation bubble](docs/v3.4/mockups/dictation.jpg)
 
-<img src="docs/v3.4/mockups/emoji.png" width="360" alt="Emoji picker">
+<img src="docs/v3.4/mockups/emoji.jpg" width="360" alt="Emoji picker">
 
 ### Wallpaper
 Time-of-day sets, aerial videos, real photo categories and an online gallery. Downloads happen only when you ask.
 
-![Wallpaper settings with Featured photos](docs/v3.4/mockups/settings-wallpaper-featured.png)
+![Wallpaper settings with Featured photos](docs/v3.4/mockups/settings-wallpaper-featured.jpg)
 
 ### StandBy screensaver
 Two widgets side by side, full-screen clock faces, calendar, now playing, weather and photos.
 
-![StandBy: music and calendar](docs/v3.4/mockups/standby-music-calendar.png)
+![StandBy: music and calendar](docs/v3.4/mockups/standby-music-calendar.jpg)
 
-![StandBy: date and calendar](docs/v3.4/mockups/standby-clock-calendar.png)
+![StandBy: date and calendar](docs/v3.4/mockups/standby-clock-calendar.jpg)
 
-![StandBy: now playing](docs/v3.4/mockups/standby-now-playing.png)
+![StandBy: now playing](docs/v3.4/mockups/standby-now-playing.jpg)
 
 ## Settings
 The sidebar has these pages. Open a group to see them.
@@ -198,27 +190,27 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 **General**
 
-<img src="docs/v3.4/mockups/settings-general.png" width="560" alt="General settings">
+<img src="docs/v3.4/mockups/settings-general.jpg" width="560" alt="General settings">
 
 **Appearance**
 
-<img src="docs/v3.4/mockups/settings-appearance.png" width="560" alt="Appearance settings">
+<img src="docs/v3.4/mockups/settings-appearance.jpg" width="560" alt="Appearance settings">
 
 **Icons**
 
-<img src="docs/v3.4/mockups/settings-icons.png" width="560" alt="Icons settings">
+<img src="docs/v3.4/mockups/settings-icons.jpg" width="560" alt="Icons settings">
 
 **Profile**
 
-<img src="docs/v3.4/mockups/settings-profile.png" width="560" alt="Profile settings">
+<img src="docs/v3.4/mockups/settings-profile.jpg" width="560" alt="Profile settings">
 
 **Advanced**
 
-<img src="docs/v3.4/mockups/settings-advanced.png" width="560" alt="Advanced settings">
+<img src="docs/v3.4/mockups/settings-advanced.jpg" width="560" alt="Advanced settings">
 
 **About MacDock**
 
-<img src="docs/v3.4/mockups/settings-about.png" width="560" alt="About MacDock settings">
+<img src="docs/v3.4/mockups/settings-about.jpg" width="560" alt="About MacDock settings">
 
 </details>
 
@@ -227,39 +219,39 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 **Dock**
 
-<img src="docs/v3.4/mockups/settings-dock.png" width="560" alt="Dock settings">
+<img src="docs/v3.4/mockups/settings-dock.jpg" width="560" alt="Dock settings">
 
 **Windows & Previews**
 
-<img src="docs/v3.4/mockups/settings-windows.png" width="560" alt="Windows & Previews settings">
+<img src="docs/v3.4/mockups/settings-windows.jpg" width="560" alt="Windows & Previews settings">
 
 **MacDock Apps**
 
-<img src="docs/v3.4/mockups/settings-windows-apps.png" width="560" alt="MacDock Apps settings">
+<img src="docs/v3.4/mockups/settings-windows-apps.jpg" width="560" alt="MacDock Apps settings">
 
 **Stage Manager**
 
-<img src="docs/v3.4/mockups/settings-windows-stage.png" width="560" alt="Stage Manager settings">
+<img src="docs/v3.4/mockups/settings-windows-stage.jpg" width="560" alt="Stage Manager settings">
 
 **Minimizing**
 
-<img src="docs/v3.4/mockups/settings-windows-minimize.png" width="560" alt="Minimizing settings">
+<img src="docs/v3.4/mockups/settings-windows-minimize.jpg" width="560" alt="Minimizing settings">
 
 **Window Previews**
 
-<img src="docs/v3.4/mockups/settings-windows-previews.png" width="560" alt="Window Previews settings">
+<img src="docs/v3.4/mockups/settings-windows-previews.jpg" width="560" alt="Window Previews settings">
 
 **Launchpad**
 
-<img src="docs/v3.4/mockups/settings-launchpad.png" width="560" alt="Launchpad settings">
+<img src="docs/v3.4/mockups/settings-launchpad.jpg" width="560" alt="Launchpad settings">
 
 **Widgets**
 
-<img src="docs/v3.4/mockups/settings-widgets.png" width="560" alt="Widgets settings">
+<img src="docs/v3.4/mockups/settings-widgets.jpg" width="560" alt="Widgets settings">
 
 **Choose Widgets**
 
-<img src="docs/v3.4/mockups/settings-widgets-gallery.png" width="560" alt="Choose Widgets settings">
+<img src="docs/v3.4/mockups/settings-widgets-gallery.jpg" width="560" alt="Choose Widgets settings">
 
 </details>
 
@@ -268,19 +260,19 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 **Wallpaper**
 
-<img src="docs/v3.4/mockups/settings-wallpaper.png" width="560" alt="Wallpaper settings">
+<img src="docs/v3.4/mockups/settings-wallpaper.jpg" width="560" alt="Wallpaper settings">
 
 **Online Gallery**
 
-<img src="docs/v3.4/mockups/settings-wallpaper-online.png" width="560" alt="Online Gallery settings">
+<img src="docs/v3.4/mockups/settings-wallpaper-online.jpg" width="560" alt="Online Gallery settings">
 
 **Screensaver**
 
-<img src="docs/v3.4/mockups/settings-screensaver.png" width="560" alt="Screensaver settings">
+<img src="docs/v3.4/mockups/settings-screensaver.jpg" width="560" alt="Screensaver settings">
 
 **StandBy**
 
-<img src="docs/v3.4/mockups/settings-screensaver-standby.png" width="560" alt="StandBy settings">
+<img src="docs/v3.4/mockups/settings-screensaver-standby.jpg" width="560" alt="StandBy settings">
 
 </details>
 
@@ -289,31 +281,31 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 **Menu Bar**
 
-<img src="docs/v3.4/mockups/settings-menubar.png" width="560" alt="Menu Bar settings">
+<img src="docs/v3.4/mockups/settings-menubar.jpg" width="560" alt="Menu Bar settings">
 
 **Controls**
 
-<img src="docs/v3.4/mockups/settings-menubar-controls.png" width="560" alt="Controls settings">
+<img src="docs/v3.4/mockups/settings-menubar-controls.jpg" width="560" alt="Controls settings">
 
 **Control Center**
 
-<img src="docs/v3.4/mockups/settings-controlcenter.png" width="560" alt="Control Center settings">
+<img src="docs/v3.4/mockups/settings-controlcenter.jpg" width="560" alt="Control Center settings">
 
 **Dynamic Island**
 
-<img src="docs/v3.4/mockups/settings-island.png" width="560" alt="Dynamic Island settings">
+<img src="docs/v3.4/mockups/settings-island.jpg" width="560" alt="Dynamic Island settings">
 
 **Now Playing**
 
-<img src="docs/v3.4/mockups/settings-island-nowplaying.png" width="560" alt="Now Playing settings">
+<img src="docs/v3.4/mockups/settings-island-nowplaying.jpg" width="560" alt="Now Playing settings">
 
 **Siri**
 
-<img src="docs/v3.4/mockups/settings-island-siri.png" width="560" alt="Siri settings">
+<img src="docs/v3.4/mockups/settings-island-siri.jpg" width="560" alt="Siri settings">
 
 **Phone notifications**
 
-<img src="docs/v3.4/mockups/settings-phone.png" width="560" alt="Phone notifications settings">
+<img src="docs/v3.4/mockups/settings-phone.jpg" width="560" alt="Phone notifications settings">
 
 </details>
 
@@ -322,23 +314,23 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 **Screenshots & Recording**
 
-<img src="docs/v3.4/mockups/settings-capture.png" width="560" alt="Screenshots & Recording settings">
+<img src="docs/v3.4/mockups/settings-capture.jpg" width="560" alt="Screenshots & Recording settings">
 
 **Screen Recording**
 
-<img src="docs/v3.4/mockups/settings-capture-recording.png" width="560" alt="Screen Recording settings">
+<img src="docs/v3.4/mockups/settings-capture-recording.jpg" width="560" alt="Screen Recording settings">
 
 **Dictation**
 
-<img src="docs/v3.4/mockups/settings-dictation.png" width="560" alt="Dictation settings">
+<img src="docs/v3.4/mockups/settings-dictation.jpg" width="560" alt="Dictation settings">
 
 **Shortcuts & Gestures**
 
-<img src="docs/v3.4/mockups/settings-shortcuts.png" width="560" alt="Shortcuts & Gestures settings">
+<img src="docs/v3.4/mockups/settings-shortcuts.jpg" width="560" alt="Shortcuts & Gestures settings">
 
 **Touchpad Gestures**
 
-<img src="docs/v3.4/mockups/settings-touchpad.png" width="560" alt="Touchpad Gestures settings">
+<img src="docs/v3.4/mockups/settings-touchpad.jpg" width="560" alt="Touchpad Gestures settings">
 
 </details>
 
@@ -347,67 +339,67 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 **Network & Bluetooth**
 
-<img src="docs/v3.4/mockups/settings-sys-network.png" width="560" alt="Network & Bluetooth settings">
+<img src="docs/v3.4/mockups/settings-sys-network.jpg" width="560" alt="Network & Bluetooth settings">
 
 **Devices**
 
-<img src="docs/v3.4/mockups/settings-sys-devices.png" width="560" alt="Devices settings">
+<img src="docs/v3.4/mockups/settings-sys-devices.jpg" width="560" alt="Devices settings">
 
 **Notifications & Focus**
 
-<img src="docs/v3.4/mockups/settings-sys-notif.png" width="560" alt="Notifications & Focus settings">
+<img src="docs/v3.4/mockups/settings-sys-notif.jpg" width="560" alt="Notifications & Focus settings">
 
 **Display & Sound**
 
-<img src="docs/v3.4/mockups/settings-sys-display.png" width="560" alt="Display & Sound settings">
+<img src="docs/v3.4/mockups/settings-sys-display.jpg" width="560" alt="Display & Sound settings">
 
 **Personalization**
 
-<img src="docs/v3.4/mockups/settings-sys-personal.png" width="560" alt="Personalization settings">
+<img src="docs/v3.4/mockups/settings-sys-personal.jpg" width="560" alt="Personalization settings">
 
 **Accessibility**
 
-<img src="docs/v3.4/mockups/settings-sys-access.png" width="560" alt="Accessibility settings">
+<img src="docs/v3.4/mockups/settings-sys-access.jpg" width="560" alt="Accessibility settings">
 
 **Privacy & Security**
 
-<img src="docs/v3.4/mockups/settings-sys-privacy.png" width="560" alt="Privacy & Security settings">
+<img src="docs/v3.4/mockups/settings-sys-privacy.jpg" width="560" alt="Privacy & Security settings">
 
 **Power & Battery**
 
-<img src="docs/v3.4/mockups/settings-sys-power.png" width="560" alt="Power & Battery settings">
+<img src="docs/v3.4/mockups/settings-sys-power.jpg" width="560" alt="Power & Battery settings">
 
 **Storage & System**
 
-<img src="docs/v3.4/mockups/settings-sys-system.png" width="560" alt="Storage & System settings">
+<img src="docs/v3.4/mockups/settings-sys-system.jpg" width="560" alt="Storage & System settings">
 
 **Keyboard, Mouse & Touchpad**
 
-<img src="docs/v3.4/mockups/settings-sys-input.png" width="560" alt="Keyboard, Mouse & Touchpad settings">
+<img src="docs/v3.4/mockups/settings-sys-input.jpg" width="560" alt="Keyboard, Mouse & Touchpad settings">
 
 **Apps**
 
-<img src="docs/v3.4/mockups/settings-sys-apps.png" width="560" alt="Apps settings">
+<img src="docs/v3.4/mockups/settings-sys-apps.jpg" width="560" alt="Apps settings">
 
 **Accounts**
 
-<img src="docs/v3.4/mockups/settings-sys-accounts.png" width="560" alt="Accounts settings">
+<img src="docs/v3.4/mockups/settings-sys-accounts.jpg" width="560" alt="Accounts settings">
 
 **Time & Language**
 
-<img src="docs/v3.4/mockups/settings-sys-time.png" width="560" alt="Time & Language settings">
+<img src="docs/v3.4/mockups/settings-sys-time.jpg" width="560" alt="Time & Language settings">
 
 **Windows Update**
 
-<img src="docs/v3.4/mockups/settings-sys-update.png" width="560" alt="Windows Update settings">
+<img src="docs/v3.4/mockups/settings-sys-update.jpg" width="560" alt="Windows Update settings">
 
 **File Explorer**
 
-<img src="docs/v3.4/mockups/settings-sys-files.png" width="560" alt="File Explorer settings">
+<img src="docs/v3.4/mockups/settings-sys-files.jpg" width="560" alt="File Explorer settings">
 
 **About This PC**
 
-<img src="docs/v3.4/mockups/settings-sys-about.png" width="560" alt="About This PC settings">
+<img src="docs/v3.4/mockups/settings-sys-about.jpg" width="560" alt="About This PC settings">
 
 </details>
 
