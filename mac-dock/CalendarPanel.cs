@@ -98,7 +98,7 @@ namespace MacDock
             s = Typography.Safe(s);
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = align, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(s, Typography.FontFor(f, s), b, r, sf);
+                g.DrawStringAA(s, Typography.FontFor(f, s), b, r, sf);
         }
 
         void DrawMonth(Graphics g, PanelRow r, Color text, Color muted)

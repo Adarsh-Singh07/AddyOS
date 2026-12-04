@@ -17,6 +17,8 @@ namespace MacDock
                 case "warm":
                 case "airplane": return Color.FromArgb(255, 149, 0);  // orange
                 case "saver": return Color.FromArgb(242, 184, 0);     // Low Power: yellow
+                case "leaf": return Color.FromArgb(48, 209, 88);     // conservation: green
+                case "bolt": return Color.FromArgb(255, 149, 0);     // rapid charge: orange
                 case "rec": return Color.FromArgb(255, 59, 48);       // recording: red
                 case "localsend":
                 case "wifi":
@@ -249,6 +251,13 @@ namespace MacDock
                     g.FillEllipse(b, -1.3f, -0.1f, 2.6f, 2.6f);
                     using (GraphicsPath top = Round(-2.8f, -5.4f, 5.6f, 2.6f, 1f)) g.FillPath(b, top);
                     break;
+                case "dictation": // mic.fill
+                    p.Width = 1.8f;
+                    using (GraphicsPath mic = Round(-3.7f, -10.4f, 7.4f, 13.6f, 3.7f)) g.FillPath(b, mic);
+                    g.DrawArc(p, -6.9f, -7.4f, 13.8f, 13.6f, 0, 180);
+                    g.DrawLine(p, 0, 6.4f, 0, 9.8f);
+                    g.DrawLine(p, -3.8f, 9.8f, 3.8f, 9.8f);
+                    break;
                 case "rec": // record.circle
                     p.Width = 1.8f;
                     g.DrawEllipse(p, -9.6f, -9.6f, 19.2f, 19.2f);
@@ -415,6 +424,19 @@ namespace MacDock
                         g.DrawPath(p, sh);
                     }
                     using (GraphicsPath body = Round(-7.4f, -1.4f, 14.8f, 11.4f, 2.8f)) g.FillPath(b, body);
+                    break;
+                case "leaf": // leaf: outline and midrib in one stroke
+                    using (var leaf = new GraphicsPath())
+                    {
+                        leaf.AddLine(-8.4f, 8.4f, -5.2f, 5.2f);
+                        leaf.AddBezier(-5.2f, 5.2f, -9.6f, -2.8f, -1.6f, -7.6f, 8.2f, -8.2f);
+                        leaf.AddBezier(8.2f, -8.2f, 8.4f, 2f, 3f, 9.6f, -5.2f, 5.2f);
+                        leaf.AddLine(-5.2f, 5.2f, 1.8f, -1.8f);
+                        g.DrawPath(p, leaf);
+                    }
+                    break;
+                case "bolt": // bolt
+                    g.DrawPolygon(p, Pts(2.2f, -10f, -6.4f, 1.8f, -0.8f, 1.8f, -2.2f, 10f, 6.4f, -1.8f, 0.8f, -1.8f));
                     break;
                 case "saver": // battery.50
                     p.Width = 1.5f;

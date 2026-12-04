@@ -29,10 +29,15 @@ namespace MacDock
         public override void DrawTile(Graphics g, int s)
         {
             Plate(g, s, Color.FromArgb(70, 70, 82), Color.FromArgb(28, 28, 34));
+        }
+
+        // The small app tiles carry the App icon style themselves, so they go on after the plate has it.
+        public override void DrawOver(Graphics g, int s)
+        {
             List<AiEntry> l = AiApps.List();
             float d = s * 0.34f, gap = s * 0.06f, x0 = (s - 2 * d - gap) / 2f;
             for (int i = 0; i < Math.Min(4, l.Count); i++)
-                AiApps.Tile(g, l[i], new RectangleF(x0 + (i % 2) * (d + gap), x0 + (i / 2) * (d + gap), d, d));
+                AiApps.StyledTile(g, l[i], new RectangleF(x0 + (i % 2) * (d + gap), x0 + (i / 2) * (d + gap), d, d));
         }
     }
 
@@ -56,7 +61,8 @@ namespace MacDock
             list.Add(MenuEntry.Item("Ask " + e.Name + "...", null, () => AiPanel.Toggle(e.Id, at)));
         }
 
-        public override void DrawTile(Graphics g, int s) { AiApps.Tile(g, e, new RectangleF(2, 2, s - 4, s - 4)); }
+        public override bool KeepLook { get { return true; } } // StyledTile already applies the App icon style
+        public override void DrawTile(Graphics g, int s) { AiApps.StyledTile(g, e, new RectangleF(2, 2, s - 4, s - 4)); }
     }
 
     // The panel above the dock. Unlike the other widget panels it takes the keyboard, for the ask box.
@@ -149,12 +155,28 @@ namespace MacDock
             t = Typography.Safe(t);
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat { Alignment = h, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(t, Typography.FontFor(f, t), b, r, sf);
+                g.DrawStringAA(t, Typography.FontFor(f, t), b, r, sf);
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        PressFx fx;
+        PressFx Fx
         {
-            Graphics g = e.Graphics;
+            get
+            {
+                if (fx == null)
+                {
+                    fx = new PressFx(this, p => { foreach (var h in hits) if (h.Key.Contains(p)) return h.Key; return null; }, Invalidate) { AlwaysHand = true };
+                    Disposed += (s, e) => fx.Dispose();
+                }
+                return fx;
+            }
+        }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) Fx.Down(e.Location); }
+
+        protected override void OnPaint(PaintEventArgs e) { Fx.Paint(e, ClientSize, Draw); }
+
+        void Draw(Graphics g)
+        {
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             g.Clear(Back);
             using (var p = Layered.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 18 * sc))
@@ -175,7 +197,7 @@ namespace MacDock
                 if (on || over)
                     using (var p = Layered.RoundedRect(RectangleF.Inflate(cell, -3 * sc, -1 * sc), 14 * sc))
                     using (var b = new SolidBrush(Color.FromArgb(on ? 42 : 22, 255, 255, 255))) g.FillPath(b, p);
-                AiApps.Tile(g, l[i], new RectangleF(cell.X + (cw - d) / 2, cell.Y + 6 * sc, d, d));
+                AiApps.StyledTile(g, l[i], new RectangleF(cell.X + (cw - d) / 2, cell.Y + 6 * sc, d, d));
                 Say(g, l[i].Name, small, Color.White, new RectangleF(cell.X + 2, cell.Y + 52 * sc, cw - 4, 18 * sc), StringAlignment.Center);
                 hits.Add(new KeyValuePair<RectangleF, AiEntry>(cell, l[i]));
             }
@@ -186,16 +208,18 @@ namespace MacDock
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            Fx.Move(e.Location);
             AiEntry at = At(e.Location);
             if (at != hover) { hover = at; Cursor = at != null ? Cursors.Hand : Cursors.Default; Invalidate(); }
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = null; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Fx.Leave(); hover = null; Invalidate(); }
 
         // A tile opens its assistant; with something typed, it asks that assistant.
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            Fx.Up();
             AiEntry at = At(e.Location);
             if (at != null && e.Button == MouseButtons.Left) Go(at, box.Text);
             else if (at != null && e.Button == MouseButtons.Right) { chosen = at; Cue(); Invalidate(); box.Focus(); } // right-click: choose who Enter asks

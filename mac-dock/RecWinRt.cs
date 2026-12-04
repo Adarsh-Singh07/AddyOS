@@ -21,6 +21,7 @@ namespace MacDock
             if (op.Status != AsyncStatus.Completed) throw new InvalidOperationException(op.ErrorCode == null ? "Cancelled" : op.ErrorCode.Message);
         }
 
+        public static void Wait(IAsyncAction op, int ms = 30000) { Finish(op, ms); }
         public static T Wait<T>(IAsyncOperation<T> op, int ms = 30000) { Finish(op, ms); return op.GetResults(); }
         public static T Wait<T, P>(IAsyncOperationWithProgress<T, P> op, int ms = 30000) { Finish(op, ms); return op.GetResults(); }
 

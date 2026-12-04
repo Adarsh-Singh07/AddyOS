@@ -24,6 +24,48 @@ namespace MacDock
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
         }
 
+        // A scroll frame goes straight to the window: WM_PAINT's second buffer cost more than the copy itself and
+        // made long pages miss refreshes. One opaque blit, so nothing can flicker.
+        public void Scrolled()
+        {
+            if (Under == null || Over != null || !IsHandleCreated || !Visible) { Invalidate(); Update(); return; }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            using (var g = CreateGraphics()) Blit(g);
+            SettingsForm.SnapPaintCost(sw.Elapsed.TotalMilliseconds);
+        }
+
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        static readonly object gdi = new object(); // the GDI copies are also read by the scroll thread
+
+        // A scroll frame from the vsync thread: only the GDI copy and the window's DC are touched. False without a copy.
+        public bool Present(IntPtr window, int width, int height, int off)
+        {
+            lock (gdi)
+            {
+                if (under.Handle == IntPtr.Zero) return false;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Off = off;
+                IntPtr dc = GetDC(window);
+                if (dc == IntPtr.Zero) return false;
+                int top = Math.Max(0, -off), bottom = Math.Min(height, under.H - off), w = Math.Min(width, under.W);
+                IntPtr brush = CreateSolidBrush(under.Back);
+                if (top > 0) { var r = new RECT { R = width, B = Math.Min(height, top) }; FillRect(dc, ref r, brush); }
+                if (bottom < height) { var r = new RECT { T = Math.Max(0, bottom), R = width, B = height }; FillRect(dc, ref r, brush); }
+                if (w < width) { var r = new RECT { L = w, R = width, B = height }; FillRect(dc, ref r, brush); }
+                IntPtr mem = CreateCompatibleDC(dc), old = SelectObject(mem, under.Handle);
+                if (bottom > top) BitBlt(dc, 0, top, w, bottom - top, mem, 0, off + top, 0x00CC0020);
+                SelectObject(mem, old); DeleteDC(mem); DeleteObject(brush); ReleaseDC(window, dc);
+                SettingsForm.SnapPaintCost(sw.Elapsed.TotalMilliseconds);
+                return true;
+            }
+        }
+
+        public void Ready() { Load(under, Under); }
+
+        // Turns the page picture into its GDI copy ahead of the first scroll frame.
+        public void Warm(Bitmap page) { Under = page; Load(under, page); }
+
         public void Clear() { Under = Over = null; Free(under); Free(over); }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -46,31 +88,35 @@ namespace MacDock
         [DllImport("gdi32.dll")] static extern IntPtr CreateSolidBrush(int color);
         [DllImport("user32.dll")] static extern int FillRect(IntPtr dc, ref RECT r, IntPtr brush);
         [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
-        sealed class Bits { public Bitmap Of; public IntPtr Handle; }
+        sealed class Bits { public Bitmap Of; public IntPtr Handle; public int W, H, Back; }
         readonly Bits under = new Bits(), over = new Bits();
 
         static void Load(Bits b, Bitmap picture)
         {
-            if (b.Of == picture) return;
-            Free(b);
-            if (picture != null) { b.Handle = picture.GetHbitmap(SetUi.Content); b.Of = picture; }
+            lock (gdi)
+            {
+                if (b.Of == picture) return;
+                Free(b);
+                if (picture != null) { b.Handle = picture.GetHbitmap(SetUi.Content); b.Of = picture; b.W = picture.Width; b.H = picture.Height; b.Back = ColorTranslator.ToWin32(SetUi.Content); }
+            }
         }
 
-        static void Free(Bits b) { if (b.Handle != IntPtr.Zero) DeleteObject(b.Handle); b.Handle = IntPtr.Zero; b.Of = null; }
+        static void Free(Bits b) { lock (gdi) { if (b.Handle != IntPtr.Zero) DeleteObject(b.Handle); b.Handle = IntPtr.Zero; b.Of = null; } }
 
         void Blit(Graphics g)
         {
             Load(under, Under); Load(over, Over);
             // Parts of the view the page doesn't reach.
-            int bottom = Under.Height - Off;
-            if (bottom < Height || Under.Width < Width)
+            int bottom = Under.Height - Off, top = Math.Max(0, -Off); // top: rubber band above the page
+            if (top > 0 || bottom < Height || Under.Width < Width)
                 using (var back = new SolidBrush(SetUi.Content))
                 {
+                    if (top > 0) g.FillRectangle(back, 0, 0, Width, Math.Min(Height, top));
                     if (bottom < Height) g.FillRectangle(back, 0, Math.Max(0, bottom), Width, Height - Math.Max(0, bottom));
                     if (Under.Width < Width) g.FillRectangle(back, Under.Width, 0, Width - Under.Width, Math.Max(0, bottom));
                 }
             IntPtr dc = g.GetHdc(), mem = CreateCompatibleDC(dc), old = SelectObject(mem, under.Handle);
-            if (Over == null) BitBlt(dc, 0, 0, Math.Min(Width, Under.Width), Math.Max(0, Math.Min(Height, bottom)), mem, 0, Off, 0x00CC0020);
+            if (Over == null) BitBlt(dc, 0, top, Math.Min(Width, Under.Width), Math.Max(0, Math.Min(Height, bottom) - top), mem, 0, Off + top, 0x00CC0020);
             else
             {
                 // The old page may be part transparent and shifted: start from the plain background.
@@ -90,6 +136,43 @@ namespace MacDock
         }
 
         protected override void Dispose(bool disposing) { Free(under); Free(over); base.Dispose(disposing); }
+    }
+
+    // The old page, laid over the window while the new one is already live beneath it, fading away. It is a layered
+    // window of its own: Windows blends it, so no frame of the new page ever has to be drawn into a picture.
+    sealed class SetCover : Form
+    {
+        readonly Bitmap picture;
+        Surface surface;
+        int shownX = int.MinValue;
+
+        public SetCover(Bitmap picture, Rectangle screen)
+        {
+            this.picture = picture;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = screen;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x08000000 | 0x20; return cp; } // layered, tool window, no activate, click-through
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); surface = new Surface(Width, Height); Show(0, 255); }
+
+        // dx: how far the old page has moved sideways; alpha: how much of it is still seen.
+        public void Show(int dx, byte alpha)
+        {
+            if (surface == null || !IsHandleCreated) return;
+            if (dx != shownX) { shownX = dx; using (Graphics g = surface.Begin()) g.DrawImageUnscaled(picture, dx, 0); }
+            surface.Present(Handle, Left, Top, alpha);
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing && surface != null) { surface.Dispose(); surface = null; } base.Dispose(disposing); }
     }
 
     sealed partial class SettingsForm
@@ -137,8 +220,11 @@ namespace MacDock
                 presnapTimer.Tick += (s, e) =>
                 {
                     if (unchecked(Environment.TickCount - changedAt) < 200) return; // still changing
+                    if (side != null && side.Moving) return; // drawing the page takes 150-250 ms: after the sidebar rests
                     presnapTimer.Stop();
-                    if (!IsDisposed && Visible && snap == null && fadeCover == null && (vsync == null || !vsync.Active)) PageSnapshot();
+                    if (IsDisposed || !Visible || snap != null || fadeCover != null || (vsync != null && vsync.Active)) return;
+                    Bitmap ready = PageSnapshot();
+                    if (ready != null && snapView != null && !snapView.Visible) snapView.Warm(ready);
                 };
                 Disposed += (s, e) => { presnapTimer.Dispose(); DropPageBitmap(); };
             }

@@ -51,7 +51,43 @@ namespace MacDock
         static readonly string[] Emoji = { "😀", "😎", "🐶", "🐱", "🦊", "🐼", "🚀", "🌸", "⚽", "🎧", "🍕", "🎮" };
 
         public static string[] FaceIds() { return Enumerable.Range(0, 12).Select(i => "m" + i).ToArray(); }
+        // Tapback's background colours, for memojis made in MemojiMaker.
+        public static readonly Color[] MemojiColors = new[] { 0xF794E9, 0xFF93B6, 0xF5A67E, 0xF9C584, 0xA5ED9A, 0x6CF2A2, 0x5FECEE, 0x87C6ED, 0xAAC7DE,
+            0xB3E0E0, 0xC8B7FA, 0xC7B8D2, 0xC7C0B7, 0x969CA8, 0xC1D2BD, 0xDCACA8, 0xDFC39E, 0x5B5B5B }.Select(v => Rgb(v)).ToArray();
+
+        // "k<n>" (from the grid; colour -1) or "k<n>c<colour>[f]" (from the maker).
+        public static bool ParseMemoji(string id, out int n, out int colour, out bool flip)
+        {
+            n = 0; colour = -1; flip = false;
+            var m = System.Text.RegularExpressions.Regex.Match(id ?? "", @"^k(\d{1,2})(?:c(\d{1,2})(f)?)?$");
+            if (!m.Success) return false;
+            n = int.Parse(m.Groups[1].Value);
+            if (m.Groups[2].Success) colour = int.Parse(m.Groups[2].Value);
+            flip = m.Groups[3].Success;
+            return n >= 1 && n <= Memojis && colour < 18;
+        }
+        // "u<hex code points joined by ->_<colour>[f]": any bundled colour emoji, from MemojiMaker's "Create Emoji".
+        public static string EmojiId(string text, int colour, bool flip)
+        {
+            var codes = new List<string>();
+            for (int i = 0; i < text.Length; i += char.IsSurrogatePair(text, i) ? 2 : 1) codes.Add(char.ConvertToUtf32(text, i).ToString("x"));
+            return "u" + string.Join("-", codes.ToArray()) + "_" + colour + (flip ? "f" : "");
+        }
+
+        public static bool ParseEmoji(string id, out string text, out int colour, out bool flip)
+        {
+            text = null; colour = 0; flip = false;
+            var m = System.Text.RegularExpressions.Regex.Match(id ?? "", @"^u([0-9a-f]{1,6}(?:-[0-9a-f]{1,6}){0,15})_(\d{1,2})(f)?$");
+            if (!m.Success) return false;
+            try { text = string.Concat(m.Groups[1].Value.Split('-').Select(h => char.ConvertFromUtf32(Convert.ToInt32(h, 16))).ToArray()); }
+            catch (ArgumentOutOfRangeException) { return false; }
+            colour = int.Parse(m.Groups[2].Value);
+            flip = m.Groups[3].Success;
+            return colour < 18;
+        }
         public static string[] EmojiIds() { return Enumerable.Range(0, Emoji.Length).Select(i => "e" + i).ToArray(); }
+        const int Memojis = 58; // k1..k58: Tapback Memojis (MIT), packed in memoji\memoji.zip
+        public static string[] MemojiIds() { return Enumerable.Range(1, Memojis).Select(i => "k" + i).ToArray(); }
         public static string[] SymbolIds() { return Enumerable.Range(1, AvatarArt.Symbols).Select(i => i.ToString()).ToArray(); }
         public static string[] MonogramIds() { return Enumerable.Range(0, 12).Select(i => i == 0 ? "0" : "g" + i).ToArray(); }
         public static string[] IllustrationIds() { return Enumerable.Range(0, AvatarArt.Illustrations).Select(i => "i" + i).ToArray(); }
@@ -69,6 +105,10 @@ namespace MacDock
             string v = (SetCfg.Get("avatar") ?? "").Trim().ToLowerInvariant();
             if (v == "photo" && File.Exists(PhotoFile)) return v;
             int n;
+            int colour; bool flipped;
+            if (ParseMemoji(v, out n, out colour, out flipped)) return v;
+            string text;
+            if (ParseEmoji(v, out text, out colour, out flipped)) return v;
             if (v.Length > 1 && "megi".IndexOf(v[0]) >= 0 && int.TryParse(v.Substring(1), out n) && n >= 0 && n < 12) return v;
             if (int.TryParse(v, out n) && n >= 0 && n <= AvatarArt.Symbols) return v;
             return "system";
@@ -99,13 +139,88 @@ namespace MacDock
                 foreach (string k in cache.Keys.Where(k => k.StartsWith(id + "@")).ToList()) { cache[k].Dispose(); cache.Remove(k); }
         }
 
+        static int Pixels(Graphics g, float width)
+        {
+            float scale = Math.Max(g.DpiX / 96f, g.Transform.Elements[0]);
+            return Math.Max(8, (int)Math.Ceiling(width * Math.Max(1f, scale)));
+        }
+
+        // Everyone waiting for a decode: a rebuilt page asks again while the old page's request is still queued.
+        static readonly Dictionary<string, List<Action>> pending = new Dictionary<string, List<Action>>();
+
+        // For the picker grid: a memoji not decoded yet shows a placeholder and is decoded off the UI thread.
+        public static void DrawLazy(Graphics g, RectangleF r, string id, Action ready)
+        {
+            if (id[0] != 'k') { Draw(g, r, id); return; }
+            int px = Pixels(g, r.Width);
+            string key = id + "@" + px;
+            bool have;
+            lock (cache) have = cache.ContainsKey(key);
+            if (have) { Draw(g, r, id); return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var br = new SolidBrush(Color.FromArgb(40, 128, 128, 128))) g.FillEllipse(br, r);
+            lock (pending)
+            {
+                List<Action> waiting;
+                if (pending.TryGetValue(key, out waiting)) { if (!waiting.Contains(ready)) waiting.Add(ready); return; }
+                pending[key] = new List<Action> { ready };
+            }
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    Bitmap b = Render(id, px);
+                    lock (cache) { if (cache.ContainsKey(key)) b.Dispose(); else cache[key] = b; }
+                }
+                catch (Exception ex) { Program.Log(ex); return; } // stays pending: no retry on every repaint
+                List<Action> done;
+                lock (pending) { done = pending[key]; pending.Remove(key); }
+                foreach (Action a in done) a();
+            });
+        }
+
+        // A transparent memoji over a soft colour, read from the packed resource.
+        static void Memoji(Graphics g, string id, int px)
+        {
+            int n, colour; bool flip;
+            if (!ParseMemoji(id, out n, out colour, out flip)) throw new ArgumentException(id);
+            var full = new Rectangle(0, 0, px, px);
+            if (colour < 0) // from the grid: a soft gradient
+            {
+                Color c = Colors[(n * 5) % 12][0];
+                Func<int, int, int> mix = (v, white) => v + (255 - v) * white / 100;
+                using (var br = new LinearGradientBrush(new Rectangle(-1, -1, px + 2, px + 2),
+                    Color.FromArgb(mix(c.R, 78), mix(c.G, 78), mix(c.B, 78)), Color.FromArgb(mix(c.R, 52), mix(c.G, 52), mix(c.B, 52)), 90f))
+                    g.FillRectangle(br, full);
+            }
+            else // from the maker: Tapback's layout, 920/1024 of the circle, 10/1024 lower, optionally mirrored
+            {
+                using (var br = new SolidBrush(MemojiColors[colour])) g.FillRectangle(br, full);
+                if (flip) { g.TranslateTransform(px, 0); g.ScaleTransform(-1, 1); }
+                int side = (int)Math.Round(px * 920 / 1024.0);
+                full = new Rectangle((px - side) / 2, (px - side) / 2 + (int)Math.Round(px * 10 / 1024.0), side, side);
+            }
+            using (var res = typeof(Avatars).Assembly.GetManifestResourceStream("memoji.zip"))
+            using (var zip = new System.IO.Compression.ZipArchive(res, System.IO.Compression.ZipArchiveMode.Read))
+            using (var png = zip.GetEntry(n + ".png").Open())
+            using (var ms = new MemoryStream())
+            {
+                png.CopyTo(ms);
+                using (var img = new Bitmap(ms))
+                using (var a = new ImageAttributes())
+                {
+                    a.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(img, full, 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, a);
+                }
+            }
+        }
+
         // Draws the current picture as a circle filling r.
         public static void Draw(Graphics g, RectangleF r) { Draw(g, r, Current()); }
 
         public static void Draw(Graphics g, RectangleF r, string id)
         {
-            float scale = Math.Max(g.DpiX / 96f, g.Transform.Elements[0]);
-            int px = Math.Max(8, (int)Math.Ceiling(r.Width * Math.Max(1f, scale)));
+            int px = Pixels(g, r.Width);
             var old = g.InterpolationMode;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             if (id == "system")
@@ -164,6 +279,18 @@ namespace MacDock
                 return;
             }
             char kind = id[0];
+            if (kind == 'k') { Memoji(g, id, px); return; }
+            if (kind == 'u')
+            {
+                string text; int colour; bool flip;
+                if (!ParseEmoji(id, out text, out colour, out flip)) throw new ArgumentException(id);
+                using (var br = new SolidBrush(MemojiColors[colour])) g.FillRectangle(br, full);
+                if (flip) { g.TranslateTransform(px, 0); g.ScaleTransform(-1, 1); }
+                Bitmap picture = EmojiFont.Image(text, 136); // the font's own size
+                int side = (int)Math.Round(px * 0.66);
+                if (picture != null) lock (picture) g.DrawImage(picture, new Rectangle((px - side) / 2, (px - side) / 2, side, side));
+                return;
+            }
             int n = int.Parse(char.IsLetter(kind) ? id.Substring(1) : id);
             Color[] c = kind == 'i' ? AvatarArt.Background(n) : Colors[kind == 'm' ? (n * 5 + 3) % 12 : kind == 'e' ? (n * 7 + 6) % 12 : n];
             using (var br = new LinearGradientBrush(new Rectangle(-1, -1, px + 2, px + 2), c[0], c[1], 55f)) g.FillRectangle(br, full);
@@ -343,6 +470,11 @@ namespace MacDock
             if (i >= 0 && e.Button == MouseButtons.Left) Avatars.Select(ids[i]);
         }
 
+        void Repaint()
+        {
+            try { if (IsHandleCreated) BeginInvoke((MethodInvoker)Invalidate); } catch (InvalidOperationException) { } // page closed meanwhile
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -350,7 +482,8 @@ namespace MacDock
             for (int i = 0; i < ids.Length; i++)
             {
                 Rectangle r = Cell(i);
-                Avatars.Draw(g, r, ids[i]);
+                if (!e.ClipRectangle.IntersectsWith(Rectangle.Inflate(r, 6, 6))) continue;
+                Avatars.DrawLazy(g, r, ids[i], Repaint);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 if (ids[i] == sel)
                     using (var p = new Pen(SetUi.Accent, 2.5f)) g.DrawEllipse(p, r.X - 4, r.Y - 4, r.Width + 8, r.Height + 8);
@@ -378,20 +511,20 @@ namespace MacDock
             try
             {
                 string file;
-                using (var d = new OpenFileDialog { Title = "Choose a photo", Filter = "Images (*.jpg;*.jpeg;*.png;*.bmp;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.gif|All files (*.*)|*.*" })
+                using (var d = new MacOpenDialog { Title = "Choose a photo", Filter = "Images (*.jpg;*.jpeg;*.png;*.bmp;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.gif|All files (*.*)|*.*" })
                 {
                     if (d.ShowDialog(owner) != DialogResult.OK) return;
                     file = d.FileName;
                 }
                 Bitmap pic;
                 try { pic = Load(file); }
-                catch (Exception ex) { Program.Log(ex); MessageBox.Show(owner, "That file couldn't be opened as a picture.", "MacDock"); return; }
+                catch (Exception ex) { Program.Log(ex); MacBox.Show(owner, "That file couldn't be opened as a picture.", "MacDock"); return; }
                 using (pic)
                 using (var f = new AvatarCrop(pic))
                 {
                     if (f.ShowDialog(owner) != DialogResult.OK) return;
                     try { using (var square = f.Result()) Avatars.SavePhoto(square); }
-                    catch (Exception ex) { Program.Log(ex); MessageBox.Show(owner, "The photo couldn't be saved.\n" + ex.Message, "MacDock"); }
+                    catch (Exception ex) { Program.Log(ex); MacBox.Show(owner, "The photo couldn't be saved.\n" + ex.Message, "MacDock"); }
                 }
             }
             finally { IsOpen = false; }
@@ -419,7 +552,7 @@ namespace MacDock
         {
             img = pic; cx = pic.Width / 2f; cy = pic.Height / 2f;
             Text = "Crop photo";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MacLook.Sheet(this, false);
             MaximizeBox = MinimizeBox = ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             TopMost = true;
@@ -440,7 +573,7 @@ namespace MacDock
             var b = new Button { Text = text, DialogResult = result, FlatStyle = FlatStyle.Flat, Font = Typography.Body(), ForeColor = primary ? Color.White : SetUi.Text, BackColor = primary ? SetUi.Accent : SetUi.PillFill, UseVisualStyleBackColor = false, Cursor = Cursors.Hand };
             b.SetBounds(x, View + Edge + 52, 100, 32);
             b.FlatAppearance.BorderSize = 0;
-            using (var p = SetUi.Round(new RectangleF(0, 0, 100, 32), 12)) b.Region = new Region(p);
+            MacLook.Pill(b, primary);
             Controls.Add(b);
             return b;
         }

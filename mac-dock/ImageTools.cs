@@ -487,10 +487,10 @@ namespace MacDock
             return made;
         }
 
-        sealed class PdfPage { public byte[] Jpeg; public int Width, Height; public double PtW, PtH; } // PtW 0: sized from the pixels
+        internal sealed class PdfPage { public byte[] Jpeg; public int Width, Height; public double PtW, PtH; } // PtW 0: sized from the pixels
 
         // A minimal PDF 1.4: each page shows one JPEG (DCTDecode). a4: A4 paper turned to match the picture, with a margin.
-        static byte[] Pdf(List<PdfPage> pages, bool a4)
+        internal static byte[] Pdf(List<PdfPage> pages, bool a4)
         {
             var inv = CultureInfo.InvariantCulture;
             var ms = new MemoryStream();

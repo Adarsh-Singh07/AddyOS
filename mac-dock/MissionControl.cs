@@ -150,7 +150,7 @@ namespace MacDock
 
             long tt = System.Diagnostics.Stopwatch.GetTimestamp();
             MissionControl sp = spare; spare = null;
-            if (sp != null && (sp.IsDisposed || Environment.TickCount - sp.spareBorn > 300000 || sp.Bounds != DockForm.DockScreen.Bounds || sp.panelStyle != PanelStyle)) { try { sp.Close(); } catch { } sp = null; }
+            if (sp != null && (sp.IsDisposed || Environment.TickCount - sp.spareBorn > 300000 || sp.Bounds != DockForm.DockScreen.Bounds || sp.styleAtBirth != StyleName)) { try { sp.Close(); } catch { } sp = null; }
             if (sp != null) { current = sp; sp.WakeFromSpare(tt); }
             else current = new MissionControl(Page.Apps);
             PopAnim.Touch(); current.tTrig = tt; current.perf = PanelPerf.Begin("search open"); current.Show(); long q1 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -190,6 +190,14 @@ namespace MacDock
         {
             base.OnActivated(e);
             if (!closing) BeginInvoke(new Action(RaiseChrome)); // activating a topmost window lifts it over the other topmost ones
+        }
+
+        // Opens Spotlight (if it is not open yet) with this already typed.
+        public static void Search(string text)
+        {
+            if (!IsOpen) Toggle(true);
+            if (current == null || current.IsDisposed || current.closing || string.IsNullOrEmpty(text)) return;
+            current.search = text; current.RefreshSearch();
         }
 
         public static void Dismiss()
@@ -660,6 +668,7 @@ namespace MacDock
             {
                 if (page == Page.Apps)
                 {
+                    if (fullStyle) return FullContent;
                     Rectangle pn = PanelRect;
                     int ctop = pn.Top + (panelStyle ? Px(openFolder != null ? 74 : 114) : 74);
                     return new Rectangle(pn.Left + 24, ctop, pn.Width - 48, pn.Bottom - ctop);
@@ -671,15 +680,16 @@ namespace MacDock
         // An open folder fills the page: its editable name takes the search box's place, with a back chip at the left.
         Rectangle FolderNameRect
         {
-            get { Rectangle pn = PanelRect; return new Rectangle(pn.Left + (pn.Width - 380) / 2, pn.Top + (panelStyle ? Px(11) : 18), 380, 38); }
+            get { if (fullStyle) return new Rectangle((Width - Px(380)) / 2, FullSearchRect.Bottom + Px(22), Px(380), Px(46)); Rectangle pn = PanelRect; return new Rectangle(pn.Left + (pn.Width - 380) / 2, pn.Top + (panelStyle ? Px(11) : 18), 380, 38); }
         }
 
         // The floating search pill, the frosted panel under it, and the "..." menu button inside the pill.
-        Rectangle PillRect { get { if (panelStyle) return HeaderRect; int pw = Math.Max(560, (int)(Width * 0.345)), ph = Math.Max(84, (int)(Width * 0.057)); return new Rectangle((Width - pw) / 2, BarClearance + 36, pw, ph); } }
+        Rectangle PillRect { get { if (fullStyle) return FullSearchRect; if (panelStyle) return HeaderRect; int pw = Math.Max(560, (int)(Width * 0.345)), ph = Math.Max(84, (int)(Width * 0.057)); return new Rectangle((Width - pw) / 2, BarClearance + 36, pw, ph); } }
         Rectangle PanelRect
         {
             get
             {
+                if (fullStyle) return new Rectangle(0, 0, Width, Height);
                 if (panelStyle)
                 {
                     int pw = Math.Min(Px(916), Width - 40), ph = Math.Min(Px(627), Height - 40);
@@ -690,8 +700,8 @@ namespace MacDock
                 return new Rectangle((Width - w) / 2, top, w, Math.Max(200, Height - DockClearance + 14 - top));
             }
         }
-        Rectangle ChipRow { get { Rectangle pn = PanelRect; if (panelStyle) return new Rectangle(pn.Left + Px(20), pn.Top + Px(70), pn.Width - Px(40), Px(32)); return new Rectangle(pn.Left + 24, pn.Top + 18, pn.Width - 48, 38); } }
-        Rectangle SortRect { get { Rectangle pl = PillRect; if (panelStyle) return new Rectangle(pl.Right - Px(54), pl.Top + (pl.Height - Px(32)) / 2, Px(36), Px(32)); return new Rectangle(pl.Right - 70, pl.Top + (pl.Height - 32) / 2, 32, 32); } }
+        Rectangle ChipRow { get { if (fullStyle) return Rectangle.Empty; Rectangle pn = PanelRect; if (panelStyle) return new Rectangle(pn.Left + Px(20), pn.Top + Px(70), pn.Width - Px(40), Px(32)); return new Rectangle(pn.Left + 24, pn.Top + 18, pn.Width - 48, 38); } }
+        Rectangle SortRect { get { if (fullStyle) return FullSortRect; Rectangle pl = PillRect; if (panelStyle) return new Rectangle(pl.Right - Px(54), pl.Top + (pl.Height - Px(32)) / 2, Px(36), Px(32)); return new Rectangle(pl.Right - 70, pl.Top + (pl.Height - 32) / 2, 32, 32); } }
         Rectangle PanelClip { get { Rectangle pn = PanelRect, a = ContentArea; return new Rectangle(pn.Left, a.Top - 10, pn.Width, pn.Bottom - a.Top + 10); } }
 
         static readonly string[] PanelCategories = { "Productivity & Finance", "Social", "Utilities", "Shopping & Food", "Creativity", "Information & Reading", "Entertainment", "Games" };
@@ -748,7 +758,7 @@ namespace MacDock
 
         Rectangle FolderBackRect
         {
-            get { Rectangle pn = PanelRect; return new Rectangle(pn.Left + 24, pn.Top + (panelStyle ? Px(11) : 18), panelStyle ? 150 : 128, 38); }
+            get { if (fullStyle) return Rectangle.Empty; Rectangle pn = PanelRect; return new Rectangle(pn.Left + 24, pn.Top + (panelStyle ? Px(11) : 18), panelStyle ? 150 : 128, 38); }
         }
 
         void LayoutAll()
@@ -852,6 +862,7 @@ namespace MacDock
 
         void LayoutTiles()
         {
+            if (fullStyle) { LayoutFullTiles(); return; }
             if (panelStyle) { LayoutPanelTiles(); return; }
             Rectangle area = ContentArea;
             columns = Math.Max(1, Math.Min(7, area.Width / 110)); // seven columns, like the Tahoe launcher
@@ -935,6 +946,8 @@ namespace MacDock
             bool scrolling = StepScroll(dt); // glide, touchpad follow, drag, fling and edge bounce (LaunchpadMotion.cs)
             if (scrolling) { moving = true; PopAnim.Touch(); } // vsync stays awake and no blocking collection mid-scroll
 
+            if (StepBar(dt)) moving = true; // the scroll bar showing or fading (LaunchpadScrollBar.cs)
+
             if (InTransition) { moving = true; StepTransition(dt); }
             if (StepHover(dt)) { moving = true; PopAnim.Touch(); } // icons lifting or settling (LaunchpadHover.cs)
 
@@ -991,6 +1004,7 @@ namespace MacDock
             if (!IsHandleCreated || disposedFlag) return;
             if (tRend == 0) tRend = System.Diagnostics.Stopwatch.GetTimestamp(); nRender++;
             var swS = System.Diagnostics.Stopwatch.StartNew(); if (surface == null) surface = new Surface(Width, Height); Program.Slow("MC Surface", swS);
+            if (fullStyle && page == Page.Apps) { RenderFull(); return; }
 
             // While only the tile grid moves (scrolling, hover, icons arriving) the header, search box and background
             // are already on the surface: redraw just the content band and tell Windows only that band changed.
@@ -1065,7 +1079,7 @@ namespace MacDock
         {
             SmoothingMode sm = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var caret = new Pen(Color.FromArgb((int)(235 * CaretPulse()), 255, 255, 255), 1.8f))
+            using (var caret = new Pen(Color.FromArgb((int)(235 * CaretPulse()), 255, 255, 255), 2.5f))
                 g.DrawLine(caret, cx, box.Top + box.Height * 0.3f, cx, box.Bottom - box.Height * 0.3f);
             g.SmoothingMode = sm;
         }
@@ -1348,7 +1362,7 @@ namespace MacDock
                 int tx = box.Left + (int)(box.Height * 1.33f);
                 Rectangle tr = new Rectangle(tx, box.Top, SortRect.Left - (int)(box.Height * 0.12f) - tx, box.Height);
                 using (var text = new SolidBrush(empty ? Color.FromArgb(190, 255, 255, 255) : Color.White))
-                    { string shown = empty ? "Applications" : Typography.Safe(search); g.DrawString(shown, Typography.FontFor(pillFont, shown), text, tr, Typography.Format()); }
+                    { string shown = empty ? "Applications" : Typography.Safe(search); g.DrawStringAA(shown, Typography.FontFor(pillFont, shown), text, tr, Typography.Format()); }
                 float cx = tx + (empty ? 0 : g.MeasureString(Typography.Safe(search), Typography.FontFor(pillFont, Typography.Safe(search)), 900, StringFormat.GenericTypographic).Width + 2);
                 {
                     float chh = box.Height * 0.4f;
@@ -1382,7 +1396,7 @@ namespace MacDock
             if (page == Page.Apps) return;
             string hint = cards.Count == 0 ? "No open windows" : "Click a window to bring it forward. Type to search your apps.";
             using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
-                g.DrawString(hint, smallFont, b, new Rectangle(0, Height - DockClearance - 28, Width, 24), Typography.Format(StringAlignment.Center));
+                g.DrawStringAA(hint, smallFont, b, new Rectangle(0, Height - DockClearance - 28, Width, 24), Typography.Format(StringAlignment.Center));
         }
 
         void DrawCards(Graphics g)
@@ -1436,7 +1450,7 @@ namespace MacDock
                 float x = c.Rect.Left + (c.Rect.Width - total) / 2f;
                 if (small != null) g.DrawImage(small, x, labelY, 20, 20);
                 using (var b = new SolidBrush(Color.White))
-                    g.DrawString(title, Typography.FontFor(titleFont, title), b, new RectangleF(x + (small != null ? 26 : 0), labelY - 1, textWidth + 2, 22), Typography.Format());
+                    g.DrawStringAA(title, Typography.FontFor(titleFont, title), b, new RectangleF(x + (small != null ? 26 : 0), labelY - 1, textWidth + 2, 22), Typography.Format());
 
                 if (hot) DrawRoundButton(g, c.CloseRect, Color.FromArgb(40, 42, 52), "x", hoverAction && i == hover);
             }
@@ -1557,7 +1571,7 @@ namespace MacDock
             {
                 string message = Typography.Safe(allTiles.Count == 0 ? "Loading apps..." : "No apps match \"" + search + "\"");
                 using (var b = new SolidBrush(Color.FromArgb(170, 255, 255, 255)))
-                    g.DrawString(message, Typography.FontFor(NameFont, message), b, new Rectangle(0, area.Top + 40, Width, 30), Typography.Format(StringAlignment.Center));
+                    g.DrawStringAA(message, Typography.FontFor(NameFont, message), b, new Rectangle(0, area.Top + 40, Width, 30), Typography.Format(StringAlignment.Center));
             }
         }
 
@@ -1693,14 +1707,14 @@ namespace MacDock
                 DrawScaledTile(g, t, cell, icon); // growing or dipping (LaunchpadHover.cs)
             }
             else if (t.Folder != null) DrawFolderIcon(g, t, icon);
-            else if (t.Icon != null) { long tq2 = System.Diagnostics.Stopwatch.GetTimestamp(); g.DrawImage(t.Icon, icon); double tm2 = (System.Diagnostics.Stopwatch.GetTimestamp() - tq2) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (tm2 > 80) Program.Log("SLOW tile icon " + tm2.ToString("0") + " ms: " + t.Shown); }
+            else if (t.Icon != null) { long tq2 = System.Diagnostics.Stopwatch.GetTimestamp(); g.DrawImage(IconGlass.Of(t.Icon), icon); double tm2 = (System.Diagnostics.Stopwatch.GetTimestamp() - tq2) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (tm2 > 80) Program.Log("SLOW tile icon " + tm2.ToString("0") + " ms: " + t.Shown); }
             else using (GraphicsPath p = Layered.RoundedRect(icon, icon.Width * 0.22f)) g.FillPath(placeholder, p);
             if (iconOnly) return;
             if (panelStyle) { PaintPanelTile(g, t, cell, icon, nameFormat, white); return; }
 
             nameFormat.FormatFlags |= StringFormatFlags.NoWrap;
             nameFormat.Trimming = StringTrimming.EllipsisCharacter;
-            { long tq = System.Diagnostics.Stopwatch.GetTimestamp(); string shn = Typography.Safe(t.Label); g.DrawString(shn, Typography.FontFor(titleFont, shn), white, new Rectangle(cell.Left + 6, icon.Bottom + 10, cell.Width - 12, 22), nameFormat); double tms = (System.Diagnostics.Stopwatch.GetTimestamp() - tq) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (tms > 80) Program.Log("SLOW tile text " + tms.ToString("0") + " ms: " + t.Shown); }
+            { long tq = System.Diagnostics.Stopwatch.GetTimestamp(); string shn = Typography.Safe(t.Label); g.DrawStringAA(shn, Typography.FontFor(titleFont, shn), white, new Rectangle(cell.Left + 6, icon.Bottom + 10, cell.Width - 12, 22), nameFormat); double tms = (System.Diagnostics.Stopwatch.GetTimestamp() - tq) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; if (tms > 80) Program.Log("SLOW tile text " + tms.ToString("0") + " ms: " + t.Shown); }
         }
 
         // A rounded glass tile with the first nine apps of the folder in a 3x3 grid, like macOS.
@@ -1718,7 +1732,7 @@ namespace MacDock
             {
                 Tile m = t.Members[k];
                 if (m.Icon == null) lock (tileIconCache) tileIconCache.TryGetValue(m.Target, out m.Icon);
-                if (m.Icon != null) g.DrawImage(m.Icon, icon.Left + pad + (k % 3) * cell + 1, icon.Top + pad + (k / 3) * cell + 1, cell - 2, cell - 2);
+                if (m.Icon != null) g.DrawImage(IconGlass.Of(m.Icon), icon.Left + pad + (k % 3) * cell + 1, icon.Top + pad + (k / 3) * cell + 1, cell - 2, cell - 2);
             }
         }
 
@@ -1734,7 +1748,7 @@ namespace MacDock
                 g.FillPath(fill, p);
                 if (!GlassRim.Around(g, back, 19)) g.DrawPath(rim, p);
                 string label = panelStyle ? "\u2039  Applications" : "\u2039  All Apps";
-                g.DrawString(label, Typography.FontFor(titleFont, label), text, back, Typography.Format(StringAlignment.Center));
+                g.DrawStringAA(label, Typography.FontFor(titleFont, label), text, back, Typography.Format(StringAlignment.Center));
             }
 
             Rectangle name = FolderNameRect;
@@ -1745,7 +1759,7 @@ namespace MacDock
                     g.FillPath(fill, p);
             }
             using (var b = new SolidBrush(Color.White))
-                { string title = Typography.Safe(renaming ? renameBuffer + "|" : openFolder); g.DrawString(title, Typography.FontFor(searchFont, title), b, name, Typography.Format(StringAlignment.Center)); }
+                { string title = Typography.Safe(renaming ? renameBuffer + "|" : openFolder); g.DrawStringAA(title, Typography.FontFor(searchFont, title), b, name, Typography.Format(StringAlignment.Center)); }
         }
 
         static bool IsPinned(Tile t)
@@ -1807,8 +1821,8 @@ namespace MacDock
                 if (!clip.Contains(p)) return;
                 for (int i = 0; i < tiles.Count; i++)
                 {
-                    Rectangle add = tiles[i].AddRect; add.Offset(0, -offset);
-                    Rectangle cell = tiles[i].Rect; cell.Offset(0, -offset);
+                    Rectangle add = tiles[i].AddRect; Shift(ref add, offset);
+                    Rectangle cell = tiles[i].Rect; Shift(ref cell, offset);
                     if (tiles[i].Folder == null && (i == hover || i == selected) && add.Contains(p)) { index = i; onButton = true; return; }
                     if (cell.Contains(p)) { index = i; return; }
                 }
@@ -1818,7 +1832,8 @@ namespace MacDock
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if ((e.Button & MouseButtons.Left) != 0) { if (MovePan(e.Location)) return; }
+            if (BarMove(e.Location, e.Button)) return;
+            if ((e.Button & MouseButtons.Left) != 0) { if (fullStyle ? MoveFullPan(e.Location) : MovePan(e.Location)) return; }
             else if (panning) EndPan(); // the release went elsewhere
 
             if (dragTile != null && (e.Button & MouseButtons.Left) != 0)
@@ -1827,6 +1842,7 @@ namespace MacDock
                 {
                     Tile t = dragTile;
                     dragTile = null;
+                    StopPress(); panArmed = false;
                     if (t.IsFile) return;
                     var data = new DataObject();
                     if (t.Folder == null) data.SetData(DockForm.AppDragFormat, t.Name + "\n" + t.Target); // the dock accepts apps
@@ -1865,6 +1881,7 @@ namespace MacDock
             base.OnMouseDown(e);
             EndTransition();
             if (e.Button != MouseButtons.Left || page != Page.Apps) return;
+            if (BarPress(e.Location)) return;
 
             int index; bool onButton;
             HitTest(e.Location, out index, out onButton);
@@ -1873,8 +1890,10 @@ namespace MacDock
                 dragTile = tiles[index];
                 dragStart = e.Location;
                 pressedTile = tiles[index]; Kick();
+                if (fullStyle) ArmPress();
             }
-            if (!onButton) ArmPan(e.Location, index >= 0);
+            if (fullStyle) { panArmed = index < 0 && !jiggling; panning = swallowClick = false; panFrom = e.X; }
+            else if (!onButton) ArmPan(e.Location, index >= 0);
         }
 
         // ---------- dragging tiles inside the overview ----------
@@ -1896,7 +1915,8 @@ namespace MacDock
 
             // Near the top or bottom of the grid the page scrolls along.
             Rectangle area = ContentArea;
-            if (dragPoint.Y < area.Top + 36) scrollGoal = Math.Max(0, scrollGoal - 14);
+            if (fullStyle) FullDragEdge(dragPoint);
+            else if (dragPoint.Y < area.Top + 36) scrollGoal = Math.Max(0, scrollGoal - 14);
             else if (dragPoint.Y > area.Bottom - 36) scrollGoal = Math.Min(maxScroll, scrollGoal + 14);
             dirty = true;
             Kick();
@@ -1978,7 +1998,7 @@ namespace MacDock
             HitTest(p, out index, out onButton);
 
             if (openFolder != null && src.Folder == null && string.Equals(LaunchpadFolders.Of(src.Target), openFolder, StringComparison.OrdinalIgnoreCase)
-                && (FolderBackRect.Contains(p) || (index < 0 && !FolderNameRect.Contains(p))))
+                && (fullStyle ? !FullFolderRect.Contains(p) : FolderBackRect.Contains(p) || (index < 0 && !FolderNameRect.Contains(p))))
             {
                 dropKind = DropKind.Remove; // out of the folder: onto the back chip or empty space
                 return;
@@ -1995,7 +2015,7 @@ namespace MacDock
                 {
                     Tile pt = tiles[index];
                     Rectangle pc = pt.Rect;
-                    pc.Offset(0, -offset);
+                    Shift(ref pc, offset);
                     dropKind = (ListView ? (p.Y - pc.Top) / (double)pc.Height : (p.X - pc.Left) / (double)pc.Width) < 0.5 ? DropKind.PinBefore : DropKind.PinAfter;
                     dropTile = pt;
                     return;
@@ -2012,7 +2032,7 @@ namespace MacDock
 
             Tile t = tiles[index];
             Rectangle cell = t.Rect;
-            cell.Offset(0, -offset);
+            Shift(ref cell, offset);
             double fx = ListView ? (p.Y - cell.Top) / (double)cell.Height : (p.X - cell.Left) / (double)cell.Width;
             bool centre = fx >= 0.28 && fx <= 0.72;
             if (src.PinRow && (!centre || src.Folder != null)) { dropKind = DropKind.Unpin; return; } // onto the grid: back to it
@@ -2053,8 +2073,8 @@ namespace MacDock
             if (dropTile != null)
             {
                 Rectangle cell = dropTile.Rect, icon = dropTile.IconRect;
-                cell.Offset(0, -offset);
-                icon.Offset(0, -offset);
+                Shift(ref cell, offset);
+                Shift(ref icon, offset);
                 if (dropKind == DropKind.IntoFolder || dropKind == DropKind.MakeFolder)
                 {
                     using (GraphicsPath ring = Layered.RoundedRect(Rectangle.Inflate(icon, 8, 8), 26))
@@ -2085,10 +2105,10 @@ namespace MacDock
                     g.DrawPath(pen, ring);
             }
 
-            int gw = panelStyle ? Px(66) : TileIcon;
+            int gw = fullStyle ? Px(96) : panelStyle ? Px(66) : TileIcon;
             Rectangle ghost = new Rectangle(dragPoint.X - gw / 2, dragPoint.Y - gw / 2, gw, gw);
             if (dragSource.Folder != null) DrawFolderIcon(g, dragSource, ghost);
-            else if (dragSource.Icon != null) g.DrawImage(dragSource.Icon, ghost, 0, 0, dragSource.Icon.Width, dragSource.Icon.Height, GraphicsUnit.Pixel, ghostAttr);
+            else if (dragSource.Icon != null) g.DrawImage(IconGlass.Of(dragSource.Icon), ghost, 0, 0, dragSource.Icon.Width, dragSource.Icon.Height, GraphicsUnit.Pixel, ghostAttr);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -2096,6 +2116,9 @@ namespace MacDock
             base.OnMouseUp(e);
             dragTile = null;
             if (pressedTile != null) { pressedTile = null; Kick(); }
+            StopPress();
+            if (e.Button == MouseButtons.Left && (BarRelease() || (!fullStyle && HasBar && BarTrack.Contains(e.Location)))) return; // the scroll bar's click
+            if (fullStyle && panning) { panArmed = panning = false; EndFullPan(); return; }
             if (e.Button == MouseButtons.Left && EndPan()) return; // a scroll drag is not a click
 
             for (int i = 0; i < 2; i++)
@@ -2117,7 +2140,7 @@ namespace MacDock
 
             if (e.Button == MouseButtons.Left && page == Page.Apps && openFolder == null && SortRect.Contains(e.Location))
             {
-                if (!panelStyle) ShowSortMenu();
+                if (!panelStyle) ShowSortMenu(); // Classic and Full screen
                 else if (search.Length == 0) ShowViewMenu();
                 return;
             }
@@ -2135,7 +2158,7 @@ namespace MacDock
 
             if (e.Button == MouseButtons.Right)
             {
-                if (page == Page.Apps && index >= 0 && !tiles[index].IsFile) ShowTileMenu(tiles[index], e.Location);
+                if (page == Page.Apps && index >= 0) ShowTileMenu(tiles[index], e.Location);
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
@@ -2145,6 +2168,8 @@ namespace MacDock
             if (index < 0)
             {
                 if (page == Page.Windows) { BeginClose(); return; } // a click on empty space dismisses Mission Control
+
+                if (fullStyle) { FullEmptyClick(e.Location); return; }
 
                 // All Apps closes from a click outside the panel and search pill, or from a bottom corner.
                 if (openFolder == null && !PanelRect.Contains(e.Location) && !PillRect.Contains(e.Location)) { BeginClose(); return; }
@@ -2173,8 +2198,8 @@ namespace MacDock
             else
             {
                 Tile t = tiles[index];
-                if (onButton) TogglePin(t);
-                else ActivateTile(t);
+                if (onButton) { if (fullStyle) UninstallTile(t); else TogglePin(t); }
+                else if (!jiggling || t.Folder != null) ActivateTile(t);
             }
         }
 
@@ -2197,6 +2222,7 @@ namespace MacDock
         void OpenFolderNow(string name)
         {
             if (openFolder == null && name != null) KeepGrid();
+            if (fullStyle) { if (openFolder == null) rootPage = gridPage; gridPage = name == null ? rootPage : 0; }
             openFolder = name;
             renaming = false;
             selected = -1;
@@ -2356,6 +2382,7 @@ namespace MacDock
             ApplyFilter();
             scroll = new Spring(0);
             scrollGoal = 0;
+            gridPage = 0;
             selected = tiles.Count > 0 ? 0 : -1;
             LayoutAll();
             dirty = true;
@@ -2375,12 +2402,16 @@ namespace MacDock
             {
                 case Keys.Escape:
                     if (tileMenu != null) return true; // the menu closes itself on Esc; keep the overview open
-                    if (renaming) { renaming = false; dirty = true; }
+                    if (jiggling) SetJiggle(false);
+                    else if (renaming) { renaming = false; dirty = true; }
                     else if (search.Length > 0) { search = ""; RefreshSearch(); }
                     else if (openFolder != null) ShowFolder(null);
                     else BeginClose();
                     return true;
                 case Keys.Tab:
+                    return true;
+                case Keys.Control | Keys.Y:
+                    if (page == Page.Apps && selected >= 0 && selected < tiles.Count && tiles[selected].IsFile) LookAt(tiles[selected]);
                     return true;
                 case Keys.Left: MoveSelection(-1, 0); return true;
                 case Keys.Right: MoveSelection(1, 0); return true;
@@ -2403,7 +2434,8 @@ namespace MacDock
             else if (panelStyle && page == Page.Apps && dy != 0) selected = Below(Math.Min(selected, count - 1), dy);
             else selected = Math.Max(0, Math.Min(count - 1, selected + dx + dy * columns));
 
-            if (page == Page.Apps)
+            if (fullStyle && page == Page.Apps) GoPage(selected / (fullCols * fullRows));
+            else if (page == Page.Apps)
             {
                 // Keep the selected row in view.
                 Rectangle area = ContentArea;
@@ -2424,6 +2456,14 @@ namespace MacDock
             suppressRestore = true;
             BeginClose();
             WinUtil.Focus(c.Handle);
+        }
+
+        // Quick Look from search (macOS: Command+Y)
+        void LookAt(Tile t)
+        {
+            suppressRestore = true;
+            BeginClose();
+            QuickLook.Show(t.Target);
         }
 
         void LaunchTile(Tile t)

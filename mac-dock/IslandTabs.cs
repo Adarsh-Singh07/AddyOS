@@ -26,6 +26,7 @@ namespace MacDock
         readonly Surface[] tabLayers = new Surface[16];
         readonly double[] tabLayerAt = new double[16];
         readonly float[] tabLayerH = new float[16];   // the panel height each tab wants
+        readonly int[] tabLayerIns = new int[16];      // the stats rows above the tabs when it was drawn
         string tabSig;                                // the bar's tabs, as the cached layers know them
         float tabBottom;                              // how far down the last motion frame painted
         DateTime alertsSeen = DateTime.Now;
@@ -100,6 +101,9 @@ namespace MacDock
                 tabKnown = GestureTab(); tabPos.Snap(tabKnown); tabHeldH = Math.Round(springH.Value); tabBottom = 0;
                 RenderTabLayer(tabKnown); // exactly what is on screen now, so the first frame doesn't change it
                 tabMoving = true;
+                // the pages either side too: drawing one during the drag would drop frames
+                foreach (int i in new[] { tabKnown - 1, tabKnown + 1 })
+                    if (i >= 0 && i < TabCount && (tabLayers[i] == null || tabLayerIns[i] != InsertHeight())) RenderTabLayer(i); // or its height is old
             }
             tabDragging = true; tabPos.Velocity = 0;
             pillFrom = -1; // under the finger the pill follows the pages
@@ -193,7 +197,7 @@ namespace MacDock
                         var state = g.Save();
                         g.SetClip(cell, CombineMode.Intersect);
                         using (var br = new SolidBrush(A(Color.FromArgb((int)(255 * Math.Min(1, k[i] * 1.2f)), 255, 255, 255), alpha)))
-                            g.DrawString(IslandTabCfg.Name(tabs[i]), tabFont, br, new RectangleF(cx + 9.5f + open * k[i], ty, label[i] + 8, h), sf);
+                            g.DrawStringAA(IslandTabCfg.Name(tabs[i]), tabFont, br, new RectangleF(cx + 9.5f + open * k[i], ty, label[i] + 8, h), sf);
                         g.Restore(state);
                     }
                     if (TabBadge(tabs[i]))
@@ -364,6 +368,7 @@ namespace MacDock
                 ringsBand = rings; shotsBand = shots; drawnCards = cards; loopDrawn = loop; stackAlpha = alpha_;
             }
             tabLayerAt[i] = IslandTime.Now;
+            tabLayerIns[i] = InsertHeight();
             return s;
         }
 
@@ -380,6 +385,9 @@ namespace MacDock
                 RenderTabLayer(i);
                 return;
             }
+            // then the ones further off, once: a tap slides through them, and drawing one there drops frames
+            for (int i = 0; i < TabCount && i < tabLayers.Length; i++)
+                if (tabLayers[i] == null) { tabPrewarmT = now; RenderTabLayer(i); return; }
         }
 
         // Blends inside "window", with the bottom corners of "shape" rounded: the curved part goes down in thin strips.

@@ -373,7 +373,7 @@ namespace MacDock
                         if (ly + l.H < inner.Top || ly > inner.Bottom) continue;
                         int to = i + 1 < lines.Count ? lines[i + 1].From : text.Length;
                         string row = text.Substring(l.From, to - l.From).TrimEnd('\n'), safe = Typography.Safe(row);
-                        g.DrawString(safe, Typography.FontFor(l.Face, safe), white, new RectangleF(inner.Left, ly, inner.Width + 20, l.H), sf);
+                        g.DrawStringAA(safe, Typography.FontFor(l.Face, safe), white, new RectangleF(inner.Left, ly, inner.Width + 20, l.H), sf);
                         if (editing && i == line && LineInput.BlinkOn)
                         {
                             float cx = inner.Left + Width(g, sf, row.Substring(0, Math.Min(row.Length, at - l.From)), l.Face);

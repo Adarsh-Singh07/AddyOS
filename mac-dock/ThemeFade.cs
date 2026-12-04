@@ -34,11 +34,9 @@ namespace MacDock
         {
             if (Theme.Light == light) return;
             DockForm dock = DockForm.Instance;
-            bool fade = Main && dock != null && dock.IsHandleCreated && !Motion.Reduced;
-            if (fade) Begin();
-            Theme.Light = light;
-            try
+            Run(() =>
             {
+                Theme.Light = light;
                 WindowTheme.ThemeChanged();
                 if (dock != null) { IconPack.Reset(); MissionControl.ResetIcons(); dock.RefreshIcons(); }
                 foreach (Form f in Application.OpenForms.Cast<Form>().ToArray())
@@ -49,7 +47,16 @@ namespace MacDock
                     else if (panel != null) panel.ThemeChanged();
                     else f.Invalidate(true);
                 }
-            }
+            });
+        }
+
+        // Any change of look: the old pictures are kept, "change" redraws, and the two are cross-faded. UI thread.
+        public static void Run(Action change)
+        {
+            DockForm dock = DockForm.Instance;
+            bool fade = Main && dock != null && dock.IsHandleCreated && !Motion.Reduced;
+            if (fade) Begin();
+            try { change(); }
             catch (Exception ex) { Program.Log(ex); }
             finally
             {

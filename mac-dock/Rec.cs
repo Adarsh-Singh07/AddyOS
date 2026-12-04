@@ -26,6 +26,7 @@ namespace MacDock
         public static bool Thumb { get { return B("rec-thumb", true); } set { SetCfg.SetBool("rec-thumb", value); } }
         public static bool Clipboard { get { return B("rec-clipboard", false); } set { SetCfg.SetBool("rec-clipboard", value); } }
         public static bool Remember { get { return B("rec-remember", true); } set { SetCfg.SetBool("rec-remember", value); } }
+        public static bool Esc { get { return B("rec-esc", true); } set { SetCfg.SetBool("rec-esc", value); } }
         public static bool Hotkey { get { return B("rec-hotkey", false); } set { SetCfg.SetBool("rec-hotkey", value); RecHotkey.Apply(); } }
         public static int Timer { get { return N("rec-timer", 0); } set { SetCfg.Set("rec-timer", value.ToString(), false); } }
         public static int Quality { get { return Math.Max(0, Math.Min(2, N("rec-quality", 1))); } set { SetCfg.Set("rec-quality", value.ToString(), false); } }
@@ -109,7 +110,17 @@ namespace MacDock
             if (e != null) e.Pause(!e.Paused);
         }
 
-        static void CloseOverlays() { if (recOverlays != null) { recOverlays.Dispose(); recOverlays = null; } }
+        static void CloseOverlays() { RecEscape.Off(); if (recOverlays != null) { recOverlays.Dispose(); recOverlays = null; } }
+
+        static RecEngine discarded; // cancelled with Esc: its file is not kept
+
+        // Stops the recording and throws the video away.
+        public static void CancelRecording()
+        {
+            if (rec == null) return;
+            discarded = rec;
+            StopRecording();
+        }
 
         // Counts down if a timer is set, then records. Call on a UI thread.
         public static void BeginRecording(RecOptions o)
@@ -140,6 +151,7 @@ namespace MacDock
                 rec = engine;
                 recOverlays = new RecOverlays(o.Window == IntPtr.Zero ? o.Region : Rectangle.Empty, RecCfg.Clicks && o.Window == IntPtr.Zero);
                 engine.Start();
+                if (RecCfg.Esc) RecEscape.On();
             }
             catch (Exception e) { rec = null; CloseOverlays(); Program.Log("Record: " + e); Toast("Recording failed: " + e.Message); }
         }
@@ -149,6 +161,14 @@ namespace MacDock
             if (rec == engine) { rec = null; CloseOverlays(); }
             try
             {
+                if (discarded == engine)
+                {
+                    discarded = null;
+                    File.Delete(file);
+                    Program.Log("Recording cancelled: " + file);
+                    Toast("Recording cancelled");
+                    return;
+                }
                 var info = new FileInfo(file);
                 bool saved = info.Exists && info.Length > 0;
                 if (error != null) Toast("Recording failed: " + error);
@@ -156,11 +176,39 @@ namespace MacDock
                 Program.Log("Recording saved: " + file + " (" + info.Length / 1024 + " KB)");
                 if (RecCfg.Clipboard) CaptureActions.Run(CaptureAction.CopyFile, file);
                 if (error != null) return;
-                if (RecCfg.Thumb) CaptureCard.Show(file, false, true);
+                if (RecCfg.Thumb) CaptureAfter.File(file);
                 else Toast("Recording saved");
             }
             catch (Exception e) { Program.Log("Recording finish: " + e.Message); }
         }
+    }
+
+    // Esc cancels a running recording. Registered only while one runs, so other apps get Esc back right after.
+    static class RecEscape
+    {
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+
+        sealed class Sink : NativeWindow
+        {
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == 0x0312) { ScreenCapture.CancelRecording(); return; }
+                base.WndProc(ref m);
+            }
+        }
+
+        static Sink sink;
+
+        public static void On()
+        {
+            Off();
+            sink = new Sink();
+            sink.CreateHandle(new CreateParams());
+            if (!RegisterHotKey(sink.Handle, 1, 0x4000, 0x1B)) Program.Log("Esc is taken by another app: it won't cancel this recording");
+        }
+
+        // Destroying the window also drops its hotkey.
+        public static void Off() { if (sink != null) { sink.DestroyHandle(); sink = null; } }
     }
 
     // Optional Ctrl+Alt+Shift+R: starts with the last selection, or stops.
@@ -175,7 +223,7 @@ namespace MacDock
             {
                 if (m.Msg == 0x0312)
                 {
-                    if (!ScreenCapture.Recording && RecCfg.Remember) RecToolbar.StartLast(); else ScreenCapture.ToggleRecord();
+                    StartStop();
                     return;
                 }
                 base.WndProc(ref m);
@@ -183,6 +231,11 @@ namespace MacDock
         }
 
         static Sink sink;
+
+        internal static void StartStop()
+        {
+            if (!ScreenCapture.Recording && RecCfg.Remember) RecToolbar.StartLast(); else ScreenCapture.ToggleRecord();
+        }
 
         public static void Apply()
         {
@@ -195,6 +248,73 @@ namespace MacDock
                 if (!RegisterHotKey(sink.Handle, 1, 0x1 | 0x2 | 0x4 | 0x4000, (uint)'R')) Program.Log("Recording shortcut Ctrl+Alt+Shift+R is taken by another app");
             }
             catch (Exception e) { Program.Log("Recording shortcut: " + e.Message); }
+        }
+    }
+
+    // The user's own capture shortcuts (Settings > Screenshots & Recording). All unassigned until recorded there.
+    static class CaptureKeys
+    {
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
+
+        public static readonly string[][] Slots =
+        {
+            new[] { "hotkey-shot-full", "Capture full screen" },
+            new[] { "hotkey-shot-region", "Capture selection" },
+            new[] { "hotkey-shot-window", "Capture window" },
+            new[] { "hotkey-record", "Start/stop recording" },
+            new[] { "hotkey-record-window", "Record window" }
+        };
+        static readonly bool[] taken = new bool[5];
+        static Sink sink;
+
+        sealed class Sink : NativeWindow
+        {
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg != 0x0312) { base.WndProc(ref m); return; }
+                int i = m.WParam.ToInt32() - 1;
+                if (i == 3) RecHotkey.StartStop();
+                else if (i == 4) // stops a recording, else asks which window
+                {
+                    if (ScreenCapture.Recording) ScreenCapture.StopRecording();
+                    else RecPicker.Pick(true, ScreenCapture.BeginRecording);
+                }
+                else ScreenCapture.Take(i == 0 ? ShotKind.Full : i == 1 ? ShotKind.Region : ShotKind.Window, 0, ScreenCapture.SaveToFile);
+            }
+        }
+
+        // True when the last Apply could not register this key: Windows or another app owns it.
+        public static bool Taken(string cfgKey)
+        {
+            for (int i = 0; i < Slots.Length; i++) if (Slots[i][0] == cfgKey) return taken[i];
+            return false;
+        }
+
+        // UI thread: at startup and after every change.
+        public static void Apply()
+        {
+            try
+            {
+                for (int i = 0; i < Slots.Length; i++)
+                {
+                    if (sink != null) UnregisterHotKey(sink.Handle, i + 1);
+                    taken[i] = false;
+                    string text = SetCfg.Get(Slots[i][0]);
+                    int mods, vk;
+                    if (text == null || !HotkeyHook.TryParse(text, out mods, out vk, true)) continue;
+                    if (sink == null) { sink = new Sink(); sink.CreateHandle(new CreateParams()); }
+                    uint m = 0x4000; // MOD_NOREPEAT
+                    if ((mods & HotkeyHook.ModWin) != 0) m |= 8;
+                    if ((mods & HotkeyHook.ModCtrl) != 0) m |= 2;
+                    if ((mods & HotkeyHook.ModAlt) != 0) m |= 1;
+                    if ((mods & HotkeyHook.ModShift) != 0) m |= 4;
+                    taken[i] = !RegisterHotKey(sink.Handle, i + 1, m, (uint)vk);
+                    if (taken[i]) Program.Log("Capture shortcut " + text + " is taken by Windows or another app");
+                }
+            }
+            catch (Exception e) { Program.Log("Capture shortcuts: " + e.Message); }
+            Dictation.Apply();
         }
     }
 }

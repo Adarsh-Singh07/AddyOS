@@ -461,7 +461,7 @@ namespace MacDock
                     int tx = t.Cell.Left + 10;
                     if (appIcon != null) { g.DrawImage(appIcon, new Rectangle(tx, t.Cell.Top + (TitleH - 16) / 2 + 2, 16, 16)); tx += 24; }
                     using (var tb = new SolidBrush(text))
-                        g.DrawString(t.Title, font, tb, new RectangleF(tx, t.Cell.Top + 2, t.Cell.Right - tx - (i == hover && !dragMode ? XSize + 10 : 8), TitleH), fmt);
+                        g.DrawStringAA(t.Title, font, tb, new RectangleF(tx, t.Cell.Top + 2, t.Cell.Right - tx - (i == hover && !dragMode ? XSize + 10 : 8), TitleH), fmt);
                 }
             }
             surface.Present(Handle, Left, Top, (byte)curAlpha);

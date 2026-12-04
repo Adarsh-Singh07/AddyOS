@@ -249,6 +249,7 @@ namespace MacDock
         public event EventHandler Tick;
         public int Interval { get; set; }
         public FrameTimer(System.Windows.Forms.Control owner) { drv = new VsyncDriver(owner, () => { if (!disposed && Tick != null) Tick(this, EventArgs.Empty); }); }
+        public bool Enabled { get { return !disposed && drv.Active; } }
         public void Start() { if (!disposed) drv.Wake(); }
         public void Stop() { drv.Sleep(); }
         public void Dispose() { if (disposed) return; disposed = true; drv.Dispose(); }
@@ -290,6 +291,7 @@ namespace MacDock
         {
             int steps = Math.Max(1, (int)Math.Ceiling(dt / (1.0 / 960))); // fine steps: the same curve at every refresh rate
             double h = dt / steps;
+            if (zeta < 1) zeta = 1; // never overshoot: every spring is at least critically damped
             double k = omega * omega, c = 2 * zeta * omega;
             for (int i = 0; i < steps; i++)
             {

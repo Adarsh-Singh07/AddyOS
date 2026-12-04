@@ -111,7 +111,7 @@ namespace MacDock
             float h = (int)(30 * Ds), w = (pill.Width - 28) / 2f;
             if (list.Length == 0)
             {
-                g.DrawString("No device is reporting a battery level", nameFont, gray, new RectangleF(pill.Left + 22, pill.Top + y, pill.Width - 44, h), fmt);
+                g.DrawStringAA("No device is reporting a battery level", nameFont, gray, new RectangleF(pill.Left + 22, pill.Top + y, pill.Width - 44, h), fmt);
                 return;
             }
             for (int i = 0; i < list.Length && i < 4; i++)
@@ -126,8 +126,8 @@ namespace MacDock
                 HubArt.Ring(g, new RectangleF(r.Left + 4, r.Top + 3, s, s), 2.2f, c, d.Percent / 100.0, alpha);
                 IslandSharp.Hub(g, BatteryWatch.Glyph(d.Name), r.Left + 4 + s / 2f, cy, s / 30f, A(Color.White, alpha));
                 float tx = r.Left + s + 11, pw = 36 * Ds;
-                g.DrawString(d.Name, Typography.FontFor(nameFont, d.Name), white, new RectangleF(tx, r.Top, r.Right - pw - 8 - tx, r.Height), fmt);
-                g.DrawString(d.Percent + "%", nameFont, gray, new RectangleF(r.Right - pw - 8, r.Top, pw, r.Height), new StringFormat(fmt) { Alignment = StringAlignment.Far });
+                g.DrawStringAA(d.Name, Typography.FontFor(nameFont, d.Name), white, new RectangleF(tx, r.Top, r.Right - pw - 8 - tx, r.Height), fmt);
+                g.DrawStringAA(d.Percent + "%", nameFont, gray, new RectangleF(r.Right - pw - 8, r.Top, pw, r.Height), new StringFormat(fmt) { Alignment = StringAlignment.Far });
             }
         }
     }

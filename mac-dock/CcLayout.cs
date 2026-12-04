@@ -48,6 +48,7 @@ namespace MacDock
             new CcInfo("stage", "Stage + Mirroring", "stage", "Desktop & Dock", "2x1"),
             new CcInfo("stagemanager", "Stage Manager", "stage", "Desktop & Dock", Tile),
             new CcInfo("widgets", "Widgets + Sidebar", "grid", "Desktop & Dock", "2x1"),
+            new CcInfo("hidewidgets", "Hide Widgets", "hidewidgets", "Desktop & Dock", Tile),
             new CcInfo("project", "Project", "project", "Desktop & Dock", Tile),
             new CcInfo("display", "Display", "sunmin", "Display & Brightness", "4x1", "2x1"),
             new CcInfo("dark", "Dark Mode", "dark", "Display & Brightness", Tile),
@@ -67,8 +68,15 @@ namespace MacDock
             new CcInfo("hearing", "Hearing", "hearing", "Hearing", Tile),
             new CcInfo("captions", "Live Captions", "captions", "Hearing", Tile),
             new CcInfo("timer", "Timer", "timer", "Clock", Tile),
+            new CcInfo("dictation", "Dictation", "dictation", "Accessibility", Tile),
             new CcInfo("calculator", "Calculator", "calculator", "Utilities", Tile),
+            new CcInfo("pcmanager", "PC Manager", "pcmanager", "Utilities", Tile),
+            new CcInfo("gameboost", "Game Boost", "gameboost", "Utilities", Tile),
             new CcInfo("quicknote", "Quick Note", "quicknote", "Utilities", Tile),
+            new CcInfo("reminders", "Reminders", "reminders", "Utilities", Tile),
+            new CcInfo("calendar", "Calendar", "calendar", "Utilities", Tile),
+            new CcInfo("activity", "Activity Monitor", "activity", "Utilities", Tile),
+            new CcInfo("quicklook", "Quick Look", "quicklook", "Utilities", Tile),
             new CcInfo("settings", "System Settings", "gear", "Utilities", Tile),
         };
 

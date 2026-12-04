@@ -72,10 +72,8 @@ namespace MacDock
                 "Pin apps|Drag any app or folder onto the Dock. Right-click an icon for options.",
                 "Make it yours|Open MacDock Settings from the menu bar for size, theme and icons.",
                 "Start with Windows|Turn on Open MacDock at login in Settings > General.",
-                "Closing apps|Closing or force-quitting any app never closes MacDock." },
-            new[] { SupportTitle, "MacDock is free, with no ads and no tracking. If it saves you time, you can buy me a coffee.", DonationCard.Hint }
+                "Closing apps|Closing or force-quitting any app never closes MacDock." }
         };
-        const string SupportTitle = "Follow and support";
         string[][] pages;
 
         const int BaseW = 560;
@@ -91,7 +89,12 @@ namespace MacDock
             testScale = forceScale;
             pages = Pages;
             Text = "Welcome to MacDock";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MacLook.Sheet(this, false);
+            // the red close button of a macOS window (there is no Windows title bar)
+            var close = new Panel { Bounds = new Rectangle(14, 14, 13, 13), BackColor = Color.FromArgb(255, 95, 87), Cursor = Cursors.Hand };
+            using (var dot = new System.Drawing.Drawing2D.GraphicsPath()) { dot.AddEllipse(0, 0, 13, 13); close.Region = new Region(dot); }
+            close.Click += (a, e) => Close();
+            Controls.Add(close);
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
@@ -170,8 +173,6 @@ namespace MacDock
             string[] p = pages[page];
             cardH = new int[Math.Max(0, p.Length - 1)];
             int h = 0;
-            if (p[0] == SupportTitle)
-                return TH(p[0], title, W - I(48 * u), CC) + I(10 * u) + TH(p[1], small, W - I(96 * u), CC) + I(18 * u) + I(DonationCard.Height * u) + I(12 * u) + TH(p[2], small, W - I(96 * u), CC);
             if (IsSplash(p))
             {
                 if (logo != null) h += I(96 * u) + I(16 * u);
@@ -211,18 +212,7 @@ namespace MacDock
             Font bf = Typography.Text(15f * ptk * s, Weight.Semibold), sf = Typography.Text(13f * ptk * s);
             int extra = Math.Max(0, avail - nat);
             int y;
-            if (p[0] == SupportTitle)
-            {
-                y = top + extra / 2;
-                int th = TH(p[0], title, W - I(48 * u), CC);
-                TextRenderer.DrawText(g, p[0], title, new Rectangle(I(24 * u), y, W - I(48 * u), th), SetUi.Text, CC); y += th + I(10 * u);
-                th = TH(p[1], small, W - I(96 * u), CC);
-                TextRenderer.DrawText(g, p[1], small, new Rectangle(I(48 * u), y, W - I(96 * u), th), SetUi.Dim, CC); y += th + I(18 * u);
-                DonationCard.Draw(g, (W - I(DonationCard.Width * u)) / 2, y, u); y += I(DonationCard.Height * u) + I(12 * u);
-                th = TH(p[2], small, W - I(96 * u), CC);
-                TextRenderer.DrawText(g, p[2], small, new Rectangle(I(48 * u), y, W - I(96 * u), th), SetUi.Dim, CC);
-            }
-            else if (IsSplash(p))
+            if (IsSplash(p))
             {
                 y = top + extra / 2;
                 if (logo != null) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; int ls = I(96 * u); g.DrawImage(logo, (W - ls) / 2, y, ls, ls); y += ls + I(16 * u); }

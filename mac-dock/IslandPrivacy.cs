@@ -128,8 +128,8 @@ namespace MacDock
                 string what = u.Kind == 0 ? "Microphone" : u.Kind == 1 ? "Camera" : "Screen capture";
                 if (n == PrivacyMaxRows && i == n - 1 && d.Uses.Count > n) what += "  +" + (d.Uses.Count - n) + " more";
                 float tx = cx + r + 8 * Ds;
-                g.DrawString(u.App, Typography.FontFor(nameFont, u.App), white, new RectangleF(tx, y, pill.Right - 150 * Ds - tx, PrivacyRowH), fmt);
-                g.DrawString(what, nameFont, gray, new RectangleF(pill.Right - 168 * Ds, y, 150 * Ds, PrivacyRowH), new StringFormat(fmt) { Alignment = StringAlignment.Far });
+                g.DrawStringAA(u.App, Typography.FontFor(nameFont, u.App), white, new RectangleF(tx, y, pill.Right - 150 * Ds - tx, PrivacyRowH), fmt);
+                g.DrawStringAA(what, nameFont, gray, new RectangleF(pill.Right - 168 * Ds, y, 150 * Ds, PrivacyRowH), new StringFormat(fmt) { Alignment = StringAlignment.Far });
             }
             return PrivacyRowsHeight(d);
         }

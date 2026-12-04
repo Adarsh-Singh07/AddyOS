@@ -169,6 +169,13 @@ namespace MacDock
                 using (var b = new SolidBrush(Color.FromArgb(10, 132, 255))) g.FillPath(b, p);
                 WxArt.Text(g, "Done", 14, true, Color.White, done.X, done.Y, done.Width, done.Height, StringAlignment.Center);
                 hits.Add(new KeyValuePair<RectangleF, Action>(done, Dismiss));
+
+                var hide = new RectangleF(done.X - 164, done.Y, 152, 34);
+                using (GraphicsPath p = Layered.RoundedRect(hide, 17))
+                using (var b = new SolidBrush(Color.FromArgb(36, ink))) g.FillPath(b, p);
+                MenuGlyphs.Draw(g, "hidewidgets", hide.X + 22, hide.Y + 17, 0.9f, ink);
+                WxArt.Text(g, DeskWidgets.HideLabel, 13.5f, true, ink, hide.X + 34, hide.Y, hide.Width - 40, hide.Height, StringAlignment.Center);
+                hits.Add(new KeyValuePair<RectangleF, Action>(hide, () => DeskWidgets.SetHidden(!DeskWidgets.Hidden)));
             }
         }
 

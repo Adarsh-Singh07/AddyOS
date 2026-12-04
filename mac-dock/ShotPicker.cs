@@ -2,7 +2,7 @@
 // Region: drag to select (live width x height); release captures, or keep the box to adjust it first: drag inside to
 // move, drag the handles to resize, arrows nudge (Shift resizes, Ctrl x10), Return or double-click captures.
 // Chips: size and ratio presets, saved sizes (capture-presets; right-click removes), last region, release/adjust
-// (capture-adjust). Window: click a window. Esc or right-click cancels.
+// (capture-adjust). Window (also a chip): click a window; Alt-click flips its shadow. Esc or right-click cancels.
 
 using System;
 using System.Collections.Generic;
@@ -20,7 +20,12 @@ namespace MacDock
         public Rectangle Picked = Rectangle.Empty; // in the frozen bitmap's coordinates
         public static string NextPreset;            // "1280x720" or "16:9": applied to the next region picker
         readonly Bitmap shot, dimmed;
-        readonly bool windows;
+        bool windows;
+        public IntPtr PickedWindow;
+        public bool PickedShadow = true;
+        public bool PickedDesktop;  // no window under the pointer: that whole display
+        public float PickedRadius; // a desktop widget: cut from the screen as seen (glass included) with these corners
+        readonly List<IntPtr> handles = new List<IntPtr>(); // parallel to rects
         readonly Rectangle screenArea;
         readonly List<Rectangle> rects = new List<Rectangle>(); // top-most first
 
@@ -86,7 +91,9 @@ namespace MacDock
             EnumWindows((h, l) =>
             {
                 uint pid; GetWindowThreadProcessId(h, out pid);
-                if (pid == me || !IsWindowVisible(h) || IsIconic(h)) return true;
+                if (!IsWindowVisible(h) || IsIconic(h)) return true;
+                // MacDock's own app windows (Settings, Notes...) and desktop widgets can be picked; the dock, overlays and this picker can't.
+                if (pid == me && !(Control.FromHandle(h) is DeskWindow) && ((GetWindowLong(h, -20) & 0x8000080) != 0 || (IsHandleCreated && h == Handle))) return true;
                 int cloaked;
                 if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
                 if ((GetWindowLong(h, -20) & 0x20) != 0) return true; // click-through overlays
@@ -97,7 +104,7 @@ namespace MacDock
                 if (r.R - r.L < 60 || r.B - r.T < 40) return true;
                 var rc = Rectangle.FromLTRB(r.L - screen.Left, r.T - screen.Top, r.R - screen.Left, r.B - screen.Top);
                 rc.Intersect(new Rectangle(Point.Empty, screen.Size));
-                if (!rc.IsEmpty) rects.Add(rc);
+                if (!rc.IsEmpty) { rects.Add(rc); handles.Add(h); }
                 return true;
             }, IntPtr.Zero);
         }
@@ -165,6 +172,14 @@ namespace MacDock
         {
             chips.Clear();
             font = FontAt(mainScale);
+            Add("Window", false, () =>
+            {
+                windows = true; held = false; preset = ""; ratio = 0;
+                FindWindows(screenArea);
+                chips.Clear(); chipArea = Rectangle.Empty;
+                Cursor = Cursors.Hand;
+                Select(Rectangle.Empty);
+            });
             Add("Free", preset == "" && !held, () => { preset = ""; ratio = 0; held = false; Select(Rectangle.Empty); });
             AddSize("1280x720", false);
             AddSize("1920x1080", false);
@@ -345,7 +360,10 @@ namespace MacDock
         {
             foreach (Rectangle r in rects)
                 if (r.Contains(p)) { Select(r); return; }
-            Select(Rectangle.Empty);
+            // the desktop (wallpaper, icons): the display under the pointer
+            Rectangle display = Screen.FromPoint(new Point(p.X + screenArea.X, p.Y + screenArea.Y)).Bounds;
+            display.Offset(-screenArea.X, -screenArea.Y);
+            Select(display);
         }
 
         void Capture()
@@ -364,7 +382,8 @@ namespace MacDock
                     {
                         if (e.Button == MouseButtons.Left) c.Click();
                         else if (e.Button == MouseButtons.Right && c.Remove != null) c.Remove();
-                        BuildChips(); Invalidate();
+                        if (!windows) BuildChips();
+                        Invalidate();
                         return;
                     }
             if (e.Button == MouseButtons.Right) { Close(); return; }
@@ -422,7 +441,20 @@ namespace MacDock
             if (e.Button != MouseButtons.Left || drag == Drag.None) return;
             Drag was = drag;
             drag = Drag.None;
-            if (windows) { Hover(e.Location); Capture(); return; }
+            if (windows)
+            {
+                Hover(e.Location);
+                int i = rects.FindIndex(r => r.Contains(e.Location));
+                if (i >= 0)
+                {
+                    var widget = Control.FromHandle(handles[i]) as DeskWindow;
+                    if (widget != null) PickedRadius = widget.CornerRadius; else PickedWindow = handles[i];
+                    PickedShadow = (ModifierKeys & Keys.Alt) == 0;
+                }
+                else PickedDesktop = true;
+                Capture();
+                return;
+            }
             if (was == Drag.New)
             {
                 if (sel.Width <= 2 || sel.Height <= 2) Select(Rectangle.Empty);
@@ -514,7 +546,7 @@ namespace MacDock
 
             if (drag != Drag.None && !windows) return; // hint and chips step aside while dragging
             Rectangle main = Main;
-            string tip = windows ? "Click a window  \u00B7  Esc cancels" : held ? "Return captures  \u00B7  drag to move or resize  \u00B7  arrows nudge  \u00B7  Esc cancels"
+            string tip = windows ? "Click a window  \u00B7  Alt-click: no shadow  \u00B7  Esc cancels" : held ? "Return captures  \u00B7  drag to move or resize  \u00B7  arrows nudge  \u00B7  Esc cancels"
                 : Adjust ? "Drag to select, then Return  \u00B7  Esc cancels" : "Drag to select, release to capture  \u00B7  Esc cancels";
             int tw = (int)g.MeasureString(tip, font).Width + Px(28);
             Pill(g, new Rectangle(main.Left + (main.Width - tw) / 2, main.Bottom - Px(188), tw, Px(26)), tip, false, font);
@@ -528,7 +560,7 @@ namespace MacDock
             using (var b = new SolidBrush(lit ? Color.FromArgb(10, 132, 255) : Color.FromArgb(225, 20, 20, 22)))
                 g.FillPath(b, path);
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(text, f, Brushes.White, r, sf);
+                g.DrawStringAA(text, f, Brushes.White, r, sf);
         }
 
         protected override void Dispose(bool disposing) { if (disposing) dimmed.Dispose(); base.Dispose(disposing); }

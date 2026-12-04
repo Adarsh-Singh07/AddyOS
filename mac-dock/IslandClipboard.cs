@@ -47,7 +47,7 @@ namespace MacDock
 
         bool StepClip(double dt)
         {
-            bool busy = clipTab && StepList(ref clipShown, clipScroll, dt);
+            bool busy = clipTab && (StepWheel(true, ref clipScroll, ref clipShown, dt) || StepList(ref clipShown, clipScroll, dt));
             for (int i = clips.Count - 1; i >= 0; i--)
             {
                 if (!clips[i].Removing) continue;
@@ -302,16 +302,16 @@ namespace MacDock
             var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             if (clips.Count == 0)
             {
-                g.DrawString(ClipOn ? "Nothing copied yet" : "Clipboard history is off", bodyFont, gray, new RectangleF(pill.Left, pill.Top + y, pill.Width, 28), center);
+                g.DrawStringAA(ClipOn ? "Nothing copied yet" : "Clipboard history is off", bodyFont, gray, new RectangleF(pill.Left, pill.Top + y, pill.Width, 28), center);
                 return;
             }
             int rows = Math.Min(ClipMax, clips.Count);
-            clipScroll = Math.Max(0, Math.Min(clipScroll, clips.Count - rows));
+            if (!listWheeling || !listIsClip) clipScroll = Math.Max(0, Math.Min(clipScroll, clips.Count - rows));
             var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             Point cur = PointToClient(Cursor.Position);
             float d = 28 * Ds;
             float used = 0, limit = ClipMax * ClipRowH;
-            double pos = Math.Max(0, Math.Min(clipShown.Value, clips.Count - rows));
+            double pos = listWheeling && listIsClip ? clipShown.Value : Math.Max(0, Math.Min(clipShown.Value, clips.Count - rows));
             int first = (int)pos;
             var view = Rectangle.Ceiling(new RectangleF(pill.Left, pill.Top + y + 2, pill.Width, limit - 2));
             var clip = g.Save();
@@ -361,8 +361,8 @@ namespace MacDock
                 using (var rw = new SolidBrush(A(((SolidBrush)white).Color, (int)(255 * keep))))
                 using (var rg = new SolidBrush(A(((SolidBrush)gray).Color, (int)(255 * keep))))
                 {
-                    g.DrawString(c.Label, face, rw, new RectangleF(tx, r.Top + 1, tw, r.Height / 2f), fmt);
-                    g.DrawString(c.Sub, nameFont, rg, new RectangleF(tx, r.Top + r.Height / 2f, tw, r.Height / 2f - 1), fmt);
+                    g.DrawStringAA(c.Label, face, rw, new RectangleF(tx, r.Top + 1, tw, r.Height / 2f), fmt);
+                    g.DrawStringAA(c.Sub, nameFont, rg, new RectangleF(tx, r.Top + r.Height / 2f, tw, r.Height / 2f - 1), fmt);
                 }
                 if (hot)
                 {
@@ -383,7 +383,7 @@ namespace MacDock
             }
             g.Restore(clip);
             float fy = pill.Top + y + 6 + Math.Min(used, limit), bh = 24 * Ds;
-            g.DrawString(clips.Count > rows ? clips.Count + " items  ·  scroll" : "Click to copy  ·  drag out", nameFont, gray,
+            g.DrawStringAA(clips.Count > rows ? clips.Count + " items  ·  scroll" : "Click to copy  ·  drag out", nameFont, gray,
                 new RectangleF(pill.Left + 22, fy, pill.Width - 140 * Ds, bh), fmt);
             DrawBtn(g, pill, pill.Right - 14, fy + bh / 2f, 76 * Ds, "Clear all", alpha, ClipClearUnpinned);
         }

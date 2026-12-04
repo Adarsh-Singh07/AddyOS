@@ -68,7 +68,7 @@ namespace MacDock
                 switch (a)
                 {
                     case CaptureAction.Trim: RecTrim.Open(path); return true;
-                    case CaptureAction.Open: Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); return true;
+                    case CaptureAction.Open: CaptureOpen.Open(path); return true;
                     case CaptureAction.Folder: Sta(() => ShowInFolder(path), "Couldn't open the folder"); return true;
                     case CaptureAction.Share: Share(path); return true;
                     case CaptureAction.Copy:
@@ -143,14 +143,11 @@ namespace MacDock
             finally { Marshal.FreeCoTaskMem(pidl); }
         }
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct OpenAsInfo { public string File; public string Class; public int Flags; }
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHOpenWithDialog(IntPtr owner, ref OpenAsInfo info);
+
 
         static void OpenWith(string path)
         {
-            var info = new OpenAsInfo { File = path, Flags = 4 }; // OAIF_EXEC
-            SHOpenWithDialog(IntPtr.Zero, ref info);
+            MacOpenWith.Show(path);
         }
 
         // Line icon centred on (cx, cy), about 18 x 18 at s = 1.

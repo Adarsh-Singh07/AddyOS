@@ -92,7 +92,7 @@ namespace MacDock
             using (var b = new SolidBrush(A(Color.FromArgb(255, 69, 58), alpha))) g.FillPath(b, path);
             var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip };
             using (var b = new SolidBrush(A(Color.White, alpha)))
-                g.DrawString(text, badgeFont, b, r, center);
+                g.DrawStringAA(text, badgeFont, b, r, center);
         }
     }
 
@@ -150,6 +150,7 @@ namespace MacDock
                 float tx = ir.Right + 12 * ds, hw = card.Right - pad - tx;
                 string when = n.Time.Date == DateTime.Today ? "Today, " + n.Time.ToString("h:mm tt") : n.Time.ToString("ddd d MMM, h:mm tt");
                 S.Say(g, app, S.Row, S.White(a), new RectangleF(tx, ir.Top, hw, d / 2));
+                if (!string.IsNullOrEmpty(n.PhoneName)) when += "  ·  " + Typography.Safe(n.PhoneName);
                 S.Say(g, when, S.Caption, S.Gray(a), new RectangleF(tx, ir.Top + d / 2, hw, d / 2));
 
                 var view = new RectangleF(x + pad, card.Top + head, tw, Math.Max(0, card.Height - head - pad));
@@ -162,8 +163,8 @@ namespace MacDock
                     using (var white = new SolidBrush(S.White(a)))
                     using (var soft = new SolidBrush(IslandSheet.A(Color.FromArgb(215, 255, 255, 255), a)))
                     {
-                        if (th > 0) g.DrawString(title, tf, white, new RectangleF(view.Left, y, tw, th + 2), wrap);
-                        if (yh > 0) g.DrawString(body, bf, soft, new RectangleF(view.Left, y + th + gap, tw, yh + 2), wrap);
+                        if (th > 0) g.DrawStringAA(title, tf, white, new RectangleF(view.Left, y, tw, th + 2), wrap);
+                        if (yh > 0) g.DrawStringAA(body, bf, soft, new RectangleF(view.Left, y + th + gap, tw, yh + 2), wrap);
                     }
                     if (ph > 0)
                     {

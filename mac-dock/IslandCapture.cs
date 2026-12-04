@@ -44,7 +44,7 @@ namespace MacDock
                 IslandSharp.Cc(g, "shot", pill.Left + 15, cy, 0.7f, yellow);
                 using (var b = new SolidBrush(yellow))
                 using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                    g.DrawString(left + " s", nameFont, b, new RectangleF(pill.Left + 22, pill.Top, pill.Width - 33, pill.Height), sf);
+                    g.DrawStringAA(left + " s", nameFont, b, new RectangleF(pill.Left + 22, pill.Top, pill.Width - 33, pill.Height), sf);
                 return;
             }
             bool held = ScreenCapture.RecPaused;
@@ -56,7 +56,7 @@ namespace MacDock
                 else g.FillEllipse(b, pill.Left + 10, cy - 4.5f, 9, 9);
             using (var b = new SolidBrush(A(red, alpha)))
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(Clock0(RecSeconds), nameFont, b, new RectangleF(pill.Left + 22, pill.Top, pill.Width - 33, pill.Height), sf);
+                g.DrawStringAA(Clock0(RecSeconds), nameFont, b, new RectangleF(pill.Left + 22, pill.Top, pill.Width - 33, pill.Height), sf);
         }
     }
 }

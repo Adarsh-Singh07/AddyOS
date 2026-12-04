@@ -565,7 +565,7 @@ namespace MacDock
                     {
                         float half = Math.Min(info.W / 2f - leftEdge, rightEdge - info.W / 2f);
                         if (half < 20) half = 20;
-                        g.DrawString(info.Title, f, b, new RectangleF(info.W / 2f - half, 0, half * 2, info.H), fmt);
+                        g.DrawStringAA(info.Title, f, b, new RectangleF(info.W / 2f - half, 0, half * 2, info.H), fmt);
                     }
                 }
 

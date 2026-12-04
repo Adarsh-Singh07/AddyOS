@@ -32,6 +32,8 @@ namespace MacDock
         public string Image;           // local path of the picture the toast carries, if any
         public string Logo;            // the appLogoOverride source (a chat app's sender picture), if any
         public string Attribution;     // the small site line of a web toast ("web.whatsapp.com"), if any
+        public string PhoneName;       // the phone it came from, if it is a phone notification
+        public List<string[]> Actions; // banner buttons (ToastMirror.cs)
     }
 
     sealed class MediaInfo
@@ -273,6 +275,7 @@ namespace MacDock
                 }
             }
             catch (Exception ex) { Program.Log(ex); }
+            list.AddRange(MacWindow.Apps()); // MacDock's own Notes etc., for Launchpad and search
             return list;
         }
 
@@ -541,6 +544,7 @@ namespace MacDock
                 Time = time,
                 Image = NotifPhotos.FromPayload(payload)
             };
+            info.Actions = ToastMirror.Actions(payload);
             ChatAvatars.FromPayload(payload, info);
             if (!IsDismissed(info)) ChatAvatars.Fetch(info); // save the picture while the app's file is still there
             return info;

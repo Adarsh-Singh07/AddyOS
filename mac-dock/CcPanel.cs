@@ -89,7 +89,7 @@ namespace MacDock
             }
             using (var b = new SolidBrush(Theme.Light && background != null && !CcEditor.Active ? Color.FromArgb(28, 28, 30) : Color.White)) // on its own glass pill it follows the theme
             using (var f = Typography.Format())
-                g.DrawString(text, Typography.FontFor(font, text), b, new RectangleF(x + 4 * s, pill.Top, textW + 2, pill.Height), f);
+                g.DrawStringAA(text, Typography.FontFor(font, text), b, new RectangleF(x + 4 * s, pill.Top, textW + 2, pill.Height), f);
             return pill;
         }
     }
@@ -189,7 +189,7 @@ namespace MacDock
         public static void CcRename(string id)
         {
             string name = CcLayout.Info(id).Name;
-            string n = Microsoft.VisualBasic.Interaction.InputBox("Tile name (leave empty to reset):", "Rename tile", CcName(id) ?? name);
+            string n = MacBox.Input("Tile name (leave empty to reset):", "Rename tile", CcName(id) ?? name);
             if (string.IsNullOrEmpty(n)) return;
             n = n.Replace("|", " ").Replace("=", " ").Replace("\r", " ").Replace("\n", " ").Trim();
             var all = (SetCfg.Get("ccnames") ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries).Where(p => !p.StartsWith(id + "=")).ToList();
@@ -398,7 +398,7 @@ namespace MacDock
                     using (var b = new SolidBrush(Color.FromArgb(235, 110, 110, 116))) g.FillEllipse(b, right - 3, 2, 10, 10);
                     using (var p = new Pen(Color.White, 1.4f)) g.DrawLine(p, right - 0.5f, 7, right + 4.5f, 7);
                 }
-                Action remove = () => { CcLayout.RemoveFromBar(id); CcRefresh(); };
+                Action remove = () => { if (BarLayout.Locked) return; CcLayout.RemoveFromBar(id); CcRefresh(); };
                 var rect = new RectangleF(right - 5, 0, 28, BarHeight);
                 iconRects["cc:" + id] = rect;
                 hits.Add(new Hit { Rect = rect, RightClick = remove, Click = () =>
@@ -417,7 +417,7 @@ namespace MacDock
             CcHost = this;
             if (!CcEditor.Active) return;
             right -= 30;
-            using (var path = Layered.RoundedRect(new RectangleF(right, 4, 30, BarHeight - 9), 6))
+            using (var path = Layered.RoundedRect(new RectangleF(right, 4, 30, BaseHeight - 9), 6))
             using (var fill = new SolidBrush(Color.FromArgb(CcEditor.SheetShown ? 60 : 24, 255, 255, 255)))
             using (var rim = new Pen(Color.FromArgb(150, 255, 255, 255), 1f))
             { g.FillPath(fill, path); g.DrawPath(rim, path); }

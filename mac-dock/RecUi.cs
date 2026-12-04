@@ -78,7 +78,7 @@ namespace MacDock
         {
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(text, f, b, r, sf);
+                g.DrawStringAA(text, f, b, r, sf);
         }
     }
 
@@ -93,7 +93,7 @@ namespace MacDock
         MenuPopup menu;
         int hot = -1;
         RecKind kind = RecCfg.Target;
-        readonly System.Windows.Forms.Timer fade = new System.Windows.Forms.Timer { Interval = 7 };
+        FrameTimer fade;
         readonly Stopwatch since = Stopwatch.StartNew();
         static readonly string[] Names = { "Close", "Record entire screen", "Record a window", "Record selected area", "Options", "Start recording" };
 
@@ -132,6 +132,7 @@ namespace MacDock
                 hit[i] = new Rectangle(x, y, P(w[i]), h);
                 x += P(w[i]) + P(i == 0 || i == 3 ? 17 : 6);
             }
+            if (fade == null) fade = new FrameTimer(this);
             fade.Tick += (s, e) =>
             {
                 double k = Motion.Reduced ? 1 : Math.Min(1, since.ElapsedMilliseconds / 180.0);
@@ -225,7 +226,7 @@ namespace MacDock
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            fade.Dispose();
+            if (fade != null) fade.Dispose();
             if (menu != null && !menu.IsDisposed) menu.Close();
             if (current == this) current = null;
             base.OnFormClosed(e);
@@ -287,7 +288,7 @@ namespace MacDock
         {
             BeginInvoke((Action)(() =>
             {
-                using (var d = new FolderBrowserDialog { Description = "Choose where MacDock saves recordings", ShowNewFolderButton = true })
+                using (var d = new MacFolderDialog { Description = "Choose where MacDock saves recordings", ShowNewFolderButton = true })
                 {
                     if (System.IO.Directory.Exists(RecordFolder.Current)) d.SelectedPath = RecordFolder.Current;
                     if (d.ShowDialog(this) == DialogResult.OK && RecordFolder.Choose(d.SelectedPath) != null) ScreenCapture.Toast("Can't save there: folder unchanged");
@@ -356,7 +357,8 @@ namespace MacDock
             {
                 uint pid; GetWindowThreadProcessId(h, out pid);
                 int cloaked;
-                if (pid == me || !IsWindowVisible(h) || IsIconic(h) || (DwmGetInt(h, 14, out cloaked, 4) == 0 && cloaked != 0) || (GetWindowLong(h, -20) & 0x20) != 0) return true;
+                // MacDock's own app windows can be recorded; the dock, widgets, overlays and this picker can't.
+                if ((pid == me && ((GetWindowLong(h, -20) & 0x8000080) != 0 || (IsHandleCreated && h == Handle))) || !IsWindowVisible(h) || IsIconic(h) || (DwmGetInt(h, 14, out cloaked, 4) == 0 && cloaked != 0) || (GetWindowLong(h, -20) & 0x20) != 0) return true;
                 var cls = new StringBuilder(64); GetClassName(h, cls, 64);
                 string c = cls.ToString();
                 if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return true;

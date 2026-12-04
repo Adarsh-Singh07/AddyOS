@@ -60,6 +60,13 @@ namespace MacDock
             card.Open();
         }
 
+        // Beside the island's pop-up: takes over "pixels" and leaves shot.Image to the island.
+        public static void Show(Shot shot, Bitmap pixels)
+        {
+            Show(new Shot { Image = pixels, Path = shot.Path, Kind = shot.Kind, Area = shot.Area });
+            current.shot = shot; // its Path changes if the folder refuses the write
+        }
+
         // For a file already on disk (a recording, or a click on a recent screenshot).
         public static void Show(string file, bool shareFallback = false, bool corner = false)
         {
@@ -337,7 +344,7 @@ namespace MacDock
                 float x = Math.Max(Thumb.Left + 4 * sc, Math.Min(Thumb.Right - w - 4 * sc, centre - w / 2));
                 var r = new RectangleF(x, top, w, h);
                 Glass(g, r, Color.FromArgb(175, 20, 20, 24), a);
-                using (var b = new SolidBrush(Fade(Color.White, a))) g.DrawString(text, f, b, r, sf);
+                using (var b = new SolidBrush(Fade(Color.White, a))) g.DrawStringAA(text, f, b, r, sf);
             }
         }
 
@@ -488,7 +495,7 @@ namespace MacDock
         static extern void SHGetPropertyStoreFromParsingName(string file, IntPtr context, int flags, ref Guid iid, out IStore store);
 
         // "m:ss", or null when Windows doesn't know. STA thread.
-        static string Duration(string file)
+        internal static string Duration(string file)
         {
             try
             {

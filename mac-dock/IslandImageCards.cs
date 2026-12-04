@@ -70,7 +70,7 @@ namespace MacDock
             string notice = convert || ImageJobs.Busy ? null : ImageJobs.LastNotice;
             using (var amber = new SolidBrush(c.Fade(Color.FromArgb(255, 159, 10))))
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
-                g.DrawString(ImageJobs.Busy ? "Working…" : notice != null ? notice + " · " + Typography.Safe(last) : last != null ? Typography.Safe(last) : "Drop images or PDFs here", nameFont, notice != null ? amber : c.Gray,
+                g.DrawStringAA(ImageJobs.Busy ? "Working…" : notice != null ? notice + " · " + Typography.Safe(last) : last != null ? Typography.Safe(last) : "Drop images or PDFs here", nameFont, notice != null ? amber : c.Gray,
                     new RectangleF(r.Left + 12, r.Top + 52 * s, r.Width - 24, 20 * s), sf);
         }
 
@@ -91,7 +91,7 @@ namespace MacDock
                 }
                 catch (Exception e) { Program.Log(e); }
             }
-            ScreenCapture.Toast(sub.Length == 0 ? text : text + ": " + sub);
+            UpdateToast.Notify(sub.Length == 0 ? "MacDock" : text, sub.Length == 0 ? text : sub);
         }
     }
 }

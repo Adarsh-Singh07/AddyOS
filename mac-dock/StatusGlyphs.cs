@@ -203,7 +203,7 @@ namespace MacDock
             using (var centre = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
                 g.FillPath(blue, pill);
-                g.DrawString("VPN", badgeFont, Brushes.White, new RectangleF(x - 2, MidY - 6.5f, 29, 13.5f), centre);
+                g.DrawStringAA("VPN", badgeFont, Brushes.White, new RectangleF(x - 2, MidY - 6.5f, 29, 13.5f), centre);
             }
         }
     }

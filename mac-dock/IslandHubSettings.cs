@@ -66,7 +66,7 @@ namespace MacDock
 
         string PickApp()
         {
-            using (var od = new OpenFileDialog { Title = "Choose an app", Filter = "Apps and shortcuts (*.exe;*.lnk)|*.exe;*.lnk", DereferenceLinks = false })
+            using (var od = new MacOpenDialog { Title = "Choose an app", Filter = "Apps and shortcuts (*.exe;*.lnk)|*.exe;*.lnk", DereferenceLinks = false })
                 return od.ShowDialog(this) == DialogResult.OK ? od.FileName : null;
         }
     }

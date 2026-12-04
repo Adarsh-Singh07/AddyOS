@@ -59,7 +59,7 @@ namespace MacDock
             string key = ApiKey();
             if (string.IsNullOrEmpty(key))
             {
-                MessageBox.Show(
+                MacBox.Show(
                     "macosicons.com needs a free API key before MacDock can look up icons.\n\n" +
                     "1. Sign in at macosicons.com/developers and copy your API key.\n" +
                     "2. Add this line to dock.txt:   @macosicons-key = YOUR_KEY\n" +
@@ -81,7 +81,7 @@ namespace MacDock
 
             if (todo.Count == 0)
             {
-                MessageBox.Show("Every app in the Dock already has an icon, or was looked up before.\n(Delete icons\\_checked.txt to search again.)",
+                MacBox.Show("Every app in the Dock already has an icon, or was looked up before.\n(Delete icons\\_checked.txt to search again.)",
                     "macOS icons", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -126,7 +126,7 @@ namespace MacDock
                     string text = (found.Count > 0 ? "Added icons for: " + string.Join(", ", found) + ".\n" : "No new icons were added.\n")
                         + (missing.Count > 0 ? "No match on macosicons.com for: " + string.Join(", ", missing) + ".\n" : "")
                         + (error != null ? "\nStopped early: " + error : "");
-                    MessageBox.Show(text.Trim(), "macOS icons", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MacBox.Show(text.Trim(), "macOS icons", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 };
                 if (ui != null) ui.Post(__ => finish(), null); else finish();
             });

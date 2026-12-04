@@ -21,7 +21,7 @@ namespace MacDock
             { "weather", "Weather and clocks" }, { "reminders", "Reminders" }, { "worldclock", "Clock" }, { "screenshot", "Screenshot" }, { "rings", "Focus and habit rings" },
             { "lenovo", "Shortcuts (Lenovo)" }, { "tools", "Tools" },
             { "image-reducer", "Reduce image size" }, { "image-converter", "Convert images" },
-            { "battery", "Batteries" }, { "system", "System activity rings" }, { "storage", "Storage" },
+            { "battery", "Batteries" }, { "system", "System activity rings" }, { "storage", "Storage" }, { "pcmanager", "PC Manager" }, { "activitymon", "Activity Monitor" }, { "calculator", "Calculator" }, { "quicklook", "Quick Look" },
             { "network", "Connectivity" }, { "month", "Month calendar" }, { "sun", "Sunrise and sunset" },
             { "moonphase", "Moon phase" }, { "screentime", "Screen Time" }, { "note", "Quick Note" }, { "photo", "Wallpaper" },
             { "yearprogress", "Time progress" }, { "countdown", "Countdown" }, { "converter", "Unit converter" },

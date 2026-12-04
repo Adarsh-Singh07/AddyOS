@@ -278,8 +278,9 @@ namespace MacDock
             var buttons = new ushort[8];
             uint held = (uint)buttons.Length;
             bool clicked = HidP_GetUsages(0, PageButton, 0, buttons, ref held, pad.Preparsed, report, (uint)report.Length) == (int)HIDP_STATUS_SUCCESS && held > 0;
-            if (clicked) drag.Release();
+            if (clicked) { drag.Release(); recognizer.Spoil(); }
             else if (drag.Enabled) drag.Frame(pad.Frame, watch.Elapsed.TotalSeconds);
+            if (drag.Dragging) recognizer.Spoil(); // a drag held down is never a tap
             recognizer.Frame(pad.Frame, pad.Aspect, watch.Elapsed.TotalSeconds);
         }
     }

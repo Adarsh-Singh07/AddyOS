@@ -36,14 +36,24 @@ namespace MacDock
     // this small window of its own. Return saves, Esc cancels, clicking elsewhere saves.
     sealed class NameEditor : Form
     {
+        [DllImport("user32.dll")] static extern bool CreateCaret(IntPtr h, IntPtr bitmap, int width, int height);
+        [DllImport("user32.dll")] static extern bool ShowCaret(IntPtr h);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
 
         readonly TextBox box = new TextBox();
         readonly Action<string> done; // null = cancelled
         bool finished;
+        bool boxed; // the older outlined look, still used by the other caller (Clock.cs)
 
         public NameEditor(Rectangle screen, string text, Font font, bool light, Action<string> done)
+            : this(screen, text, font, light, light ? Color.White : Color.FromArgb(30, 30, 32), done)
+        {
+            boxed = true;
+            box.SetBounds(8, box.Top, screen.Width - 16, box.Height);
+        }
+
+        public NameEditor(Rectangle screen, string text, Font font, bool light, Color back, Action<string> done)
         {
             this.done = done;
             FormBorderStyle = FormBorderStyle.None;
@@ -51,7 +61,7 @@ namespace MacDock
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
-            BackColor = light ? Color.White : Color.FromArgb(30, 30, 32);
+            BackColor = back; // the menu's own colour, so the field has no visible box
             box.BorderStyle = BorderStyle.None;
             box.BackColor = BackColor;
             box.ForeColor = light ? Color.FromArgb(28, 28, 30) : Color.FromArgb(240, 240, 244);
@@ -60,7 +70,7 @@ namespace MacDock
             box.Text = text;
             Controls.Add(box);
             Bounds = screen;
-            box.SetBounds(8, Math.Max(3, (screen.Height - box.PreferredHeight) / 2), screen.Width - 16, box.PreferredHeight);
+            box.SetBounds(5, Math.Max(3, (screen.Height - box.PreferredHeight) / 2), screen.Width - 10, box.PreferredHeight);
         }
 
         protected override CreateParams CreateParams
@@ -71,8 +81,14 @@ namespace MacDock
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            int round = 3; // DWMWCP_ROUNDSMALL
-            try { DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
+            int round = boxed ? 3 : 1, none = unchecked((int)0xFFFFFFFE); // plain field: no rounded-window outline or border
+            try { DwmSetWindowAttribute(Handle, 33, ref round, 4); if (!boxed) DwmSetWindowAttribute(Handle, 34, ref none, 4); } catch { }
+        }
+
+        // macOS-style hairline caret, whatever width Windows is set to. Call once the box has focus.
+        internal static void ThinCaret(TextBox t)
+        {
+            if (CreateCaret(t.Handle, IntPtr.Zero, Math.Max(2, (int)Math.Round(t.DeviceDpi / 96.0)), t.Font.Height)) ShowCaret(t.Handle);
         }
 
         protected override void OnShown(EventArgs e)
@@ -81,12 +97,18 @@ namespace MacDock
             SetForegroundWindow(Handle);
             Activate();
             box.Focus();
-            box.SelectAll();
+            if (boxed) box.SelectAll();
+            else
+            {
+                box.Select(box.TextLength, 0); // macOS: no selection block
+                ThinCaret(box);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            if (!boxed) return;
             using (var p = new Pen(Color.FromArgb(10, 132, 255), 2f)) e.Graphics.DrawRectangle(p, 1, 1, Width - 2, Height - 2);
         }
 
@@ -117,7 +139,15 @@ namespace MacDock
             if (r.AvatarRect.Contains(at)) { BeginClose(); SettingsForm.ShowSettings("profile"); return; }
             if (nameEditor != null || closing || Opening) return;
             var field = Rectangle.FromLTRB(r.NameRect.Left, r.NameRect.Top, r.Rect.Right - 2, r.NameRect.Bottom);
-            nameEditor = new NameEditor(RectangleToScreen(field), ProfileName.Current(), big, Theme.Light, text =>
+            Rectangle on = RectangleToScreen(field);
+            Color back = Theme.Light ? Color.White : Color.FromArgb(30, 30, 32);
+            try
+            {
+                using (var px = new Bitmap(1, 1))
+                using (var g = Graphics.FromImage(px)) { g.CopyFromScreen(on.Right - 3, on.Top + 3, 0, 0, px.Size); back = px.GetPixel(0, 0); }
+            }
+            catch { } // locked desktop: keep the theme colour
+            nameEditor = new NameEditor(on, ProfileName.Current(), big, Theme.Light, back, text =>
             {
                 nameEditor = null;
                 wasEscape = true; // the Esc that cancelled the field must not also close the menu

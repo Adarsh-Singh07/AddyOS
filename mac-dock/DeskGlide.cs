@@ -14,7 +14,7 @@ namespace MacDock
 {
     static class DeskGlide
     {
-        public const double OpenMs = 440, CloseMs = 300;
+        public const double OpenMs = 340, CloseMs = 240;
         // The graphics window is up, unseen, this long before anything changes: its pictures and blur are then there.
         public const int Lead = 32;
         // ...and the motion starts this long after the animations are set up: the hand-over timer may run a tick late.
@@ -44,16 +44,13 @@ namespace MacDock
 
         public static void Settle() { DwmFlush(); } // just after a refresh
 
-        const int Pad = 40; // room for the shadow and the spring's overshoot
+        const int Pad = 40; // room for the shadow
 
-        // Opening: a spring damped just short of critical (about 1% past, then home). Closing: no overshoot.
+        // A critically damped spring both ways: no overshoot. Closing is a touch softer.
         public static double Curve(double u, bool back)
         {
-            if (back) { const double k = 7.5; return (1 - Math.Exp(-k * u) * (1 + k * u)) / (1 - Math.Exp(-k) * (1 + k)); }
-            const double w = 8.2, z = 0.84;
-            double d = w * Math.Sqrt(1 - z * z);
-            Func<double, double> s = t => 1 - Math.Exp(-z * w * t) * (Math.Cos(d * t) + z * w / d * Math.Sin(d * t));
-            return u >= 1 ? 1 : s(u) + (1 - s(1)) * u;
+            double k = back ? 7.5 : 8.2;
+            return u >= 1 ? 1 : (1 - Math.Exp(-k * u) * (1 + k * u)) / (1 - Math.Exp(-k) * (1 + k));
         }
 
         // From the widget's layout to the large one: starts just after the frame does.

@@ -1,7 +1,7 @@
 // Desktop widgets with prices and scores (Stocks, Gold Rate, Cricket, Mutual Funds) and the Apple Music-style player.
 // Each online one has its own switch (off by default) and refresh interval, needs "Allow internet features" too, only
 // fetches while it is on the desktop, and keeps the last values for when the PC is offline. Public sources, no keys:
-//   Stocks and Gold: Yahoo Finance charts. Cricket: ESPN's score header. Funds: AMFI's daily NAV file.
+//   Stocks: Yahoo Finance charts. Gold: IBJA benchmark in India, else Yahoo Finance. Cricket: ESPN's score header. Funds: AMFI's daily NAV file.
 
 using System;
 using System.Collections.Generic;
@@ -12,6 +12,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -120,7 +121,7 @@ namespace MacDock
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture, India = new CultureInfo("en-IN");
 
         public static readonly NetFeed Stocks = new NetFeed("stocks", "Stocks", "Yahoo Finance", new[] { 1, 2, 5 }, FetchStocks);
-        public static readonly NetFeed Gold = new NetFeed("gold", "Gold Rate", "Yahoo Finance", new[] { 15, 60, 360 }, FetchGold);
+        public static readonly NetFeed Gold = new NetFeed("gold", "Gold Rate", "IBJA / Yahoo Finance", new[] { 15, 60, 360 }, FetchGold);
         public static readonly NetFeed Cricket = new NetFeed("cricket", "Cricket", "ESPN", new[] { 2, 5, 15 }, FetchCricket);
         public static readonly NetFeed Funds = new NetFeed("funds", "Mutual Funds", "AMFI", new[] { 180, 360, 1440 }, FetchFunds);
         public static readonly NetFeed News = new NetFeed("news", "News", "Google News", new[] { 15, 30, 120 }, FetchNews);
@@ -163,21 +164,63 @@ namespace MacDock
             return l;
         }
 
-        // International spot (COMEX) in the region's money and unit; shop prices add local taxes and margins.
+        const string BenchmarkRate = "IBJA + GST", ApproxRate = "approximate";
+
+        // India: the national benchmark of the India Bullion and Jewellers Association (per 10 g, published twice a day
+        // on working days) plus 3% GST. City shop rates differ by a percent or two. Null when it can't be read.
+        static List<NetRow> BenchmarkGold()
+        {
+            try
+            {
+                string html = NetFeed.Download("https://ibjarates.com/");
+                var rows = new List<NetRow>();
+                foreach (string purity in new[] { "999", "916" })
+                {
+                    double now = 0, before, v;
+                    foreach (string session in new[] { "AM", "PM" }) // the afternoon rate, once out, replaces the morning one
+                    {
+                        Match m = Regex.Match(html, "id=\"lblGold" + purity + "_" + session + "\">\\s*([0-9]+)");
+                        if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, Inv, out v) && v > 10000) now = v;
+                    }
+                    if (now == 0) return null;
+                    // the last earlier closing (PM) rate in the history table
+                    Match p = Regex.Match(html, "data-label=\"PM\"><strong>[0-9/]+</strong></td>[\\s\\S]*?data-label=\"Gold " + purity + "\">\\s*([0-9]+)");
+                    double change = p.Success && double.TryParse(p.Groups[1].Value, NumberStyles.Float, Inv, out before) && before > 0 ? (now - before) / before * 100 : 0;
+                    rows.Add(new NetRow { Name = purity == "999" ? "24K" : "22K", Value = "₹" + (now * 1.03).ToString("#,##0", India), Sub = BenchmarkRate, Change = change });
+                }
+                return rows;
+            }
+            catch (Exception e) { Program.Log("Widget gold: " + e.Message); return null; }
+        }
+
+        // Elsewhere, and in India when the benchmark cannot be read: international spot (COMEX) in the region's money and unit.
         static List<NetRow> FetchGold()
         {
             RegionInfoRow region = UserRegion.Now;
+            bool india = region.Code == "IN";
+            if (india) { List<NetRow> benchmark = BenchmarkGold(); if (benchmark != null) return benchmark; }
             double goldChange, moneyChange = 0, money = 1; string cur;
             double ounce = Chart("GC=F", out goldChange, out cur);
             if (region.Currency != "USD") money = Chart(region.Currency + "=X", out moneyChange, out cur);
             double price = ounce / 31.1034768 * region.GoldGrams * money;
+            // India's shop rate is roughly spot + 6% import duty + 3% GST + about 6% dealer premium and futures spread
+            if (india) price *= 1.06 * 1.03 * 1.06;
             double change = ((1 + goldChange / 100) * (1 + moneyChange / 100) - 1) * 100;
-            CultureInfo digits = region.Code == "IN" ? India : Inv;
+            CultureInfo digits = india ? India : Inv;
             return new List<NetRow>
             {
-                new NetRow { Name = "24K", Value = region.Symbol + price.ToString("#,##0", digits), Sub = "999 purity", Change = change },
-                new NetRow { Name = "22K", Value = region.Symbol + (price * 22 / 24).ToString("#,##0", digits), Sub = "916 purity", Change = change },
+                new NetRow { Name = "24K", Value = region.Symbol + price.ToString("#,##0", digits), Sub = india ? ApproxRate : "999 purity", Change = change },
+                new NetRow { Name = "22K", Value = region.Symbol + (price * 22 / 24).ToString("#,##0", digits), Sub = india ? ApproxRate : "916 purity", Change = change },
             };
+        }
+
+        // The line under the prices, saying where they come from.
+        public static string GoldNote(List<NetRow> rows)
+        {
+            string from = rows.Count > 0 ? rows[0].Sub ?? "" : "";
+            if (from == BenchmarkRate) return "India benchmark (IBJA) plus 3% GST";
+            if (from == ApproxRate) return "Approximate: world price plus duty and GST";
+            return "International spot, before local taxes";
         }
 
         static object Get(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
@@ -357,7 +400,7 @@ namespace MacDock
                     }
                 }
             }
-            if (size == 0 && i.Type == "gold") T(g, f.Stamp, 9.5f, false, Dim, 14, 144, 140, 14);
+            if (size == 0 && i.Type == "gold") T(g, (rows.Count > 0 && rows[0].Sub == "approximate" ? "Approx. · " : "") + f.Stamp, 9.5f, false, Dim, 14, 144, 178, 14);
         }
 
         static void GoldBody(Graphics g, RectangleF r, List<NetRow> rows, int size)
@@ -371,7 +414,7 @@ namespace MacDock
                 T(g, q.Value, size == 2 ? 36 : size == 1 ? 25 : 21, false, Ink, size == 2 ? x + 10 : x - 1, y + 17, size == 1 ? 156 : r.Width - 28, size == 2 ? 44 : 30);
                 if (size > 0) T(g, Percent(q.Change) + " today", 11.5f, true, q.Change >= 0 ? Green : Red, size == 2 ? x + 12 : x, y + (size == 2 ? 63 : 52), 150, 16);
             }
-            if (size > 0) T(g, "International spot, before local taxes", 10.5f, false, Dim, 16, r.Height - 24, r.Width - 32, 16);
+            if (size > 0) T(g, DeskNet.GoldNote(rows), 10.5f, false, Dim, 16, r.Height - 24, r.Width - 32, 16);
         }
 
         static void SipTag(Graphics g, float x, float y)
@@ -400,7 +443,7 @@ namespace MacDock
             float y = size == 2 ? 108 : 34, row = size == 2 ? 54 : 31;
             foreach (Fund f in l.Take(4))
             {
-                string nav = f.Price > 0 ? "NAV " + f.Price.ToString("0.00", Inv) : "NAV not set", worth = f.Value > 0 ? DeskNet.Rupees(f.Value) : "";
+                string nav = f.Price > 0 ? "NAV " + f.Price.ToString("0.00", Inv) : DeskNet.Funds.On ? "NAV not set" : "Live NAV is off", worth = f.Value > 0 ? DeskNet.Rupees(f.Value) : "";
                 if (size == 0)
                 {
                     T(g, f.Name, 11, true, Ink, 16, y, 136, 15);
@@ -461,7 +504,7 @@ namespace MacDock
                 T(g, Percent(q.Change) + " today", 14, true, q.Change >= 0 ? Green : Red, 48, y + 122, 300, 20);
             }
             if (f.Cache.Rows.Count == 0) T(g, !NetCfg.Allowed ? "Allow internet features in Settings" : f.On ? (f.Failed ? "Offline" : "Loading...") : "Switch it on below", 16, false, Dim, 28, 250, 464, 24, StringAlignment.Center);
-            Para(g, "Worked out from the international price. Shop rates add local taxes and margins.", 12, Dim, new RectangleF(28, 420, 464, 42));
+            Para(g, DeskNet.GoldNote(f.Cache.Rows) + ". Shop bills add making charges.", 12, Dim, new RectangleF(28, 420, 464, 42));
             NetBar(g, f, hits);
         }
 
@@ -603,6 +646,12 @@ namespace MacDock
             string title = m == null ? "Not Playing" : m.Title, artist = m == null ? "Nothing playing yet" : m.Artist;
             bool playing = m != null && m.Playing;
             var faint = Color.FromArgb(50, Ink);
+            if (m != null && !DeskExpand.Enabled) // nothing to expand into: the cover and title open the app
+            {
+                if (i.Size == 0) OpenOn(hits, new RectangleF(14, 14, 64, 64), new RectangleF(14, 83, 140, 32));
+                else if (i.Size == 1) OpenOn(hits, new RectangleF(14, 14, 136, 136), new RectangleF(164, 28, 136, 41));
+                else OpenOn(hits, new RectangleF(66, 16, 212, 212), new RectangleF(20, 236, 304, 40));
+            }
             if (i.Size == 0)
             {
                 AlbumArt(g, m, new RectangleF(14, 14, 64, 64), 10);
@@ -636,6 +685,7 @@ namespace MacDock
             MediaInfo m = MacDock.Feed.Media;
             T(g, "Apple Music", 13, true, MusicRed, 420, 24, 80, 18, StringAlignment.Far);
             AlbumArt(g, m, new RectangleF(100, 56, 320, 320), 20);
+            if (m != null) OpenOn(hits, new RectangleF(100, 56, 320, 320), new RectangleF(40, 386, 440, 52));
             T(g, m == null ? "Not Playing" : m.Title, 21, true, Ink, 40, 386, 440, 28, StringAlignment.Center);
             T(g, m == null ? "" : m.Artist, 15, false, MusicRed, 40, 416, 440, 22, StringAlignment.Center);
             Progress(g, new RectangleF(60, 450, 400, 6), Color.FromArgb(50, Ink), MusicRed, hits, true);

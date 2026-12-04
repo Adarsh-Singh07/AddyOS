@@ -1,8 +1,15 @@
 # Changelog
 
 ## Unreleased
+### Added
+- **Dictation**: real-time (or wait-for-pause) macOS-style voice typing with a glass microphone pill, Esc or click to stop, spoken punctuation and your own start/stop and hold-to-talk shortcuts (Ctrl+Alt+D by default). Settings > Dictation; also a Control Center control. Speech is recognised on the PC: a downloadable streaming engine (sherpa-onnx, Indian-English Zipformer, words as you speak) with optional Whisper correction, Whisper alone, or Windows; Settings lists them with download, delete and CPU guidance; online recognition is an optional switch. A round Siri bubble springs open and follows your voice, and a menu bar mic starts or stops it.
+- **Capture shortcuts**: Settings > Screenshots & Recording can set your own keys for full screen, selection, window and start/stop recording. None are assigned by default. Window recording has its own shortcut, and the page is regrouped. Capture shortcuts also accept single special keys (PrintScreen, Insert, Pause, media keys), as sent by many Fn combinations. Window capture also picks desktop widgets and the desktop itself. Esc cancels a running recording and discards it (can be turned off).
+- **Share in Notes**: a Share button and right-click item to copy, mail, share through Windows, export (Markdown, text, PDF) or print a note or the selected text.
+- **Lock Menu Bar Items**: right-click the menu bar (or Settings > Menu Bar) to stop status items being dragged, reordered or removed.
 ### Fixed
 - A pinned folder no longer turns into a tinted MacDock logo when Windows can't deliver its icon (busy or missing drive): the Dock draws a folder and keeps retrying until the real icon is back.
+- Uninstall questions are now macOS-style glass alerts with the app's icon and readable buttons (the old buttons were blank in Dark Mode).
+- The Uninstall question in Launchpad no longer disappears together with Launchpad, which left Uninstall doing nothing.
 - **Uninstall in Launchpad** now handles every kind of app: registered programs, Windows Installer (MSI) products, Store apps (removed directly), portable apps (folder to the Recycle Bin after confirming), leftover web-link or help shortcuts, and broken uninstall entries. It asks for administrator rights only when needed, offers Retry or Windows Settings on failure, and never takes a browser or other program with a shortcut that only opens it.
 - Dock magnification, bounce and hide, and the other animations, now run at the same speed on every monitor, whatever its refresh rate.
 - The Dock no longer jumps for a moment when it gets wider or narrower, such as when a window is minimized into it.
@@ -10,6 +17,7 @@
 - Window previews no longer flash black rectangles before the windows appear; they fade in with the card.
 ### Added
 - **Launchpad hover animation**: icons grow gently and smoothly under the pointer and dip when pressed, like macOS (Settings > Launchpad > Hover animation).
+- **All Apps and Hidden categories in Launchpad**: All Apps (first chip) lists every app and your folders; Hidden (last chip) lists hidden apps, where right-click unhides them. Single apps can now be hidden too (right-click > Hide App).
 - **Hide folders in Launchpad**: right-click a folder and choose Hide Folder (unhide it in Settings > Launchpad), or switch off "Show folders in Launchpad" to show their apps on their own. Hidden apps can still be searched for.
 - **Hide the status bar**: Settings > Menu Bar > Status bar can switch the bar off, or auto-hide it (it slides back when the pointer rests on the top screen edge, also over fullscreen apps). Windows get the space back.
 - **Touchpad gestures** (Settings > Touchpad Gestures, off by default): 3 or 4 fingers up for Mission Control, down for App Expose, left or right to switch desktops; pinch for Launchpad, spread for the desktop; two fingers from the right edge for notifications or Control Center; optional three-finger drag. Overview and Launchpad follow the fingers. Not yet verified on a physical touchpad.

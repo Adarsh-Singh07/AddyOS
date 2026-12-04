@@ -31,7 +31,10 @@ namespace MacDock
             int offset = (int)Math.Round(scroll.Value);
             foreach (Tile t in tiles)
                 if (t.Folder != null && string.Equals(t.Folder, folder, StringComparison.OrdinalIgnoreCase))
-                    return new PointF(t.IconRect.Left + t.IconRect.Width / 2f, t.IconRect.Top + t.IconRect.Height / 2f - offset);
+                {
+                    Rectangle icon = t.IconRect; Shift(ref icon, offset);
+                    return new PointF(icon.Left + icon.Width / 2f, icon.Top + icon.Height / 2f);
+                }
             Rectangle pn = PanelRect;
             return new PointF(pn.Left + pn.Width / 2f, pn.Top + pn.Height / 2f);
         }
@@ -211,6 +214,7 @@ namespace MacDock
         void Wheel(int delta, bool horizontal, Point at)
         {
             if (page != Page.Apps || delta == 0 || dragSource != null) return;
+            if (fullStyle) { FullWheel(delta, horizontal); return; }
             int now = Environment.TickCount;
             if (unchecked(now - wheelTick) > GestureGapMs) { wheelTouch = false; swiped = false; sumX = sumY = 0; edgeSpent = 0; lastPush = 0; }
             wheelTick = now;
@@ -261,13 +265,13 @@ namespace MacDock
         // Position shown for an unstretched position: 1:1 inside the content, ever stiffer past an end.
         double Stretch(double v)
         {
-            double edge = ClampScroll(v), over = v - edge, room = Math.Max(1, ContentArea.Height);
+            double edge = ClampScroll(v), over = v - edge, room = Math.Max(1, fullStyle ? Width : ContentArea.Height);
             return over == 0 ? v : edge + Math.Sign(over) * room * (1 - 1 / (Math.Abs(over) * 0.55 / room + 1));
         }
 
         double Unstretch(double shown)
         {
-            double edge = ClampScroll(shown), over = shown - edge, room = Math.Max(1, ContentArea.Height);
+            double edge = ClampScroll(shown), over = shown - edge, room = Math.Max(1, fullStyle ? Width : ContentArea.Height);
             double part = Math.Min(0.9, Math.Abs(over) / room);
             return over == 0 ? shown : edge + Math.Sign(over) * part * room / (0.55 * (1 - part));
         }
@@ -280,7 +284,7 @@ namespace MacDock
             double want = ClampScroll(scrollGoal) + move, goal = ClampScroll(want);
             if (want != goal) scroll.Velocity = Math.Sign(want - goal) * Math.Min(900, Math.Abs(want - goal) * 10);
             edgeSpent = 0;
-            Glide(goal, 16);
+            Glide(goal, 12);
         }
 
         // Windows sends a touchpad's own inertia as more wheel messages, with no "fingers lifted" signal: shrinking
@@ -335,12 +339,12 @@ namespace MacDock
             else if (scrollMode == Scrolls.Touch)
             {
                 // A short, stiff follow evens out the touchpad's uneven message timing; silence means the fingers left.
-                if (unchecked(Environment.TickCount - wheelTick) > 80) Glide(ClampScroll(scrollGoal), 15);
+                if (unchecked(Environment.TickCount - wheelTick) > 80) Glide(fullStyle ? gridPage * Width : ClampScroll(scrollGoal), 15);
                 else { held = true; scroll.Step(scrollGoal, 45, 1, dt); }
             }
             if (scrollMode == Scrolls.Glide && !scroll.IsSettled(scrollGoal, 0.3))
             {
-                scroll.Step(scrollGoal, glideOmega, glideOmega == 16 ? 0.92 : 1, dt);
+                scroll.Step(scrollGoal, glideOmega, 1, dt); // critically damped: nothing wobbles
                 held = true;
                 if (scroll.IsSettled(scrollGoal, 0.3)) scroll.Snap(scrollGoal);
             }
@@ -505,7 +509,7 @@ namespace MacDock
                 {
                     g.FillPath(fill, cp);
                     if (!on && !GlassRim.Around(g, r, panelStyle ? Px(9) : 17)) g.DrawPath(rim, cp);
-                    g.DrawString(Categories[i], ChipFont, text, r, Typography.Format(StringAlignment.Center));
+                    g.DrawStringAA(Categories[i], ChipFont, text, r, Typography.Format(StringAlignment.Center));
                 }
             }
             g.Restore(st);

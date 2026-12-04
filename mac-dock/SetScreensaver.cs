@@ -43,12 +43,18 @@ namespace MacDock
             Note("Lock Screen in MacDock animates first; Win + L locks at once.");
             Note("Windows shows a still picture on its lock screen.");
 
+            Head("More settings");
+            SubPageCard("screensaver-standby", "screensaver-media");
+        }
+
+        void StandByPage()
+        {
             Head("StandBy screens");
             Note("Click a picture to include or remove that screen.");
             StandByGalleryOnPage();
 
             Head("StandBy options");
-            c = NewCard();
+            SetCard c = NewCard();
             PickerRow(c, "Clock colour", StandByState.ColourNames, Math.Max(0, Array.IndexOf(StandByState.Colours, Saver.StandByColour)),
                 i => { SetCfg.Set("standby-colour", StandByState.Colours[i], false); return true; }, "Couldn't save");
             string[] night = { "off", "auto", "on" };
@@ -74,8 +80,12 @@ namespace MacDock
             Note("Hold on a widget stack to edit it.");
             Note("Drag sideways or use the arrow keys to change screens.");
 
+        }
+
+        void SaverMediaPage()
+        {
             Head("Photos");
-            c = NewCard();
+            SetCard c = NewCard();
             Info(c, "Folder", Saver.PhotoFolder ?? "Not chosen");
             Link(c, "Choose photo folder...", null, () => PickSaverFolder("screensaver-photos", Saver.PhotoFolder, "Choose the folder of photos to show"));
 
@@ -84,7 +94,7 @@ namespace MacDock
             Info(c, "Source", Saver.VideoPath ?? "Not chosen");
             Link(c, "Choose a video file...", null, () =>
             {
-                using (var d = new OpenFileDialog { Title = "Choose a video for the screensaver", Filter = "Videos|*.mp4;*.mov;*.m4v;*.wmv;*.mkv;*.avi;*.webm|All files|*.*" })
+                using (var d = new MacOpenDialog { Title = "Choose a video for the screensaver", Filter = "Videos|*.mp4;*.mov;*.m4v;*.wmv;*.mkv;*.avi;*.webm|All files|*.*" })
                     if (d.ShowDialog(this) == DialogResult.OK) { SetCfg.Set("screensaver-video", d.FileName, false); BeginInvoke((Action)(() => BuildPage(current))); }
             });
             Link(c, "Choose a video folder...", null, () => PickSaverFolder("screensaver-video", Saver.VideoPath, "Choose a folder of videos; they play in turn"));
@@ -137,7 +147,7 @@ namespace MacDock
 
         void PickSaverFolder(string key, string now, string title)
         {
-            using (var d = new FolderBrowserDialog { Description = title, ShowNewFolderButton = false })
+            using (var d = new MacFolderDialog { Description = title, ShowNewFolderButton = false })
             {
                 if (now != null && Directory.Exists(now)) d.SelectedPath = now;
                 if (d.ShowDialog(this) != DialogResult.OK) return;

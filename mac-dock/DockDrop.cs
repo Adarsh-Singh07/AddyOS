@@ -1,6 +1,7 @@
 // Drag-and-drop helpers for the dock: open files with an app, move/copy/link files into a folder (Explorer's rules).
 
 using System;
+using System.Drawing;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -108,7 +109,7 @@ namespace MacDock
                             pTo = folder + "\0\0",
                             fFlags = 0x40 | 0x200 // FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR
                         };
-                        SHFileOperationW(ref op);
+                        Run(op, files, folder);
                     }
                 }
                 catch { }
@@ -117,6 +118,40 @@ namespace MacDock
             t.SetApartmentState(ApartmentState.STA);
             t.IsBackground = true;
             t.Start();
+        }
+
+        // The shell does the work silently; the questions and the progress are MacDock's own.
+        static void Run(SHFILEOPSTRUCT op, string[] files, string folder)
+        {
+            string into = folder.TrimEnd((char)92);
+            bool sameFolder = files.All(f => string.Equals(Path.GetDirectoryName(f.TrimEnd((char)92)), into, StringComparison.OrdinalIgnoreCase));
+            int taken = sameFolder ? 0 : files.Count(f => { string to = Path.Combine(folder, Path.GetFileName(f.TrimEnd((char)92))); return File.Exists(to) || Directory.Exists(to); });
+            if (sameFolder && op.wFunc == 2) op.fFlags |= 0x8; // a copy beside the original gets a new name
+            if (taken > 0)
+            {
+                using (Bitmap logo = DockForm.Logo())
+                using (var ask = new MacAlert(taken == 1 ? "An item with the same name is already there" : taken + " items with the same names are already there",
+                    "Keep Both renames the new ones. Replace overwrites; folders are merged.", logo, new[] { "Keep Both", "Replace", "Stop" }, 0, 1))
+                {
+                    ask.ShowDialog();
+                    if (ask.Answer == "Stop") return;
+                    op.fFlags |= (ushort)(ask.Answer == "Replace" ? 0x10 : 0x18); // no more questions; Keep Both also renames
+                }
+            }
+            op.fFlags |= 0x4 | 0x400; // silent, errors reported below
+            int code = 0;
+            using (var done = new ManualResetEvent(false))
+            {
+                var work = new Thread(() => { try { code = SHFileOperationW(ref op); } finally { done.Set(); } });
+                work.SetApartmentState(ApartmentState.STA);
+                work.IsBackground = true;
+                work.Start();
+                if (!done.WaitOne(700))
+                    using (var sheet = new MacProgress(op.wFunc == 1 ? "Moving..." : "Copying...", done)) sheet.ShowDialog();
+                done.WaitOne();
+                work.Join();
+            }
+            if (code != 0 && code != 1223) MacBox.Show("Some items couldn't be " + (op.wFunc == 1 ? "moved" : "copied") + " (error 0x" + code.ToString("X") + ").");
         }
 
         static void MakeLinks(string[] files, string folder)

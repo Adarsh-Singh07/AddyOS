@@ -141,7 +141,7 @@ namespace MacDock
             if (args.Length >= 5 && args[0].Equals("--tour-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = OnboardingForm.Shot(args.Skip(1).ToArray()); return; }
             if (args.Length == 6 && args[0].Equals("--whatsnew-shot", StringComparison.OrdinalIgnoreCase)) { Environment.ExitCode = WhatsNewForm.Shot(args.Skip(1).ToArray()); return; }
             // "--update-banner <text>": the update banner alone on screen for 12 s, for visual checks. Writes no settings.
-            if (args.Length == 2 && args[0] == "--update-banner") { Typography.Configure(AppPaths.Config); Theme.Refresh(); Motion.Refresh(); UpdateToast.Post(args[1], 12); var end = new Timer { Interval = 13000 }; end.Tick += (s, e) => Application.ExitThread(); end.Start(); Application.Run(); return; }
+            if (args.Length >= 2 && args[0] == "--update-banner") { Typography.Configure(AppPaths.Config); Theme.Refresh(); Motion.Refresh(); var go = new Timer { Interval = 10 }; go.Tick += (s, e) => { go.Stop(); UpdateToast.Post(args[1], 12); for (int i = 2; i < args.Length; i++) ScreenCapture.Toast(args[i]); }; go.Start(); var end = new Timer { Interval = 13000 }; end.Tick += (s, e) => Application.ExitThread(); end.Start(); Application.Run(); return; }
             { int sb = Array.FindIndex(args, a => a.Equals("--scroll-bench", StringComparison.OrdinalIgnoreCase)); if (sb >= 0 && sb + 1 < args.Length) { Environment.ExitCode = SettingsForm.ScrollBench(args[sb + 1]); return; } }
 
             { int ib = Array.FindIndex(args, a => a.Equals("--island-bench", StringComparison.OrdinalIgnoreCase)); if (ib >= 0 && ib + 1 < args.Length) { Environment.ExitCode = IslandForm.Bench(args[ib + 1]); return; } }
@@ -149,6 +149,8 @@ namespace MacDock
             // "MacDock.exe --send <file>" (Explorer right-click verb): queue the file for the LocalSend panel in the running dock.
             if (args.Length >= 2 && args[0].Equals("--send", StringComparison.OrdinalIgnoreCase)) { LocalSend.QueueSend(args.Skip(1).ToArray()); return; }
 
+            if (AppPaths.TestProfile != null && args.Length == 4 && args[2] == "--pcmanager-shot") { Environment.ExitCode = PCManagerApp.Shot(args[3]); return; }
+            if (AppPaths.TestProfile != null && args.Length == 4 && args[2] == "--launchpad-shot") { Environment.ExitCode = MissionControl.Shot(args[3]); return; }
             if (AppPaths.TestProfile != null) { Environment.ExitCode = WidgetTest.Run(); return; } // widgets alone, on their own files
 
             // "MacDock.exe --shortcut" (Install.bat): the Start Menu shortcut, so the script needs no PowerShell.
@@ -168,6 +170,7 @@ namespace MacDock
             if (args.Length > 1 && args[0] == "--uninstall-cleanup") { Environment.ExitCode = UninstallFlow.Helper(args); return; }
             if (args.Length == 2 && args[0] == "--uninstall-plan") { Environment.ExitCode = UninstallFlow.PlanAll(args[1]); return; }
             if (args.Length == 2 && args[0] == "--uninstall-selftest") { Environment.ExitCode = UninstallFlow.SelfTest(args[1]); return; }
+            if (args.Length == 2 && args[0] == "--phone-selftest") { Environment.ExitCode = PhoneLink.SelfTest(args[1]); return; }
             if (args.Length == 2 && args[0] == "--uninstall-alerts") { Environment.ExitCode = UninstallFlow.Alerts(args[1]); return; }
 
             // "MacDock.exe --quit" asks the running instance to exit for good (used for rebuilds).
@@ -217,7 +220,7 @@ namespace MacDock
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Log("UNHANDLED (terminating=" + e.IsTerminating + ") " + e.ExceptionObject);
                 System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, e) => Log("UNOBSERVED " + e.Exception);
                 Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => Log("SessionEnding reason=" + e.Reason);
-System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { var sw = Stopwatch.StartNew(); var df = Control.DefaultFont; Log("DefaultFont warmed in " + sw.ElapsedMilliseconds + " ms"); } catch (Exception ex) { Log(ex); } }); Program.T("main-enter"); Theme.Refresh(); Program.T("theme");
+System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { var sw = Stopwatch.StartNew(); var df = Control.DefaultFont; Log("DefaultFont warmed in " + sw.ElapsedMilliseconds + " ms"); } catch (Exception ex) { Log(ex); } }); Program.T("main-enter"); Styles.Load(); Theme.Refresh(); Program.T("theme");
                 Motion.Refresh();
                 Wallpapers.Sync();
 try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { } // stay responsive while builds load the PC
@@ -314,10 +317,13 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     StageManager.Start();
                     DeskWidgets.Start();
                     SettingsForm.PrewarmSoon(9000);
+                    TaskMgr.PrewarmFonts(6000);
+                    PcAuto.Start();
+                    QuickLook.Start();
                     { var obT = new Timer { Interval = 2500 }; obT.Tick += (s4, e4) => { obT.Stop(); obT.Dispose(); OnboardingForm.ShowIfFirstRun(); }; obT.Start(); } // first-run tour, after the dock is up
                     foreach (int ms in new[] { 1500, 3000, 4500, 6000, 8000, 10000, 13000, 16000, 20000, 25000, 30000 }) { var st = new Timer { Interval = ms }; st.Tick += (s2, e2) => { ((Timer)s2).Stop(); MemTrim.Now(true); }; st.Start(); startupTrims.Add(st); }
                     AppDomain.CurrentDomain.UnhandledException += (s, e) => { if (!QuitRequested) Relaunch(); };
- T("run-loop"); RecHotkey.Apply(); Application.Run(dock);
+ T("run-loop"); RecHotkey.Apply(); CaptureKeys.Apply(); EmojiKeys.Apply(); EmojiSuggest.Apply(); Application.Run(dock);
                 }
                 catch (Exception ex) { Program.Log(ex); }
                 finally
@@ -423,7 +429,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                         ui.BeginInvoke((Action)(() => answered.Set()));
                         if (answered.Wait(200)) continue;
                         string mark = Mark;
-                        if (!answered.Wait(300) && (!dumped || unchecked(Environment.TickCount - dumpedAt) > 60000)) { dumped = true; dumpedAt = Environment.TickCount; DumpUiStack(uiThread); }
+                        if (!answered.Wait(300) && (!dumped || unchecked(Environment.TickCount - dumpedAt) > 10000)) { dumped = true; dumpedAt = Environment.TickCount; DumpUiStack(uiThread); }
                         answered.Wait(60000);
                         if (sw.ElapsedMilliseconds < 55000) Log("UI SLOW " + sw.ElapsedMilliseconds + " ms mark=" + mark);
                     }
@@ -810,7 +816,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             "# Use \"Label | target\" to give an item a custom name. A line with --- starts the right-hand section.",
             "# @hide-taskbar on   hides the Windows taskbar while the dock runs (use off to keep it).",
             "@hide-taskbar on",
-            "# @font = Family  sets the typeface (Settings > Appearance > Font). Default: SF Pro if you installed it, else Inter.",
+            "# @font = Family  sets the typeface (Settings > Appearance > Font). Default: Inter.",
             "",
             "[start]",
             "%windir%\\explorer.exe",
@@ -1083,7 +1089,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             CaptureCleanup.Start(); // auto delete of old captures
             Saver.Start(); // screensaver idle check
             // Test hook: a line in mac-dock\scratch\click.trigger names a dock item (part of its target); the dock clicks it, like the user would.
-            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want == "@play") { Program.Log("TRIGGER @play"); MediaFeed.TogglePlayPause(); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@whatsnew") { WhatsNewForm.Open(); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
+            { var trig = new Timer { Interval = 400 }; trig.Tick += (s, e) => { try { string tf = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scratch", "click.trigger"); if (!File.Exists(tf)) return; string want = File.ReadAllText(tf).Trim(); File.Delete(tf); if (want.StartsWith("@panel:")) { Program.Log("TRIGGER panel " + want.Substring(7)); foreach (var tb in Application.OpenForms.OfType<TopBar>().ToList()) { tb.OpenPanel(want.Substring(7)); break; } return; } if (want.StartsWith("@record")) { Program.Log("TRIGGER " + want); ScreenCapture.RecordTrigger(want); return; } if (want.StartsWith("@screensaver")) { Saver.Trigger(want); return; } if (want.StartsWith("@quicklook:")) { Program.Log("TRIGGER quicklook"); QuickLook.Show(want.Substring(11)); return; } if (want == "@pcmanager") { PCManagerApp.OpenWindow(); return; } if (want == "@calculator") { CalculatorApp.OpenWindow(); return; } if (want == "@reminders") { RemindersApp.OpenWindow(); return; } if (want == "@calendarapp") { CalendarApp.OpenWindow(); return; } if (want == "@notes") { NotesApp.OpenWindow(); return; } if (want == "@stage") { StageManager.Set(!StageManager.On); return; } if (want == "@play") { Program.Log("TRIGGER @play"); MediaFeed.TogglePlayPause(); return; } if (want.StartsWith("@gesture:", StringComparison.OrdinalIgnoreCase)) { Program.Log("TRIGGER " + want); GestureActions.Trigger(want.Substring(9)); return; } if (want.StartsWith("@ccmedia:")) { GlassPanel.MediaTrigger(want.Substring(9)); return; } if (want == "@whatsnew") { WhatsNewForm.Open(); return; } if (want == "@settings-close") { SettingsForm.CloseForTest(); return; } if (want.StartsWith("@settings:")) { Program.Log("TRIGGER settings page " + want.Substring(10)); SettingsForm.ShowSettings(want.Substring(10)); return; } if (want == "@settings") { Program.Log("TRIGGER settings"); SettingsForm.ShowSettings(); Program.Log("TRIGGER settings done"); return; } Item hit = items.FirstOrDefault(x => x.Target != null && x.Target.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0); Program.Log("TRIGGER click " + want + " -> " + (hit == null ? "none" : hit.Target)); if (hit != null) { var tsw = Stopwatch.StartNew(); Activate(hit); Program.Log("TRIGGER activate took " + tsw.ElapsedMilliseconds + " ms"); } } catch (Exception ex) { Program.Log(ex); } }; trig.Start(); }
 
             Program.T("ctor-a"); LoadConfig(); Program.T("ctor-config");
             ApplyTaskbarSetting(); Program.T("ctor-taskbar");
@@ -1257,6 +1263,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         {
             base.OnHandleCreated(e);
             RegisterToggleKey();
+            CalculatorKey.Apply();
             UpdateReservation();
             Redraw();
         }
@@ -1363,7 +1370,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     g.FillPolygon(b, new[] { new PointF(cx - Px(6), y + h - 0.5f), new PointF(cx + Px(6), y + h - 0.5f), new PointF(cx, y + h + Px(6)) });
                 }
                 using (var tb = new SolidBrush(Color.White))
-                    g.DrawString(Typography.Safe(shown), Typography.FontFor(labelFont, Typography.Safe(shown)), tb, new RectangleF(x, y, w, h), Typography.Format(StringAlignment.Center));
+                    g.DrawStringAA(Typography.Safe(shown), Typography.FontFor(labelFont, Typography.Safe(shown)), tb, new RectangleF(x, y, w, h), Typography.Format(StringAlignment.Center));
             }
         }
 
@@ -1390,8 +1397,9 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
         {
             if (it.Kind == Kind.Minimized && it.Handles.Count > 0 && MinimizedDock.Hidden(it.Handles[0])) return; // its window is flying
             int sz = (int)Math.Round(Math.Min(r.Width, r.Height));
-            if (it.Icon == null || sz < 4 || sz > 320) { if (it.Icon != null) g.DrawImage(it.Icon, r); return; }
-            if (it.ScaledFrom != it.Icon) { it.Scaled.Clear(); it.ScaledFrom = it.Icon; }
+            Bitmap icon = it.Kind == Kind.Minimized || it.Kind == Kind.Widget ? it.Icon : IconGlass.Of(it.Icon); // window pictures and widgets keep their look
+            if (icon == null || sz < 4 || sz > 320) { if (icon != null) g.DrawImage(icon, r); return; }
+            if (it.ScaledFrom != icon) { it.Scaled.Clear(); it.ScaledFrom = icon; }
             Bitmap b;
             if (!it.Scaled.TryGetValue(sz, out b))
             {
@@ -1401,7 +1409,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                 {
                     bg.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     bg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    bg.DrawImage(it.Icon, new Rectangle(0, 0, sz, sz));
+                    bg.DrawImage(icon, new Rectangle(0, 0, sz, sz));
                 }
                 it.Scaled[sz] = b;
             }
@@ -2053,7 +2061,8 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             Program.Mark = "RebuildItems";             if (dragItem != null) return; // the order on screen is mid-change; it is saved when the icon is dropped
 
             Program.Mark = "RebuildItems:config";
-            iconWaitMs = items.Count == 0 ? 600 : 150;
+            // For the first two minutes the dock is up many icons are still loading: it shows placeholders and swaps them in, never waits.
+            iconWaitMs = Visible && (DateTime.Now - startedAt).TotalSeconds < 120 ? 0 : items.Count == 0 ? 600 : 150;
             DockScan.Snap snap = DockScan.Latest;
             if (snap != null && snap.ConfigStamp != DateTime.MinValue && snap.ConfigStamp != configStamp)
             {
@@ -2222,8 +2231,6 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 string exe = MatchRunning(running, e.Target);
                 if (exe != null) pinnedApps.Add(exe); // keeps the running-only duplicate out of the dock
             }
-            string settingsExe = SettingsExe(e.Target, running);
-            if (settingsExe != null) pinnedApps.Add(settingsExe);
             list.Add(NewItem(kind, e.Target, e.Label, e, e.Section, running));
         }
 
@@ -2241,7 +2248,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             // Universal lookup: a running app's window carries its own AppUserModelID, which names the Start-menu entry
             // (proper name + icon) no matter how odd the exe is called.
             List<IntPtr> win;
-            string runKey = kind == Kind.App ? MatchRunning(running, target) : SettingsExe(target, running);
+            string runKey = kind == Kind.App ? MatchRunning(running, target) : null;
             if (runKey != null && !ShellIcons.IsAppsFolderItem(target) && running.TryGetValue(runKey, out win))
             {
                 Program.Mark = "NewItem:aumid " + target;
@@ -2284,6 +2291,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         static readonly Dictionary<uint, string> CmdCache = new Dictionary<uint, string>();
         static readonly Dictionary<string, string[]> AppLnkCache = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<uint> CmdPending = new HashSet<uint>();
+        static readonly HashSet<string> AppLnkPending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // WMI can take seconds; never block the UI thread on it. Unknown pids return "" now and are filled in the background (the 2 s refresh picks them up).
         static string CmdLineOf(uint pid)
         {
@@ -2308,31 +2316,39 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             string name;
             lock (AppDirectory.Names) { if (!AppDirectory.Names.TryGetValue(id, out name)) return null; }
             string[] info;
-            if (!AppLnkCache.TryGetValue(name, out info))
+            bool known;
+            lock (AppLnkCache) { known = AppLnkCache.TryGetValue(name, out info); }
+            if (!known)
             {
-                info = null;
-                try
+                // The Start-menu scan + COM takes ~2 s; never on the UI thread (the 2 s refresh picks the result up).
+                lock (AppLnkCache) { if (!AppLnkPending.Add(name)) return null; }
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                    foreach (string dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) })
+                    string[] scanned = null;
+                    try
                     {
-                        string root = Path.Combine(dir, @"Microsoft\Windows\Start Menu\Programs");
-                        if (!Directory.Exists(root)) continue;
-                        foreach (string f in Directory.GetFiles(root, name + ".lnk", SearchOption.AllDirectories))
+                        dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        foreach (string dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) })
                         {
-                            dynamic sc = sh.CreateShortcut(f);
-                            string args = (string)sc.Arguments ?? "", exe = (string)sc.TargetPath;
-                            int i = args.IndexOf("--app=", StringComparison.OrdinalIgnoreCase);
-                            if (i < 0 || string.IsNullOrEmpty(exe)) continue;
-                            string url = args.Substring(i + 6).Trim().Trim('"');
-                            int sp = url.IndexOf('"'); if (sp >= 0) url = url.Substring(0, sp);
-                            if (url.Length > 0) { info = new[] { Environment.ExpandEnvironmentVariables(exe), url }; break; }
+                            string root = Path.Combine(dir, @"Microsoft\Windows\Start Menu\Programs");
+                            if (!Directory.Exists(root)) continue;
+                            foreach (string f in Directory.GetFiles(root, name + ".lnk", SearchOption.AllDirectories))
+                            {
+                                dynamic sc = sh.CreateShortcut(f);
+                                string args = (string)sc.Arguments ?? "", exe = (string)sc.TargetPath;
+                                int i = args.IndexOf("--app=", StringComparison.OrdinalIgnoreCase);
+                                if (i < 0 || string.IsNullOrEmpty(exe)) continue;
+                                string url = args.Substring(i + 6).Trim().Trim('"');
+                                int sp = url.IndexOf('"'); if (sp >= 0) url = url.Substring(0, sp);
+                                if (url.Length > 0) { scanned = new[] { Environment.ExpandEnvironmentVariables(exe), url }; break; }
+                            }
+                            if (scanned != null) break;
                         }
-                        if (info != null) break;
                     }
-                }
-                catch { }
-                AppLnkCache[name] = info;
+                    catch { }
+                    lock (AppLnkCache) { AppLnkCache[name] = scanned; AppLnkPending.Remove(name); }
+                });
+                return null;
             }
             if (info == null) return null;
             string key = running.Keys.FirstOrDefault(k => string.Equals(k, info[0], StringComparison.OrdinalIgnoreCase));
@@ -2419,6 +2435,8 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         static string DefaultLabel(Kind kind, string target)
         {
             if (target == UacTarget) return "User Account Control";
+            if (target == ActivityTarget) return "Activity Monitor";
+            if (target != null && MacWindow.NameOf(target) != null) return MacWindow.NameOf(target);
             switch (kind)
             {
                 case Kind.Start: return "Start";
@@ -2544,13 +2562,6 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 || it.Target.IndexOf("windows.immersivecontrolpanel_", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
-        // The "ms-settings:" gear is Windows Settings: its open window belongs to that icon (running dot, no second icon).
-        static string SettingsExe(string target, Dictionary<string, List<IntPtr>> running)
-        {
-            if (!target.Equals("ms-settings:", StringComparison.OrdinalIgnoreCase)) return null;
-            return running.Keys.FirstOrDefault(k => k.EndsWith(@"\ImmersiveControlPanel\SystemSettings.exe", StringComparison.OrdinalIgnoreCase));
-        }
-
         void Activate(Item it)
         {
             Program.Mark = "Activate";
@@ -2575,6 +2586,18 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 bool wasOpen = preview is DownloadsFan && previewItem != null && previewItem.Key == it.Key;
                 Program.Mark = "Activate:closing-preview"; if (preview != null) preview.Close(); Program.Mark = "Activate:preview-closed";
                 if (!wasOpen) { ShowPreview(it); if (preview is DownloadsFan) ((DownloadsFan)preview).Pinned = true; }
+                return;
+            }
+            // The Settings gear is MacDock Settings: it opens the window, minimizes it when in front, else brings it back.
+            // Windows Settings is in the gear's right-click menu.
+            if (IsSettingsGear(it))
+            {
+                if (preview != null) preview.Close();
+                MissionControl.DismissForLaunch();
+                IntPtr s = SettingsForm.Window;
+                if (s == IntPtr.Zero || !NativeMethods.IsWindowVisible(s)) SettingsForm.ShowSettings();
+                else if (s == Win32.GetForegroundWindow() && !NativeMethods.IsIconic(s)) Minimize(s);
+                else FocusWindow(s); // restores it, through the genie effect when on
                 return;
             }
             // Like the Windows taskbar: clicking an app with several windows shows its previews (pick one to bring it forward).
@@ -2813,6 +2836,9 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             return names;
         }
 
+        // The icon or widget style changed (Styles.cs): draw again.
+        public void Restyle() { Redraw(); }
+
         // Re-reads every icon, e.g. after the icon pack changed.
         public void RefreshIcons()
         {
@@ -2825,19 +2851,19 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         // The three "add to Dock" prompts. Also reachable from the top bar's logo menu.
         public void PromptAddFolder()
         {
-            using (var d = new FolderBrowserDialog { Description = "Choose a folder to add to the Dock" })
+            using (var d = new MacFolderDialog { Description = "Choose a folder to add to the Dock" })
                 if (d.ShowDialog() == DialogResult.OK) AddPin(d.SelectedPath, d.SelectedPath, 2);
         }
 
         public void PromptAddApp()
         {
-            using (var d = new OpenFileDialog { Title = "Add an app or file to the Dock", DereferenceLinks = false })
+            using (var d = new MacOpenDialog { Title = "Add an app or file to the Dock", DereferenceLinks = false })
                 if (d.ShowDialog() == DialogResult.OK) AddPath(d.FileName);
         }
 
         public void PromptAddWebsite()
         {
-            AddWebsite(Microsoft.VisualBasic.Interaction.InputBox("Website address:", "Add website to the Dock", "https://"));
+            AddWebsite(MacBox.Input("Website address:", "Add website to the Dock", "https://"));
         }
 
         // Used by Mission Control's All Apps view (drag an app onto the dock, or press its + button).
@@ -2964,7 +2990,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             else if (it != null)
             {
                 list.Add(MenuEntry.Item(ItemNames.Display(it.Target, it.Label), null, null)); // header, greyed out
-                if (IsSettingsGear(it)) list.Add(MenuEntry.Item("MacDock Settings...", null, () => { MissionControl.DismissForLaunch(); SettingsForm.ShowSettings(); }));
+                if (IsSettingsGear(it)) list.Add(MenuEntry.Item("Open Windows Settings", null, () => { try { Process.Start("ms-settings:"); } catch (Exception ex) { Program.Log(ex); } }));
 
                 if (it.Handles != null && it.Handles.Count > 0)
                 {
@@ -3069,6 +3095,10 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             if (looks.Count > 0) list.Add(MenuEntry.Menu("Customize", "pencil", looks));
             Wallpapers.AddNext(list);
             list.Add(MenuEntry.Item("Edit Widgets...", null, () => DeskWidgets.OpenGallery()));
+            list.Add(DeskWidgets.HideEntry());
+            var lockIcons = MenuEntry.Item(LockAll ? "Unlock Icon Positions" : "Lock Icon Positions", null, () => SetCfg.SetBool("dock-lock-all", !LockAll));
+            lockIcons.Icon = LockAll ? "lock.open" : "lock";
+            list.Add(lockIcons);
             list.Add(MenuEntry.Menu("Add to Dock", "dock", new List<MenuEntry>
             {
                 MenuEntry.Item("Folder...", null, () => PromptAddFolder()),
@@ -3363,13 +3393,17 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         }
         static Bitmap placeholder;
         int iconWaitMs = 150;
+        readonly DateTime startedAt = DateTime.Now;
 
         void IconReady(string key, Bitmap bmp)
         {
             iconCache[key] = bmp; // a replaced bitmap is left to the GC: an item on screen may still draw it
             iconStamp[key] = new KeyValuePair<long, DateTime>(DockScan.Stamp(key.StartsWith("@") ? null : key), DateTime.UtcNow);
-            RebuildItems();
+            // Icons finish in bursts: one rebuild for the lot, not one each (they added up to seconds of blocked UI).
+            if (iconsIn == null) { iconsIn = new System.Windows.Forms.Timer { Interval = 120 }; iconsIn.Tick += (s, e) => { if (PopAnim.Busy) return; iconsIn.Stop(); RebuildItems(); }; }
+            if (!iconsIn.Enabled) iconsIn.Start();
         }
+        System.Windows.Forms.Timer iconsIn;
 
         static bool IsWebFallback(Item it)
         {
@@ -3379,6 +3413,8 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
 
         static Bitmap BuildIcon(Item it)
         {
+            if (it.Target == ActivityTarget) return Tile(ActivityIcon.Render(256));
+            if (it.Target != null && MacWindow.NameOf(it.Target) != null) return IconPack.ForName(MacWindow.NameOf(it.Target)) ?? Tile(MacWindow.IconOf(it.Target));
             if (it.Target == UacTarget) { try { return Tile(SystemIcons.Shield.ToBitmap()); } catch { } }
             if (it.Kind == Kind.App)
             {
@@ -3903,10 +3939,10 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
                 if (pid == self)
                 {
-                    // MacDock's own windows are hidden from the dock, except the Settings window: minimizing it keeps it here.
+                    // MacDock's own windows are hidden from the dock, except Settings and Activity Monitor: minimizing keeps them here.
                     var title = new StringBuilder(64);
                     Win32.GetWindowText(hWnd, title, title.Capacity);
-                    if (title.ToString() != "MacDock Settings") return true;
+                    if (title.ToString() != "MacDock Settings" && hWnd != TaskMgr.WindowHandle && !MacWindow.IsOne(hWnd)) return true;
                 }
 
                 // Owned windows (dialogs, pop-ups) are not taskbar buttons unless they ask for one, like the native taskbar.
@@ -3970,6 +4006,9 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     }
                 }
 
+                if (hWnd == TaskMgr.WindowHandle) exe = ActivityTarget; // its own tile and icon, not MacDock's
+                string ownApp = MacWindow.TargetOf(hWnd); if (ownApp != null) exe = ownApp;
+
                 List<IntPtr> handles;
                 if (!result.TryGetValue(exe, out handles))
                 {
@@ -3984,6 +4023,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
         }
 
         internal const string UacTarget = "uac:pending";
+        internal const string ActivityTarget = "macdock:activity";
         static readonly HashSet<IntPtr> UacSurfaced = new HashSet<IntPtr>();
 
         // Restores each pending UAC prompt once, which makes Windows switch to the secure desktop (what a taskbar click does).

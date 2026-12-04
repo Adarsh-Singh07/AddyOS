@@ -93,13 +93,16 @@ namespace MacDock
         {
             public IClient Client;
             public ICapture Capture;
+            public bool Loopback, Lost;
+            public string Wanted, Id; // Wanted null: follow the default device
             readonly short[] ring = new short[Rate * 2]; // one second, stereo
             int head, count;
 
             public void Pull()
             {
                 int packet;
-                while (Capture.GetNextPacketSize(out packet) == 0 && packet > 0)
+                int hr;
+                while ((hr = Capture.GetNextPacketSize(out packet)) == 0 && packet > 0)
                 {
                     IntPtr data; int frames, flags; long a, b;
                     if (Capture.GetBuffer(out data, out frames, out flags, out a, out b) != 0) return;
@@ -113,6 +116,12 @@ namespace MacDock
                             if (count < ring.Length) count++; else head = (head + 1) % ring.Length;
                         }
                 }
+                if (hr < 0) Lost = true; // the device was unplugged or reconfigured
+            }
+
+            public void Close()
+            {
+                try { Client.Stop(); Marshal.ReleaseComObject(Capture); Marshal.ReleaseComObject(Client); } catch { }
             }
 
             public void Clear() { lock (ring) head = count = 0; }
@@ -144,8 +153,9 @@ namespace MacDock
             if (mic) Open(e, false, micId);
             pump = new Thread(() =>
             {
-                while (!stop)
+                for (int tick = 1; !stop; tick++)
                 {
+                    if (tick % 100 == 0) try { Follow(); } catch (Exception ex) { Program.Log("Recorder audio device: " + ex.Message); }
                     foreach (Source s in sources) try { s.Pull(); } catch { }
                     Thread.Sleep(10);
                 }
@@ -153,8 +163,31 @@ namespace MacDock
             pump.Start();
         }
 
+        // About once a second: headphones plugged in or the output switched mid-recording must not silence the rest.
+        void Follow()
+        {
+            var e = (IEnumerator)CoreAudio.NewEnumerator();
+            foreach (Source s in sources)
+            {
+                IDevice d; string id;
+                if (!s.Lost && s.Wanted != null) continue;
+                if (e.GetDefaultAudioEndpoint(s.Loopback ? 0 : 1, 0, out d) != 0 || d.GetId(out id) != 0) continue;
+                if (!s.Lost && id == s.Id) continue;
+                s.Close();
+                s.Lost = !Connect(e, s);
+            }
+        }
+
         void Open(IEnumerator e, bool loopback, string id)
         {
+            var s = new Source { Loopback = loopback, Wanted = loopback ? null : id };
+            if (Connect(e, s)) sources.Add(s);
+        }
+
+        bool Connect(IEnumerator e, Source s)
+        {
+            bool loopback = s.Loopback;
+            string id = s.Wanted;
             IntPtr format = IntPtr.Zero;
             string what = loopback ? "System audio" : "Microphone";
             try
@@ -164,7 +197,7 @@ namespace MacDock
                 if (d == null && e.GetDefaultAudioEndpoint(loopback ? 0 : 1, 0, out d) != 0) throw new InvalidOperationException("no device");
                 Guid iid = typeof(IClient).GUID; object o;
                 Marshal.ThrowExceptionForHR(d.Activate(ref iid, 23, IntPtr.Zero, out o));
-                var s = new Source { Client = (IClient)o };
+                s.Client = (IClient)o;
                 var f = new WaveFormat { Tag = 1, Channels = 2, Rate = Rate, BytesPerSec = Rate * 4, Align = 4, Bits = 16 };
                 format = Marshal.AllocCoTaskMem(Marshal.SizeOf(typeof(WaveFormat)));
                 Marshal.StructureToPtr(f, format, false);
@@ -174,12 +207,14 @@ namespace MacDock
                 Marshal.ThrowExceptionForHR(s.Client.GetService(ref capture, out c));
                 s.Capture = (ICapture)c;
                 Marshal.ThrowExceptionForHR(s.Client.Start());
-                sources.Add(s);
+                d.GetId(out s.Id);
+                return true;
             }
             catch (Exception ex)
             {
                 Program.Log("Recorder " + what + ": " + ex.Message);
                 Warning = what + " is unavailable" + (ex is UnauthorizedAccessException ? " (Windows privacy settings)" : "");
+                return false;
             }
             finally { if (format != IntPtr.Zero) Marshal.FreeCoTaskMem(format); }
         }
@@ -204,7 +239,7 @@ namespace MacDock
         {
             stop = true;
             if (pump != null) pump.Join(500);
-            foreach (Source s in sources) try { s.Client.Stop(); Marshal.ReleaseComObject(s.Capture); Marshal.ReleaseComObject(s.Client); } catch { }
+            foreach (Source s in sources) s.Close();
             sources.Clear();
         }
     }

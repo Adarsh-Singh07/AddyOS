@@ -197,67 +197,14 @@ namespace MacDock
     }
 
     // Password prompt for a secured network; stays open with the error until the connection works or the user cancels.
-    sealed class WifiPasswordForm : Form
+    static class WifiPasswordForm
     {
-        static WifiPasswordForm open;
+        static MacSheet open;
 
         public static void Ask(WifiNetwork n, string error)
         {
             if (open != null && !open.IsDisposed) open.Close();
-            open = new WifiPasswordForm(n, error);
-            open.Show();
-            open.Activate();
-        }
-
-        WifiPasswordForm(WifiNetwork n, string error)
-        {
-            float s = Math.Max(1f, Dpi.Of(Screen.FromPoint(Cursor.Position).WorkingArea));
-            Func<int, int> px = v => (int)Math.Round(v * s);
-            Font = Typography.Text(10f);
-            AutoScaleMode = AutoScaleMode.None;
-            Text = "Wi-Fi";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; TopMost = true;
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(px(380), px(176));
-            try { Icon = DockForm.LogoIcon(); } catch { }
-
-            var title = new Label { Text = "Password for \"" + n.Name + "\"", UseMnemonic = false, AutoEllipsis = true, Bounds = new Rectangle(px(16), px(14), px(348), px(24)) };
-            var box = new TextBox { UseSystemPasswordChar = true, MaxLength = 64, Bounds = new Rectangle(px(16), px(42), px(348), px(28)) };
-            var show = new CheckBox { Text = "Show password", Bounds = new Rectangle(px(16), px(74), px(200), px(24)) };
-            var status = new Label { Text = error ?? "", Bounds = new Rectangle(px(16), px(102), px(348), px(24)), ForeColor = Color.Firebrick };
-            var join = new Button { Text = "Join", Enabled = false, Bounds = new Rectangle(px(180), px(132), px(88), px(30)) };
-            var cancel = new Button { Text = "Cancel", Bounds = new Rectangle(px(276), px(132), px(88), px(30)) };
-            Controls.AddRange(new Control[] { title, box, show, status, join, cancel });
-            AcceptButton = join; CancelButton = cancel;
-
-            bool busy = false;
-            show.CheckedChanged += (a, e) => box.UseSystemPasswordChar = !show.Checked;
-            box.TextChanged += (a, e) => join.Enabled = !busy && box.TextLength >= 8;
-            cancel.Click += (a, e) => Close();
-            join.Click += (a, e) =>
-            {
-                string key = box.Text;
-                busy = true; join.Enabled = false;
-                status.ForeColor = SystemColors.ControlText; status.Text = "Connecting...";
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    string result = Wifi.Connect(n, key);
-                    try
-                    {
-                        if (IsDisposed) return;
-                        BeginInvoke(new Action(() =>
-                        {
-                            if (result == null) { Close(); return; }
-                            busy = false; join.Enabled = box.TextLength >= 8;
-                            status.ForeColor = Color.Firebrick; status.Text = result;
-                            box.SelectAll(); box.Focus();
-                        }));
-                    }
-                    catch (InvalidOperationException) { }   // closed while connecting
-                });
-            };
-            Shown += (a, e) => box.Focus();
+            open = MacSheet.Password("Password for \"" + n.Name + "\"", "Join", error, key => Wifi.Connect(n, key));
         }
     }
 }

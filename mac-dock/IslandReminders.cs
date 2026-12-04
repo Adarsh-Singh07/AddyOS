@@ -21,6 +21,12 @@ namespace MacDock
         public DateTime Completed = DateTime.MinValue;
         public bool Alerted;
         public string Text = "";
+        public bool Flagged;            // the Reminders app's flag and list ("" is the default list)
+        public string List = "";
+        public string Notes = "";
+        public int Priority;            // 0 none, 1 low, 2 medium, 3 high
+        public bool Sub;                // indented under the reminder above it
+        public int Repeat;              // 0 never, 1 daily, 2 weekly, 3 monthly, 4 yearly
         public bool Done { get { return Completed != DateTime.MinValue; } }
         // Just ticked: stays on screen, filled, for a moment (a second tap takes the tick back).
         public bool Lingering { get { return Done && (DateTime.Now - Completed).TotalSeconds < IslandNotes.Linger; } }
@@ -43,7 +49,7 @@ namespace MacDock
         const int KeepDone = 50;
         const string Stamp = "yyyy-MM-dd'T'HH:mm:ss";
 
-        public sealed class Saved { public string Text, Due, Completed; public bool Alerted; }
+        public sealed class Saved { public string Text, Due, Completed, List, Notes; public bool Alerted, Flagged, Sub; public int Priority, Repeat; }
 
         public static bool On { get { return SetCfg.GetBool("island-notes", true); } }
         static string FilePath { get { return Path.Combine(AppPaths.DataDir, "reminders.json"); } }
@@ -74,7 +80,7 @@ namespace MacDock
                     if (saved != null)
                         foreach (Saved s in saved)
                             if (s != null && !string.IsNullOrEmpty(s.Text))
-                                all.Add(new IslandNote { Text = s.Text, Due = Read(s.Due), Completed = Read(s.Completed), Alerted = s.Alerted });
+                                all.Add(new IslandNote { Text = s.Text, Due = Read(s.Due), Completed = Read(s.Completed), Alerted = s.Alerted, Flagged = s.Flagged, List = s.List ?? "", Notes = s.Notes ?? "", Priority = s.Priority, Repeat = s.Repeat, Sub = s.Sub });
                     return;
                 }
                 if (!File.Exists(OldPath)) return;
@@ -101,7 +107,7 @@ namespace MacDock
             try
             {
                 var saved = new List<Saved>();
-                foreach (IslandNote n in All) saved.Add(new Saved { Text = n.Text, Due = Write(n.Due), Completed = Write(n.Completed), Alerted = n.Alerted });
+                foreach (IslandNote n in All) saved.Add(new Saved { Text = n.Text, Due = Write(n.Due), Completed = Write(n.Completed), Alerted = n.Alerted, Flagged = n.Flagged, List = n.List, Notes = n.Notes, Priority = n.Priority, Repeat = n.Repeat, Sub = n.Sub });
                 Directory.CreateDirectory(AppPaths.DataDir);
                 File.WriteAllText(FilePath + ".tmp", new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(saved), Encoding.UTF8);
                 if (File.Exists(FilePath)) File.Replace(FilePath + ".tmp", FilePath, null);
@@ -125,6 +131,15 @@ namespace MacDock
         public static void Toggle(IslandNote n)
         {
             n.Completed = n.Done ? DateTime.MinValue : DateTime.Now;
+            // completing a repeating reminder leaves the next one in the list
+            if (n.Done && n.Repeat > 0 && n.Due != DateTime.MinValue)
+            {
+                DateTime next = n.Due;
+                do next = n.Repeat == 1 ? next.AddDays(1) : n.Repeat == 2 ? next.AddDays(7) : n.Repeat == 3 ? next.AddMonths(1) : next.AddYears(1);
+                while (next <= DateTime.Now);
+                All.Insert(0, new IslandNote { Text = n.Text, Due = next, Flagged = n.Flagged, List = n.List, Notes = n.Notes, Priority = n.Priority, Repeat = n.Repeat });
+                n.Repeat = 0; // the ticked one is history now; unticking it must not add another
+            }
             var done = All.FindAll(x => x.Done);
             done.Sort((a, b) => b.Completed.CompareTo(a.Completed));
             for (int i = KeepDone; i < done.Count; i++) All.Remove(done[i]);

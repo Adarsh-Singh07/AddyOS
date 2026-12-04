@@ -248,7 +248,7 @@ namespace MacDock
                     if (m > 0 && m < Marks.Length) using (var brush = new SolidBrush(Marks[m])) g.FillRectangle(brush, x, y, run.Item3, px * 1.25f);
                     string safe = Typography.Safe(Doc.Text.Substring(run.Item1, run.Item2 - run.Item1));
                     using (Font f = Typography.Pixel(px, Face(style, para), safe))
-                    using (var brush = new SolidBrush(c)) g.DrawString(safe, f, brush, new PointF(x, y), Tight);
+                    using (var brush = new SolidBrush(c)) g.DrawStringAA(safe, f, brush, new PointF(x, y), Tight);
                     using (var pen = new Pen(c, Math.Max(1f, px / 14f)))
                     {
                         if ((style & RichText.Underline) != 0) g.DrawLine(pen, x, y + px * 1.13f, x + run.Item3, y + px * 1.13f);
@@ -275,7 +275,7 @@ namespace MacDock
                 using (Font f = Typography.Pixel(basePx * 0.95f, FontStyle.Regular, "0"))
                 using (var b = new SolidBrush(ink))
                 using (var sf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
-                    g.DrawString(row.Number + ".", f, b, new RectangleF(box.Left - basePx, box.Top, box.Width + basePx * 1.2f, box.Height), sf);
+                    g.DrawStringAA(row.Number + ".", f, b, new RectangleF(box.Left - basePx, box.Top, box.Width + basePx * 1.2f, box.Height), sf);
             }
             else if (list == RichText.Box) { using (var pen = new Pen(Color.FromArgb(150, ink), 1.5f)) g.DrawEllipse(pen, box); }
             else

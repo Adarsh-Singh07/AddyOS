@@ -66,6 +66,8 @@ namespace MacDock
         public virtual bool Live { get { return false; } }           // true: the open panel repaints every display refresh
         public virtual bool Animating { get { return false; } }      // true: the tile is redrawn every display refresh
         public virtual void Removed() { }                            // switched off: release timers and system state
+        public virtual bool KeepLook { get { return false; } }       // true: the tile is a picture, or styles itself
+        public virtual void DrawOver(Graphics g, int s) { }          // drawn after the App icon style (parts already styled)
 
         // ---- drawing helpers ----
         protected static GraphicsPath RR(RectangleF r, float rad)
@@ -87,7 +89,7 @@ namespace MacDock
             using (var f = face == null ? Typography.Pixel(px, st, t) : Typography.SystemFont(face, px, st, GraphicsUnit.Pixel))
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = h, LineAlignment = v, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(t, f, b, r, sf);
+                g.DrawStringAA(t, f, b, r, sf);
         }
         protected static Color Ramp(float f) { return f > 0.85f ? Color.FromArgb(255, 69, 58) : f > 0.65f ? Color.FromArgb(255, 159, 10) : Color.FromArgb(48, 209, 88); }
     }
@@ -130,6 +132,9 @@ namespace MacDock
             return b;
         }
 
+        // The App icon style changed: every widget tile draws again.
+        public static void Restyle() { sigs.Clear(); Refresh(); }
+
         static Bitmap Render(DockWidget w)
         {
             var bmp = new Bitmap(128, 128, PixelFormat.Format32bppPArgb);
@@ -139,13 +144,26 @@ namespace MacDock
 
         static void Draw(DockWidget w, Bitmap bmp)
         {
-            using (Graphics g = Graphics.FromImage(bmp))
+            try
             {
-                g.Clear(Color.Transparent);
-                g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                try { w.DrawTile(g, 128); } catch (Exception e) { Program.Log(e); }
+                using (Graphics g = Canvas(bmp)) { g.Clear(Color.Transparent); w.DrawTile(g, 128); }
+                // Settings > Appearance > App icon style: the same Dark, Clear and Tinted looks as the app icons (IconGlass.cs).
+                using (Bitmap styled = w.KeepLook ? null : IconGlass.Fresh(bmp))
+                    using (Graphics g = Canvas(bmp))
+                    {
+                        if (styled != null) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImage(styled, new Rectangle(0, 0, 128, 128)); g.CompositingMode = CompositingMode.SourceOver; }
+                        w.DrawOver(g, 128);
+                    }
             }
+            catch (Exception e) { Program.Log(e); }
+        }
+
+        static Graphics Canvas(Bitmap bmp)
+        {
+            Graphics g = Graphics.FromImage(bmp);
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            return g;
         }
 
         static readonly List<KeyValuePair<DateTime, Bitmap>> retired = new List<KeyValuePair<DateTime, Bitmap>>();
@@ -336,9 +354,25 @@ namespace MacDock
         }
         float Measure() { float t = 14 * sc; foreach (WidgetRow r in rows) t += RowH(r); return t; }
 
-        protected override void OnPaint(PaintEventArgs e)
+        PressFx fx;
+        PressFx Fx
         {
-            Graphics g = e.Graphics;
+            get
+            {
+                if (fx == null)
+                {
+                    fx = new PressFx(this, p => { foreach (var b in bars) if (((RectangleF)b.Key).Contains(p)) return b.Key; return PressAreas.Last(hits, p); }, Invalidate) { AlwaysHand = true, Flat = a => bars.Exists(b => (RectangleF)b.Key == a) };
+                    Disposed += (s, e) => fx.Dispose();
+                }
+                return fx;
+            }
+        }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Fx.Leave(); }
+
+        protected override void OnPaint(PaintEventArgs e) { Fx.Paint(e, ClientSize, Draw); }
+
+        void Draw(Graphics g)
+        {
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.Clear(Color.FromArgb(30, 30, 34));
             using (var p = Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), 18 * sc))
@@ -359,7 +393,7 @@ namespace MacDock
         {
             using (var f = Typography.Pixel(px * sc, st, t)) using (var b = new SolidBrush(c))
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = h, LineAlignment = v, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
-                g.DrawString(t ?? "", f, b, r, sf);
+                g.DrawStringAA(t ?? "", f, b, r, sf);
         }
 
         void DrawRow(Graphics g, WidgetRow r, RectangleF rc)
@@ -500,10 +534,11 @@ namespace MacDock
             foreach (var h in hits.ToList())
                 if (h.Key.Contains(p)) { try { h.Value(); } catch (Exception e) { Program.Log(e); } if (!IsDisposed) { Reload(false); if (w.Live) anim.Start(); } Widgets.Refresh(); return; } // an action may have closed the panel
         }
-        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) Hit(e.Location, true); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) Fx.Down(e.Location); if (e.Button == MouseButtons.Left) Hit(e.Location, true); }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (dragBar == null) Fx.Move(e.Location);
             if (e.Button == MouseButtons.Left && dragBar != null)
             {
                 float f = Math.Max(0, Math.Min(1, (e.X - 18 * sc) / (Width - 36 * sc)));
@@ -511,7 +546,7 @@ namespace MacDock
                 dragBar.Frac = f; Invalidate();
             }
         }
-        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (dragBar != null) { dragBar = null; Invalidate(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); Fx.Up(); if (dragBar != null) { dragBar = null; Invalidate(); } }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
@@ -587,12 +622,13 @@ namespace MacDock
         {
             Plate(g, s, Color.FromArgb(254, 254, 255), Color.FromArgb(236, 236, 240));
             var band = new RectangleF(2, 2, s - 4, s * 0.3f);
+            bool styled = IconGlass.Styled; // the styles read one background per tile: no red band, a red weekday instead
             var save = g.Save();
             using (var clip = Face(s)) g.SetClip(clip);
-            using (var b = new SolidBrush(Color.FromArgb(255, 69, 58))) g.FillRectangle(b, band);
+            if (!styled) using (var b = new SolidBrush(Color.FromArgb(255, 69, 58))) g.FillRectangle(b, band);
             g.Restore(save);
             DateTime n = DateTime.Now;
-            Txt(g, n.ToString("ddd", CultureInfo.CurrentCulture).ToUpper(), s * 0.19f, FontStyle.Bold, Color.White, band, StringAlignment.Center, StringAlignment.Center, null);
+            Txt(g, n.ToString("ddd", CultureInfo.CurrentCulture).ToUpper(), s * 0.19f, FontStyle.Bold, styled ? Color.FromArgb(255, 69, 58) : Color.White, band, StringAlignment.Center, StringAlignment.Center, null);
             Txt(g, n.Day.ToString(), s * 0.5f, FontStyle.Regular, Color.FromArgb(30, 30, 34), new RectangleF(2, s * 0.3f, s - 4, s * 0.68f), StringAlignment.Center, StringAlignment.Center, null);
         }
         public override List<WidgetRow> Rows() { return new List<WidgetRow> { WidgetRow.Calendar() }; }
@@ -782,7 +818,7 @@ namespace MacDock
         }
 
         // The corner popup (CaptureActions.cs). No white flash: the capture itself shows nothing on screen.
-        internal static void Done(Shot shot) { CaptureCard.Show(shot); }
+        internal static void Done(Shot shot) { CaptureAfter.Shot(shot); }
     }
 
     // ===================================================================== Quick actions

@@ -37,7 +37,7 @@ namespace MacDock
             new[] { "touch", "8E8E93", "Now Playing", "Pick your music app; Play opens it." },
         };
 
-        const int BaseW = 600, BaseH = 800, RowH = 58, ListTop = 190, ListH = 6 * RowH + 22;
+        const int BaseW = 600, BaseH = 626, RowH = 58, ListTop = 190, ListH = 6 * RowH + 22;
 
         public static bool Under(Point screen) { return open != null && !open.IsDisposed && open.Visible && open.Bounds.Contains(screen); }
 
@@ -144,15 +144,27 @@ namespace MacDock
         // Eases the list towards a position, one step per screen refresh.
         void ScrollTo(double to)
         {
+            wheeling = false;
             target = Math.Max(0, Math.Min(MaxScroll, to));
             if (Motion.Reduced || driver == null) { offset = target; Invalidate(ListArea); return; }
             if (!driver.Active) { clock.Reset(); driver.Wake(); }
         }
 
+        KineticScroll kin; bool wheeling;
+
         void Step()
         {
             if (driver == null) return;
             double dt = driver.Frame(clock.Next());
+            if (wheeling)
+            {
+                wheeling = kin.Step(dt);
+                offset = kin.Value; target = Math.Max(0, Math.Min(MaxScroll, offset));
+                if (!wheeling) { offset = target; driver.Sleep(); }
+                Invalidate(ListArea);
+                Update();
+                return;
+            }
             offset += (target - offset) * (1 - Math.Exp(-dt * 18)); // settles in about a quarter of a second
             if (Math.Abs(target - offset) * u < 0.5) { offset = target; driver.Sleep(); }
             Invalidate(ListArea);
@@ -210,7 +222,16 @@ namespace MacDock
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            ScrollTo(target - e.Delta / 120.0 * RowH); // a wheel notch is one row; touchpads send small steps
+            if (Motion.Reduced || driver == null) ScrollTo(target - e.Delta / 120.0 * RowH);
+            else if (MaxScroll > 0 && e.Delta != 0)
+            {
+                // a wheel notch is one row; the shared glide and stretch
+                if (kin == null) kin = new KineticScroll(() => MaxScroll, () => ListH);
+                if (!wheeling) kin.Jump(offset);
+                kin.Wheel(e.Delta, RowH / 108.0);
+                wheeling = true;
+                if (!driver.Active) { clock.Reset(); driver.Wake(); }
+            }
             base.OnMouseWheel(e);
         }
         protected override void OnMouseDown(MouseEventArgs e)
@@ -265,7 +286,8 @@ namespace MacDock
             if (still == null) still = new Picture(ClientSize.Width, ClientSize.Height, g.DpiX, g.DpiY, Still);
             if (rows == null) rows = new Picture(ClientSize.Width, I(Items.Length * RowH), g.DpiX, g.DpiY, Rows);
             Rectangle area = ListArea;
-            int shift = I((float)offset);
+            int shift = I((float)offset), gap = Math.Max(0, -shift); // stretched past the top: the rows sit lower
+            if (gap > 0) { shift = 0; area = new Rectangle(area.X, area.Y + gap, area.Width, area.Height - gap); }
             IntPtr dc = g.GetHdc();
             try
             {
@@ -285,7 +307,7 @@ namespace MacDock
             finally { g.ReleaseHdc(dc); }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float view = ListH * u, length = view * ListH / (Items.Length * RowH);
-            float top = ListTop * u + (float)((view - length) * offset / MaxScroll);
+            float top = ListTop * u + (float)((view - length) * Math.Max(0, Math.Min(MaxScroll, offset)) / MaxScroll);
             var bar = new RectangleF(ClientSize.Width - 14 * u, top, 5 * u, length);
             thumb = Rectangle.Round(bar);
             Fill(g, bar, 2.5f, SetUi.Track);
@@ -303,7 +325,7 @@ namespace MacDock
             using (var b = new SolidBrush(c))
             {
                 if (!wrap) format.FormatFlags |= StringFormatFlags.NoWrap;
-                g.DrawString(s, f, b, r, format);
+                g.DrawStringAA(s, f, b, r, format);
             }
         }
 
@@ -356,16 +378,6 @@ namespace MacDock
             if (logo != null) g.DrawImage(logo, (W - I(72)) / 2, I(32), I(72), I(72));
             Say(g, "What\u2019s New in MacDock", title, SetUi.Text, new RectangleF(0, I(112), W, I(42)), StringAlignment.Center);
             Say(g, "Version " + Application.ProductVersion, small, SetUi.Dim, new RectangleF(0, I(155), W, I(20)), StringAlignment.Center);
-
-            // support card with the owner's QR
-            int cy = ListTop + ListH + 10;
-            Fill(g, new RectangleF(40 * u, cy * u, 520 * u, 164 * u), 14, dark ? Color.FromArgb(20, 255, 255, 255) : Color.FromArgb(210, 255, 255, 255));
-            DonationCard.Draw(g, I(52), I(cy + 7), I(150) / (float)DonationCard.Width);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-            Say(g, "Support MacDock", cardHead, SetUi.Text, new RectangleF(I(226), I(cy + 38), I(316), I(26)));
-            Say(g, "MacDock is free, with no ads and no tracking. Scan with any UPI app to buy me a coffee.", body, SetUi.Dim,
-                new RectangleF(I(226), I(cy + 72), I(300), I(64)), StringAlignment.Near, true);
 
             // Continue: the macOS default push button (accent gradient, soft shadow, thin top light; darker while pressed)
             button = new Rectangle(I(180), I(BaseH - 52), I(240), I(34));

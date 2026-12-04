@@ -51,6 +51,14 @@ namespace MacDock
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetExStyle(IntPtr h, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetExStyle(IntPtr h, int index, int value);
 
+        // Print Screen and the modifiers of screenshot / recording shortcuts leave the screensaver up, so it can be captured.
+        static bool ForCapture(KeyEventArgs e)
+        {
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            return k == Key.Snapshot || k == Key.LWin || k == Key.RWin || k == Key.LeftCtrl || k == Key.RightCtrl
+                || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LeftShift || k == Key.RightShift;
+        }
+
         static Application app;
         static bool ending;
         static System.Threading.Timer lastResort;
@@ -147,7 +155,7 @@ namespace MacDock
                 w.Loaded += (s, e) => place();
                 if (standby == null)
                 {
-                    w.PreviewKeyDown += (s, e) => { e.Handled = true; End("key"); };
+                    w.PreviewKeyDown += (s, e) => { e.Handled = true; if (!ForCapture(e)) End("key"); };
                     w.PreviewMouseDown += (s, e) => { e.Handled = true; End("click"); };
                     w.PreviewMouseWheel += (s, e) => { e.Handled = true; End("wheel"); };
                     w.PreviewTouchDown += (s, e) => { e.Handled = true; End("touch"); };
@@ -168,7 +176,7 @@ namespace MacDock
                         else if (e.Key == Key.Escape && standby.Editing) standby.Editing = false;
                         else if (e.Key == Key.N) { if (!e.IsRepeat) standby.ToggleNight(); }
                         else if (e.Key == Key.C) standby.NextColour();
-                        else End("key");
+                        else if (!ForCapture(e)) End("key");
                     };
                     w.PreviewMouseDown += (s, e) =>
                     {
@@ -241,7 +249,7 @@ namespace MacDock
                     if (now != seen && p.X == prev.X && p.Y == prev.Y && !app.Windows.OfType<Window>().Any(x => x.IsActive)) End("input");
                 }
                 else if (Math.Abs(p.X - start.X) + Math.Abs(p.Y - start.Y) > 8) End("pointer moved");
-                else if (now != seen && p.X == prev.X && p.Y == prev.Y) End("input");
+                else if (now != seen && p.X == prev.X && p.Y == prev.Y && !app.Windows.OfType<Window>().Any(x => x.IsActive)) End("input");
                 seen = now; prev = p;
                 // The dock, menu bar and other always-on-top windows may raise themselves: stay above them (no activate/move/size).
                 if (++ticks % 4 == 0) foreach (IntPtr h in windows) SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x13);

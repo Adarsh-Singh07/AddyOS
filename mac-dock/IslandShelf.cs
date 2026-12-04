@@ -42,7 +42,7 @@ namespace MacDock
 
         void ShelfDragCheck(DragEventArgs e)
         {
-            bool ok = Enabled && (ShelfOn || ImgCardsOn) && !draggingOut && e.Data.GetDataPresent(DataFormats.FileDrop)
+            bool ok = Enabled && (ShelfOn || ImgCardsOn) && (!draggingOut || PlusCfg.On("drag-share")) && e.Data.GetDataPresent(DataFormats.FileDrop)
                 && (e.AllowedEffect & (DragDropEffects.Copy | DragDropEffects.Link)) != 0;
             // The files are only referenced: report Copy (or Link) so the source never removes them.
             e.Effect = !ok ? DragDropEffects.None : (e.AllowedEffect & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.Link;
@@ -159,10 +159,10 @@ namespace MacDock
             if (editing) { ScrollEdit(-e.Delta / 120.0 * EditPitch * 0.6); StartFrames(); return; }
             if (StackWheel(-e.Delta)) return;
             if (mode != Mode.Panel || e.Delta == 0) return;
-            ListWheel(-e.Delta / 120.0); // one row a notch, small steps in proportion
+            ListGlide(e.Delta); // one row a notch, with the shared glide and stretch
         }
 
-        // Moves the clipboard or shelf list by "rows" (positive: down the list).
+        // Moves the list by "rows" under touchpad gestures (positive: down the list).
         void ListWheel(double rows)
         {
             if (clipTab) clipScroll = Math.Max(0, Math.Min(Math.Max(0, clips.Count - Math.Min(ClipMax, clips.Count)), clipScroll + rows));
@@ -170,6 +170,45 @@ namespace MacDock
             else return;
             dragDirty = true;
             Wake();
+        }
+
+        // The clipboard or shelf list under the wheel; the physics runs in pixels, the lists keep rows.
+        KineticScroll listKin;
+        bool listWheeling, listIsClip;
+        double listRows; // what the glide last wrote: any other value was set from outside and wins
+
+        double RowSize { get { return listIsClip ? ClipRowH : ShelfTileH; } }
+        double ListMaxRows { get { return listIsClip ? Math.Max(0, clips.Count - Math.Min(ClipMax, clips.Count)) : Math.Max(0, (shelf.Count + ShelfCols - 1) / ShelfCols - ShelfRows); } }
+
+        void ListGlide(int delta)
+        {
+            if (!clipTab && !shelfTab) return;
+            bool clip = clipTab;
+            if (listKin == null) listKin = new KineticScroll(() => ListMaxRows * RowSize, () => RowSize * 2.4); // stretch stays under one row
+            double at = clip ? clipScroll : shelfScroll;
+            if (!listWheeling || listIsClip != clip || at != listRows)
+            {
+                listIsClip = clip;
+                listKin.Jump((clip ? clipShown.Value : shelfShown.Value) * RowSize);
+                listRows = at;
+            }
+            if (ListMaxRows <= 0) return;
+            listKin.Wheel(delta, RowSize / 108);
+            listWheeling = true;
+            dragDirty = true;
+            Wake();
+        }
+
+        // One frame of a wheel glide on the given list. False when the wheel isn't moving it.
+        bool StepWheel(bool clip, ref double to, ref Spring shown, double dt)
+        {
+            if (!listWheeling || listIsClip != clip) return false;
+            if (to != listRows) { listWheeling = false; return false; }
+            listWheeling = listKin.Step(dt);
+            double rows = listKin.Value / RowSize;
+            shown.Snap(rows);
+            to = listRows = listWheeling ? Math.Max(0, Math.Min(ListMaxRows, rows)) : rows;
+            return true;
         }
 
         // True while the drawn list is still on its way.
@@ -185,7 +224,7 @@ namespace MacDock
         bool StepShelf(double dt)
         {
             double to = dropOver ? 1 : 0;
-            bool busy = shelfTab && StepList(ref shelfShown, shelfScroll, dt);
+            bool busy = shelfTab && (StepWheel(false, ref shelfScroll, ref shelfShown, dt) || StepList(ref shelfShown, shelfScroll, dt));
             if (aDrop.IsSettled(to, 0.004)) { aDrop.Snap(to); return busy; }
             aDrop.Step(to, 22, 1.0, dt);
             return true;
@@ -198,14 +237,14 @@ namespace MacDock
             float gridH = ShelfShownRows * ShelfTileH;
             var area = new RectangleF(pill.Left + 12, pill.Top + y + 4, pill.Width - 24, gridH);
             int rows = (shelf.Count + ShelfCols - 1) / ShelfCols;
-            shelfScroll = Math.Max(0, Math.Min(shelfScroll, rows - ShelfRows));
+            if (!listWheeling || listIsClip) shelfScroll = Math.Max(0, Math.Min(shelfScroll, rows - ShelfRows));
             Point cur = PointToClient(Cursor.Position);
 
             if (shelf.Count == 0)
-                g.DrawString(dropOver ? "Drop to add" : "Drag files here", bodyFont, dropOver ? white : gray, area, center);
+                g.DrawStringAA(dropOver ? "Drop to add" : "Drag files here", bodyFont, dropOver ? white : gray, area, center);
 
             float tw = area.Width / ShelfCols, icon = 36 * Ds;
-            double pos = Math.Max(0, Math.Min(shelfShown.Value, rows - ShelfRows));
+            double pos = listWheeling && !listIsClip ? shelfShown.Value : Math.Max(0, Math.Min(shelfShown.Value, rows - ShelfRows));
             int first = (int)pos, shift = (int)Math.Round((pos - first) * ShelfTileH);
             var view = Rectangle.Ceiling(area);
             var clip = g.Save();
@@ -239,7 +278,7 @@ namespace MacDock
                         g.DrawImage(bmp, dest, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
                     }
                 }
-                g.DrawString(item.Name, Typography.FontFor(nameFont, item.Name), white, new RectangleF(r.Left + 4, r.Top + 8 * Ds + icon, r.Width - 8, 18 * Ds), name);
+                g.DrawStringAA(item.Name, Typography.FontFor(nameFont, item.Name), white, new RectangleF(r.Left + 4, r.Top + 8 * Ds + icon, r.Width - 8, 18 * Ds), name);
                 if (hot)
                 {
                     float d = 16 * Ds, bx = r.Right - d - 4, by = r.Top + 3, m = d * 0.32f;
@@ -269,7 +308,7 @@ namespace MacDock
             float fy = pill.Top + y + 8 + gridH, bh = 24 * Ds;
             string count = shelf.Count == 1 ? "1 file" : shelf.Count + " files";
             if (rows > ShelfRows) count += "  ·  scroll";
-            g.DrawString(count, nameFont, gray, new RectangleF(pill.Left + 22, fy, 150 * Ds, bh), new StringFormat(center) { Alignment = StringAlignment.Near });
+            g.DrawStringAA(count, nameFont, gray, new RectangleF(pill.Left + 22, fy, 150 * Ds, bh), new StringFormat(center) { Alignment = StringAlignment.Near });
             float right = pill.Right - 14;
             var clear = new RectangleF(right - 76 * Ds, fy, 76 * Ds, bh);
             DrawBtn(g, pill, right, fy + bh / 2f, clear.Width, "Clear all", alpha, ShelfClear);
@@ -281,7 +320,7 @@ namespace MacDock
                 using (var path = Layered.RoundedRect(all, all.Height / 2))
                 using (var pen = new Pen(A(Color.FromArgb(90, 255, 255, 255), alpha), 1f))
                     g.DrawPath(pen, path);
-                g.DrawString("Drag all", nameFont, white, all, center);
+                g.DrawStringAA("Drag all", nameFont, white, all, center);
                 shelfRects.Add(new ShelfRect { Rect = all, Item = null });
             }
         }
@@ -290,7 +329,7 @@ namespace MacDock
         void DrawShelfCount(Graphics g, RectangleF pill, Brush white)
         {
             var center = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString(shelf.Count > 99 ? "99" : shelf.Count.ToString(), nameFont, white, pill, center);
+            g.DrawStringAA(shelf.Count > 99 ? "99" : shelf.Count.ToString(), nameFont, white, pill, center);
         }
     }
 }

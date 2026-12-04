@@ -210,7 +210,7 @@ namespace MacDock
                 {
                     using (var fb = new SolidBrush(A(Color.FromArgb(46, 255, 255, 255), alpha))) g.FillPath(fb, path);
                     var cen = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    using (var wb = new SolidBrush(A(Color.White, alpha))) g.DrawString("♫", bodyFont, wb, new RectangleF(r.X, r.Y, r.Width, r.Height + 1), cen);
+                    using (var wb = new SolidBrush(A(Color.White, alpha))) g.DrawStringAA("♫", bodyFont, wb, new RectangleF(r.X, r.Y, r.Width, r.Height + 1), cen);
                 }
             }
         }
@@ -227,6 +227,7 @@ namespace MacDock
             float tx = ax + art + 10 * Ds, visW = 28 * Ds, tw = card.Right - tx - visW - 18;
             DrawRich(g, Typography.Safe(m.Title ?? ""), Typography.FontFor(boldFont, Typography.Safe(m.Title ?? "")), white, new RectangleF(tx, ay, tw, 20 * Ds), left);
             DrawRich(g, Typography.Safe(m.Artist ?? ""), Typography.FontFor(nameFont, Typography.Safe(m.Artist ?? "")), gray, new RectangleF(tx, ay + 18 * Ds, tw, 18 * Ds), left);
+            hits.Add(new Hit { Rect = Rectangle.Round(new RectangleF(ax, ay, tx + tw - ax, art)), Click = () => ExpandCard("media"), Expands = "media" }); // the full view's cover opens the app
             DrawVisualizer(g, new RectangleF(card.Right - 10 - visW, ay + art / 2f - 10 * Ds, visW, 20 * Ds), alpha);
 
             float cy = ay + art + 2 * Ds;
@@ -237,8 +238,8 @@ namespace MacDock
                 double pos = scrubbing ? scrubAt * t.Duration : t.Now, frac = Math.Max(0, Math.Min(1, pos / t.Duration));
                 var fmtL = new StringFormat(left);
                 var fmtR = new StringFormat(left) { Alignment = StringAlignment.Far };
-                g.DrawString(Elapsed(pos), nameFont, gray, new RectangleF(card.Left + 10, cy, lab, lh), fmtL);
-                g.DrawString("-" + Elapsed(t.Duration - pos), nameFont, gray, new RectangleF(card.Right - 10 - lab, cy, lab, lh), fmtR);
+                g.DrawStringAA(Elapsed(pos), nameFont, gray, new RectangleF(card.Left + 10, cy, lab, lh), fmtL);
+                g.DrawStringAA("-" + Elapsed(t.Duration - pos), nameFont, gray, new RectangleF(card.Right - 10 - lab, cy, lab, lh), fmtR);
                 float th = (scrubbing ? 9 : 5) * Ds;
                 var track = new RectangleF(bx, mid - th / 2f, bw, th);
                 using (var path = Layered.RoundedRect(track, th / 2f))

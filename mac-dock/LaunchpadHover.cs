@@ -166,6 +166,7 @@ namespace MacDock
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            BarLeave();
             if (hover < 0 || tileMenu != null) return;
             hover = -1; hoverAction = false; dirty = true; Kick();
         }

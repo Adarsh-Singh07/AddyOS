@@ -173,7 +173,7 @@ namespace MacDock
                     g.FillPath(fb, path);
                 if (i == ActReduce || i == ActConvert) ImageToolUi.Glyph(g, i == ActConvert, r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
                 else IslandSharp.Cc(g, ActionGlyphs[i], r.Left + r.Width / 2f, shown.Top + 18 * Ds, (hot ? 0.95f : 0.82f) * Ds, A(Color.White, alpha));
-                g.DrawString(ActionNames[i], nameFont, white, new RectangleF(r.Left, shown.Bottom - 22 * Ds, r.Width, 18 * Ds), center);
+                g.DrawStringAA(ActionNames[i], nameFont, white, new RectangleF(r.Left, shown.Bottom - 22 * Ds, r.Width, 18 * Ds), center);
             }
         }
     }

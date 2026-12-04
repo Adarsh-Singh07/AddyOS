@@ -13,7 +13,10 @@ namespace MacDock
     sealed class StickyEditor
     {
         public const int Limit = 20000;
-        static readonly RectangleF Area = new RectangleF(30, 26, 462, 416);     // the text, in the view's 520 x 560 units
+        public RectangleF Area = new RectangleF(30, 26, 462, 416);              // the text, in the view's 520 x 560 units
+        public float TextPx = Px;
+        public Action<string, string> Store;        // the Notes app saves to its own note: (text, format)
+
         public const float Px = 18;
 
         public static bool NoSave;                  // the picture test hook
@@ -23,6 +26,7 @@ namespace MacDock
         RichLayout layout;
         int caret, anchor, typing = -1;             // typing: the style chosen for the next characters
         float scroll;
+        SmoothScroll smooth;
         int popover;                                // 0 none, 1 text colour, 2 highlight, 3 more note colours
         bool dragging, follow = true;
         int revision, blinkFrom = Environment.TickCount;
@@ -48,11 +52,12 @@ namespace MacDock
         string Paper { get { string paper, text, format; DeskArt.StickyRead(Item, out paper, out text, out format); return paper; } }
         void Save(string paper)
         {
-            DeskArt.StickyStore(Item, paper, doc.Text, doc.Format(), !NoSave);
+            DeskArt.StickyStore(Item, paper, doc.Text, doc.Format(), Store == null && !NoSave);
             seen = Item.Data;
+            if (Store != null) Store(doc.Text, doc.Format());
         }
 
-        RichLayout Lay { get { return layout ?? (layout = new RichLayout(doc, Px, Area.Width - 4)); } }
+        RichLayout Lay { get { return layout ?? (layout = new RichLayout(doc, TextPx, Area.Width - 4)); } }
 
         void Moved() { follow = true; blinkFrom = Environment.TickCount; }
 
@@ -263,6 +268,16 @@ namespace MacDock
             catch (Exception e) { Program.Log("Sticky copy: " + e.Message); }
         }
 
+        // What Share sends: the selected text with its formatting, or else the whole note.
+        public RichText Shared(out bool part)
+        {
+            Sync();
+            part = From != To;
+            if (!part) return doc.Clone();
+            string text = doc.Text.Substring(From, To - From);
+            return new RichText { Text = text, Styles = doc.Styles.GetRange(From, To - From), Paras = doc.Paras.GetRange(doc.ParaOf(From), text.Split('\n').Length) };
+        }
+
         int PositionAt(PointF p)
         {
             float y = p.Y - Area.Top + scroll;
@@ -307,10 +322,71 @@ namespace MacDock
 
         public bool Up() { bool was = dragging; dragging = false; return was; }
 
-        public void Wheel(int delta)
+        public void Wheel(int delta, System.Windows.Forms.Control owner, Action redraw)
         {
-            scroll = Math.Max(0, Math.Min(Math.Max(0, Lay.Height - Area.Height), scroll - delta / 120f * 3 * Px));
             follow = false;
+            (smooth ?? (smooth = new SmoothScroll(owner, () => scroll, v => scroll = v, () => Lay.Height - Area.Height, () => Area.Height, redraw))).Wheel(delta, 3 * TextPx / 120f);
+        }
+
+        // ---------- the Notes app: the same editing, its own toolbar and paper ----------
+
+        public void Command(string name)
+        {
+            Sync();
+            if (name == "head") CycleHeading();
+            else if (name == "bold") Toggle(RichText.Bold);
+            else if (name == "italic") Toggle(RichText.Italic);
+            else if (name == "underline") Toggle(RichText.Underline);
+            else if (name == "bullet") ToggleList(RichText.Bullet);
+            else if (name == "number") ToggleList(RichText.Number);
+            else if (name == "check") ToggleList(RichText.Box);
+        }
+
+        public bool IsOn(string name)
+        {
+            Sync();
+            int list = RichText.List(Here);
+            return name == "head" ? RichText.Heading(Here) > 0 : name == "bold" ? Has(RichText.Bold) : name == "italic" ? Has(RichText.Italic) : name == "underline" ? Has(RichText.Underline)
+                : name == "bullet" ? list == RichText.Bullet : name == "number" ? list == RichText.Number : name == "check" && list >= RichText.Box;
+        }
+
+        // the caret slides along its line to where typing or an arrow key put it
+        public bool Gliding;
+        float glideX = float.NaN; int glideRow = -1;
+        readonly System.Diagnostics.Stopwatch glideClock = System.Diagnostics.Stopwatch.StartNew();
+        void GlideCaret(Graphics g, RichLayout lay, Color ink, bool focused)
+        {
+            Gliding = false;
+            if (!focused) { glideRow = -1; return; }
+            int r = lay.RowOf(caret);
+            RichLayout.Row row = lay.Rows[r];
+            float to = lay.XOf(row, caret);
+            double dt = glideClock.Elapsed.TotalSeconds; glideClock.Restart();
+            if (r != glideRow || Motion.Reduced) glideX = to;
+            else glideX += (to - glideX) * (float)(1 - Math.Exp(-Math.Min(dt, 0.016) / 0.03));
+            glideRow = r;
+            if (Math.Abs(to - glideX) < 0.5f) glideX = to; else Gliding = true;
+            if (!CaretOn && !Gliding) return;
+            float x = Area.Left + glideX, top = Area.Top - scroll + row.Y;
+            var state = g.Save();
+            g.SetClip(RectangleF.Inflate(Area, 28, 2));
+            using (var pen = new Pen(ink, 1.6f)) g.DrawLine(pen, x, top + 2, x, top + row.H - 2);
+            g.Restore(state);
+        }
+
+        public void DrawPage(Graphics g, Color ink, bool focused)
+        {
+            Sync();
+            RichLayout lay = Lay;
+            if (follow)
+            {
+                follow = false;
+                RichLayout.Row row = lay.Rows[lay.RowOf(caret)];
+                if (row.Y < scroll) scroll = row.Y; else if (row.Y + row.H > scroll + Area.Height) scroll = row.Y + row.H - Area.Height;
+            }
+            if (smooth == null || !smooth.Active) scroll = Math.Max(0, Math.Min(Math.Max(0, lay.Height - Area.Height), scroll));
+            lay.Draw(g, new PointF(Area.Left, Area.Top - scroll), RectangleF.Inflate(Area, 28, 2), ink, From, To, -1);
+            GlideCaret(g, lay, ink, focused);
         }
 
         // ---------- drawing ----------
@@ -335,7 +411,7 @@ namespace MacDock
                 RichLayout.Row row = lay.Rows[lay.RowOf(caret)];
                 if (row.Y < scroll) scroll = row.Y; else if (row.Y + row.H > scroll + Area.Height) scroll = row.Y + row.H - Area.Height;
             }
-            scroll = Math.Max(0, Math.Min(Math.Max(0, lay.Height - Area.Height), scroll));
+            if (smooth == null || !smooth.Active) scroll = Math.Max(0, Math.Min(Math.Max(0, lay.Height - Area.Height), scroll));
             var origin = new PointF(Area.Left, Area.Top - scroll);
             if (doc.Text.Length == 0 && RichText.List(doc.Paras[0]) == 0) Text(g, "Type to write", 18, FontStyle.Regular, Color.FromArgb(110, ink), new RectangleF(Area.Left + 3, Area.Top, 200, 26), StringAlignment.Near);
             lay.Draw(g, origin, RectangleF.Inflate(Area, 28, 2), ink, From, To, CaretOn ? caret : -1);
@@ -350,7 +426,7 @@ namespace MacDock
             using (Font f = Typography.Pixel(px, face, s))
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
-                g.DrawString(s, f, b, r, sf);
+                g.DrawStringAA(s, f, b, r, sf);
         }
 
         static void Round(Graphics g, RectangleF r, float radius, Color c)
@@ -525,7 +601,7 @@ namespace MacDock
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (Note != null && !closing && settled) { Note.Wheel(e.Delta); Again(); }
+            if (Note != null && !closing && settled) { Note.Wheel(e.Delta, this, Again); }
         }
     }
 

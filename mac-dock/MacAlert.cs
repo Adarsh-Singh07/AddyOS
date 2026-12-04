@@ -154,8 +154,8 @@ namespace MacDock
             if (icon != null) g.DrawImage(icon, iconRect);
             using (StringFormat f = Centered())
             {
-                using (var b = new SolidBrush(text)) g.DrawString(title, TitleFont, b, titleRect, f);
-                using (var b = new SolidBrush(muted)) g.DrawString(message, BodyFont, b, messageRect, f);
+                using (var b = new SolidBrush(text)) g.DrawStringAA(title, TitleFont, b, titleRect, f);
+                using (var b = new SolidBrush(muted)) g.DrawStringAA(message, BodyFont, b, messageRect, f);
                 f.LineAlignment = StringAlignment.Center;
                 for (int i = 0; i < buttons.Length; i++)
                 {
@@ -170,7 +170,7 @@ namespace MacDock
                         if (i == focus) using (var ring = new Pen(Color.FromArgb(150, 10, 132, 255), 3f)) g.DrawPath(ring, pill);
                     }
                     using (var b = new SolidBrush(label))
-                        g.DrawString(buttons[i], Typography.Text(9.5f, Weight.Medium), b, new RectangleF(rects[i].X, rects[i].Y + 1.5f, rects[i].Width, rects[i].Height), f);
+                        g.DrawStringAA(buttons[i], Typography.Text(9.5f, Weight.Medium), b, new RectangleF(rects[i].X, rects[i].Y + 1.5f, rects[i].Width, rects[i].Height), f);
                 }
             }
         }

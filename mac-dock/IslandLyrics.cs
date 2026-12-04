@@ -99,7 +99,7 @@ namespace MacDock
                 float cx = r.Left + r.Width / 2, cy = r.Top + dy + r.Height / 2;
                 var st = g.Save();
                 g.TranslateTransform(cx, cy); g.ScaleTransform(scale, scale); g.TranslateTransform(-cx, -cy);
-                g.DrawString(s, f, b, new RectangleF(x, r.Top + dy, Math.Max(w, r.Width), r.Height + 1), fmt);
+                g.DrawStringAA(s, f, b, new RectangleF(x, r.Top + dy, Math.Max(w, r.Width), r.Height + 1), fmt);
                 g.Restore(st);
             }
         }
@@ -272,7 +272,7 @@ namespace MacDock
                         var one = g.Save();
                         g.TranslateTransform(area.Left, mid); g.ScaleTransform(scale, scale); g.TranslateTransform(-area.Left, -mid); // grows from its left edge
                         using (var b = new SolidBrush(IslandSheet.A(Color.White, la)))
-                            g.DrawString(line, LyricText.Fit(lyricFont, line), b, new RectangleF(area.Left, y, area.Width, h), fmt);
+                            g.DrawStringAA(line, LyricText.Fit(lyricFont, line), b, new RectangleF(area.Left, y, area.Width, h), fmt);
                         g.Restore(one);
                         // Tap a line to jump to it.
                         if (live && synced && t.CanSeek && y >= area.Top && y + h <= area.Bottom)

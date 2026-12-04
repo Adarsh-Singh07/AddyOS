@@ -180,13 +180,13 @@ namespace MacDock
                 if (i == LvSaver) IslandSharp.Cc(g, "saver", cx, top + d / 2f, d / 40f * pop, c.Fade(ink));
                 else LenovoGlyph(g, lvGlyph[i], cx, top + d / 2f, d / 40f * pop, c.Fade(ink));
                 g.Restore(st);
-                g.DrawString(lvLabel[i], nameFont, usable ? (k > 0.5f ? c.White : c.Gray) : c.Gray, new RectangleF(cx - slot / 2f, o.Bottom + 7 * s, slot, 16 * s), center);
+                g.DrawStringAA(lvLabel[i], nameFont, usable ? (k > 0.5f ? c.White : c.Gray) : c.Gray, new RectangleF(cx - slot / 2f, o.Bottom + 7 * s, slot, 16 * s), center);
                 int index = i;
                 if (usable) c.AddHit(Rectangle.Round(new RectangleF(cx - slot / 2f, o.Top, slot, d + 23 * s)), () => LenovoClick(index));
             }
             string note = DateTime.Now < lvNoteUntil && lvNote != null ? lvNote
                 : !lenovoDetected ? (Lenovo.IsLenovoPc ? "Lenovo power driver not available" : "Charge modes need a Lenovo PC") : null;
-            if (note != null) g.DrawString(note, nameFont, c.Gray, new RectangleF(r.Left + 10, top + d + 22 * s, r.Width - 20, 14 * s), center);
+            if (note != null) g.DrawStringAA(note, nameFont, c.Gray, new RectangleF(r.Left + 10, top + d + 22 * s, r.Width - 20, 14 * s), center);
         }
 
         static void LenovoGlyph(Graphics g, string name, float cx, float cy, float scale, Color color)

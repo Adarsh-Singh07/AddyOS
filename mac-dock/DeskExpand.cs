@@ -488,6 +488,7 @@ namespace MacDock
             bool drawn = false;
             if (m != null && m.Art != null) try { Picture(g, m.Art, art, 18, true); drawn = true; } catch (Exception) { } // the picture can be replaced while it is read
             if (!drawn) { Fill(g, Faint, art, 18); CcGlyphs.Draw(g, "play", 260, 210, 5, Dim); }
+            if (m != null) OpenOn(hits, art, new RectangleF(28, 376, 464, 52));
             T(g, m == null ? "Not playing" : m.Title, 20, true, Ink, 28, 376, 464, 28, StringAlignment.Center);
             T(g, m == null ? "" : m.Artist, 15, false, Dim, 28, 406, 464, 22, StringAlignment.Center);
             T(g, m == null ? "" : m.Album ?? "", 12.5f, false, Dim, 28, 430, 464, 18, StringAlignment.Center);
@@ -587,7 +588,7 @@ namespace MacDock
             Pill(g, hits, new RectangleF(88, 508, 56, 34), ">", false, () => a.Step++);
             Pill(g, hits, new RectangleF(210, 508, 140, 34), "Choose folder", true, () => After(() =>
             {
-                using (var d = new FolderBrowserDialog { Description = "Pictures to show", SelectedPath = PhotoFolder(i) })
+                using (var d = new MacFolderDialog { Description = "Pictures to show", SelectedPath = PhotoFolder(i) })
                     if (d.ShowDialog() == DialogResult.OK) { i.Data = d.SelectedPath; DeskWidgets.Save(); }
             }));
             Pill(g, hits, new RectangleF(386, 508, 110, 34), "Open", false, () => { if (a.ShownPath != null) { Run(a.ShownPath); DeskExpand.Shut(); } });

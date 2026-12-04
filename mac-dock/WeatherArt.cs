@@ -150,7 +150,7 @@ namespace MacDock
             using (var f = Typography.Pixel(px, bold ? FontStyle.Bold : FontStyle.Regular, t))
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = align, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(t, f, b, new RectangleF(x, y, w, h), sf);
+                g.DrawStringAA(t, f, b, new RectangleF(x, y, w, h), sf);
         }
 
         // Hour label ("10 PM", "12 AM", "22") centred in its column: the number a little larger than the AM/PM suffix, and
@@ -178,8 +178,8 @@ namespace MacDock
                 float cx = x + w / 2, cy = y + h / 2;
                 if (total > avail) { float k = avail / total; g.TranslateTransform(cx, cy); g.ScaleTransform(k, k); g.TranslateTransform(-cx, -cy); }
                 float left = cx - total / 2;
-                g.DrawString(num, fn, b, new RectangleF(left, y, wn + 2, h), sf);
-                g.DrawString(suf, fs, b, new RectangleF(left + wn + gap, y + px * 0.04f, ws + 2, h), sf);
+                g.DrawStringAA(num, fn, b, new RectangleF(left, y, wn + 2, h), sf);
+                g.DrawStringAA(suf, fs, b, new RectangleF(left + wn + gap, y + px * 0.04f, ws + 2, h), sf);
                 g.Restore(state);
             }
         }

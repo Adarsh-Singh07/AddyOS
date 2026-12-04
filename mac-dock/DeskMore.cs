@@ -26,7 +26,7 @@ namespace MacDock
             using (Font f = Typography.Pixel(px, FontStyle.Regular, text))
             using (var b = new SolidBrush(c))
             using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.LineLimit })
-                g.DrawString(text, f, b, area, sf);
+                g.DrawStringAA(text, f, b, area, sf);
         }
 
         // Runs after the expanded view has closed (dialogs must not sit under it).
@@ -55,6 +55,8 @@ namespace MacDock
             else if (t == "netdisk") { ActivityData.Sample(); if (second % 60 == 0 || drives.Length == 0) ReadDrives(); }
             else if (t == "switches" && second % 4 == 0) ReadSwitches();
             else if (DeskNet.Of(t) != null) DeskNet.Of(t).Want();
+            else if (t == "pcmanager") Volumes.Want();
+            else if (t == "activitymon") ActivityData.Sample();
             else if (t == "timer") TimerCheck();
         }
 
@@ -63,12 +65,15 @@ namespace MacDock
             switch (i.Type)
             {
                 case "calculator": return i.Data ?? "";
-                case "screentime": case "activity": return minute + DateTime.Now.Second / 10 + i.Data;
+                case "screentime": case "activity": return minute + ScreenUse.Stamp + i.Data;
                 case "shortcuts": return (i.Data ?? "") + iconVersion;
                 case "photos": return PhotoSignature(i);
                 case "stickies": return i.Data ?? "";
                 case "timer": TimerState s = Clock(i); return s.Watch + " " + s.Running + (int)s.Value + s.Done;
                 case "netdisk": return "" + ActivityData.Count + drives.Length;
+                case "pcmanager": return DateTime.Now.Second / 5 + PcGlance.Status;
+                case "activitymon": return "" + ActivityData.Count;
+                case "quicklook": return string.Join("|", RecentFiles.Links);
                 case "switches": return "" + wifi + bt + DoNotDisturb.IsOn();
                 case "stocks": case "gold": case "cricket": case "funds": case "news": return SignatureNet(i);
                 case "tips": return minute.Substring(0, 10) + TipShift;
@@ -97,6 +102,9 @@ namespace MacDock
                 case "stickies": Stickies(g, i, r, hits); break;
                 case "timer": TimerTile(g, i, r, i.Size, hits); break;
                 case "netdisk": NetDisk(g, r, i.Size); break;
+                case "pcmanager": PcTile(g, r, i.Size, hits); break;
+                case "activitymon": ActivityMonTile(g, r, i.Size); break;
+                case "quicklook": QuickLookTile(g, r, i.Size, hits); break;
                 case "switches": Switches(g, r, i.Size, hits); break;
                 case "stocks": case "gold": case "cricket": case "funds": DrawNet(g, i, r, hits); break;
                 case "applemusic": AppleMusic(g, i, r, hits); break;
@@ -331,7 +339,7 @@ namespace MacDock
         {
             After(() =>
             {
-                using (var d = new OpenFileDialog { Title = "Pin an app or file", Filter = "Apps and shortcuts|*.exe;*.lnk;*.url|All files|*.*", DereferenceLinks = false })
+                using (var d = new MacOpenDialog { Title = "Pin an app or file", Filter = "Apps and shortcuts|*.exe;*.lnk;*.url|All files|*.*", DereferenceLinks = false })
                 {
                     if (d.ShowDialog() != DialogResult.OK) return;
                     List<string> l = Pins(i); l.Add(d.FileName); i.Data = string.Join("|", l); DeskWidgets.Save();

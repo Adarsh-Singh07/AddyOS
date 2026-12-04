@@ -454,7 +454,7 @@ namespace MacDock
                 using (var white = new SolidBrush(Color.White))
                 {
                     string t = Typography.Safe(title);
-                    g.DrawString(t, Typography.FontFor(Typography.Heading(), t), white, TitleRect, fmt);
+                    g.DrawStringAA(t, Typography.FontFor(Typography.Heading(), t), white, TitleRect, fmt);
                     for (int i = 0; i < icons.Count; i++)
                     {
                         Rectangle c = Cell(i);
@@ -464,7 +464,7 @@ namespace MacDock
                         if (icons[i] != null && !(dragging && i == press))
                             g.DrawImage(icons[i], new Rectangle(c.X + (c.Width - iconPx) / 2, c.Y + Px(7), iconPx, iconPx));
                         string s = Typography.Safe(names[i]);
-                        g.DrawString(s, Typography.FontFor(Typography.Caption(), s), white, new RectangleF(c.X + Px(3), c.Y + Px(66), c.Width - Px(6), Px(20)), fmt);
+                        g.DrawStringAA(s, Typography.FontFor(Typography.Caption(), s), white, new RectangleF(c.X + Px(3), c.Y + Px(66), c.Width - Px(6), Px(20)), fmt);
                     }
                 }
             }
@@ -486,10 +486,26 @@ namespace MacDock
                     g.DrawImage(content, new RectangleF(Width * (1 - s) / 2, Height * (1 - s), Width * s, Height * s));
                 }
             }
+            if (fx != null && v > 0.999 && !dragging) fx.Apply(surface, 1, new Rectangle(0, 0, Width, Height));
             surface.Present(Handle, home.Left, home.Top, (byte)(255 * v));
         }
 
         void Repaint() { Paint0(); Present(); }
+
+        PressFx fx;
+        PressFx Fx
+        {
+            get
+            {
+                if (fx == null)
+                {
+                    fx = new PressFx(this, p => { int i = closing || dragging ? -1 : CellAt(Point.Round(p)); return i < 0 ? (RectangleF?)null : Cell(i); }, () => { if (!closing) Present(); }) { AlwaysHand = true };
+                    Disposed += (s, e) => fx.Dispose();
+                }
+                return fx;
+            }
+        }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Fx.Leave(); }
 
         static Point Cursor0() { NativeMethods.POINT p; NativeMethods.GetCursorPos(out p); return new Point(p.X, p.Y); }
 
@@ -526,11 +542,13 @@ namespace MacDock
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left || closing) return;
             press = CellAt(e.Location); pressAt = e.Location;
+            Fx.Down(e.Location);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (!dragging && !closing) Fx.Move(e.Location);
             if (dragging || closing || press < 0 || e.Button != MouseButtons.Left) return;
             if (Math.Abs(e.X - pressAt.X) + Math.Abs(e.Y - pressAt.Y) < Px(6)) return;
             dragging = true;
@@ -544,6 +562,7 @@ namespace MacDock
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            Fx.Up();
             if (dragging || closing) return; // the poll finishes a drag
             if (e.Button == MouseButtons.Left)
             {
@@ -604,7 +623,7 @@ namespace MacDock
                 using (Graphics g = s.Begin())
                 {
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    if (icon != null) g.DrawImage(icon, new Rectangle(0, 0, size, size));
+                    if (icon != null) g.DrawImage(IconGlass.Of(icon), new Rectangle(0, 0, size, size));
                 }
             }
             protected override CreateParams CreateParams

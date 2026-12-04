@@ -22,7 +22,7 @@ namespace MacDock
                 try
                 {
                     using (var owner = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true, Opacity = 0, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1, 1) })
-                    using (var od = new OpenFileDialog { Title = convert ? "Convert images or PDFs" : "Reduce file size", Filter = ImageTools.FileFilter, Multiselect = true })
+                    using (var od = new MacOpenDialog { Title = convert ? "Convert images or PDFs" : "Reduce file size", Filter = ImageTools.FileFilter, Multiselect = true })
                     {
                         owner.Show(); owner.Activate();
                         if (od.ShowDialog(owner) != DialogResult.OK) return;
@@ -49,7 +49,7 @@ namespace MacDock
         {
             Later(() =>
             {
-                string s = Microsoft.VisualBasic.Interaction.InputBox("Largest file size in KB:", "Reduce file size", ImageTools.TargetKb.ToString());
+                string s = MacBox.Input("Largest file size in KB:", "Reduce file size", ImageTools.TargetKb.ToString());
                 int v;
                 if (int.TryParse(s.Trim(), out v) && v > 0 && v <= 100000) ImageTools.TargetKb = v;
                 if (done != null) done();
@@ -61,7 +61,7 @@ namespace MacDock
             Later(() =>
             {
                 string cur = ImageTools.PixelSize == "keep" ? "600x600" : ImageTools.PixelSize;
-                string s = Microsoft.VisualBasic.Interaction.InputBox("Width x height in pixels:", "Exact image size", cur).Trim();
+                string s = MacBox.Input("Width x height in pixels:", "Exact image size", cur).Trim();
                 Size z;
                 if (ImageTools.TryParseSize(s, out z)) ImageTools.PixelSize = z.Width + "x" + z.Height;
                 if (done != null) done();
@@ -79,7 +79,7 @@ namespace MacDock
             Later(() =>
             {
                 using (var owner = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true, Opacity = 0, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1, 1) })
-                using (var fd = new FolderBrowserDialog { Description = "Folder for reduced and converted files", SelectedPath = ImageTools.OutDir ?? "" })
+                using (var fd = new MacFolderDialog { Description = "Folder for reduced and converted files", SelectedPath = ImageTools.OutDir ?? "" })
                 {
                     owner.Show(); owner.Activate();
                     if (fd.ShowDialog(owner) == DialogResult.OK) ImageTools.OutDir = fd.SelectedPath;

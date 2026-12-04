@@ -98,7 +98,7 @@ namespace MacDock
             Arrange();
             foreach (DeskItem i in file.Widgets) Open(i, false);
             tick = new System.Windows.Forms.Timer { Interval = 250 };
-            tick.Tick += (s, e) => { try { Tick(); } catch (Exception ex) { Program.Log("Desktop widgets: " + ex); } };
+            tick.Tick += (s, e) => { if (PcGame.Quiet) return; try { Tick(); } catch (Exception ex) { Program.Log("Desktop widgets: " + ex); } };
             tick.Start();
             foreground = (h, ev, w, o, c, t, ms) => { try { SettleAll(); } catch (Exception ex) { Program.Log(ex); } };
             SetWinEventHook(3, 3, IntPtr.Zero, foreground, 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, out of context
@@ -207,6 +207,7 @@ namespace MacDock
         public static void Add(string type, int size)
         {
             if (file == null || !DeskArt.Known(type)) return;
+            SetHidden(false); // adding a widget shows them all again
             Screen s = Screen.FromPoint(Cursor.Position);
             if (type == "islandcard") size = Math.Max(1, size); // a card is wide
             var i = Put(type, Math.Max(0, Math.Min(2, size)), s, 0, Gap);
@@ -323,6 +324,7 @@ namespace MacDock
                 string now = ScreenKey();
                 if (now != screens) { screens = now; DeskExpand.Shut(); Arrange(); foreach (DeskWindow w in windows) w.Place(); }
             }
+            if (Hidden) { Trigger(); return; }
             SettleAll();
             if (ticks % 2 == 0)
             {
@@ -331,6 +333,8 @@ namespace MacDock
             }
             Trigger();
         }
+
+        public static void Restyle() { foreach (DeskWindow w in windows.ToArray()) w.Refresh(false); }
 
         // ---------- z-order: above the wallpaper and icons, below every app window ----------
 
@@ -372,7 +376,8 @@ namespace MacDock
             return c != "Progman" && c != "WorkerW" && c != "Shell_TrayWnd" && c != "Shell_SecondaryTrayWnd";
         }
 
-        static void SettleAll() { foreach (DeskWindow w in windows) Settle(w.Handle); }
+        static void SettleAll() { if (Hidden) return; foreach (DeskWindow w in windows) Settle(w.Handle); }
+        public static void SettleOne(IntPtr h) { Settle(h); }
 
         static void Settle(IntPtr me)
         {
@@ -454,6 +459,7 @@ namespace MacDock
                 Program.Log("TRIGGER widgets " + line);
                 if (p[0] == "gallery") DeskGallery.Toggle();
                 else if (p[0] == "close") DeskGallery.Shut();
+                else if (p[0] == "hideall" || p[0] == "showall") SetHidden(p[0] == "hideall");
                 else if (p[0] == "pick" && p.Length > 1) DeskGallery.Pick(p[1]);
                 else if (p[0] == "add" && p.Length > 2) { int z; int.TryParse(p[2], out z); Add(p[1], z); }
                 else if (p[0] == "remove" && p.Length > 1) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); if (w != null) Remove(w); }
@@ -461,6 +467,7 @@ namespace MacDock
                 else if (p[0] == "sheet") Sheet();
                 else if (p[0] == "expand" && p.Length > 1) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); if (w != null) DeskExpand.Open(w); }
                 else if (p[0] == "collapse") DeskExpand.Shut();
+                else if (p[0] == "refresh" && p.Length > 1) { NetFeed feed = DeskNet.Of(p[1]); if (feed != null) feed.Want(true); } // the Refresh button
                 else if (p[0] == "stack" && p.Length > 2) { DeskWindow a = windows.Find(x => x.Item.Id == p[1]), c = windows.Find(x => x.Item.Id == p[2]); if (a != null && c != null && a != c) Stack(a, c); }
                 else if (p[0] == "page" && p.Length > 2) { DeskWindow w = windows.Find(x => x.Item.Id == p[1]); int d; if (w != null && int.TryParse(p[2], out d)) w.Turn(w.Item.Front + d, d); }
                 else if (p[0] == "editmode") { if (DeskEditMode.On) DeskEditMode.Leave(); else DeskEditMode.Enter(); }
@@ -481,6 +488,7 @@ namespace MacDock
 
     sealed partial class DeskWindow : Form
     {
+        public float CornerRadius { get { return DeskArt.Radius * scale; } } // for the screenshot picker
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
         [StructLayout(LayoutKind.Sequential)] struct WINDOWPOS { public IntPtr Hwnd, After; public int X, Y, Cx, Cy; public uint Flags; }
@@ -546,6 +554,7 @@ namespace MacDock
 
         public void Appear(bool animate)
         {
+            if (DeskWidgets.Hidden) { away = true; shown = 0; IntPtr made = Handle; Render(); return; }
             if (!Visible) Show();
             NetFeed feed = DeskNet.Of(Item.Face().Type);
             if (feed != null) feed.Want(false, true);
@@ -557,14 +566,14 @@ namespace MacDock
 
         public void Vanish()
         {
-            if (Motion.Reduced) { Close(); return; }
-            vanishing = true; clock.Reset(); frames.Start();
+            if (Motion.Reduced || away) { Close(); return; }
+            fading = false; vanishing = true; clock.Reset(); frames.Start();
         }
 
         // Redraws when what it shows has changed and some of it can be seen.
         public void Refresh(bool force)
         {
-            if (surface == null || vanishing || IsDisposed || paging || under != null) return;
+            if (surface == null || vanishing || IsDisposed || paging || under != null || away || fading) return;
             string now = Stamp();
             if (!force && (now == drawn || Covered())) return;
             Render();
@@ -579,7 +588,7 @@ namespace MacDock
             return true;
         }
 
-        string Stamp() { return DeskArt.Signature(Item.Face()) + Item.Front + (Item.Cards == null ? 0 : Item.Cards.Count) + Theme.Light + LiveBlur.On; }
+        string Stamp() { return DeskArt.Signature(Item.Face()) + Item.Front + (Item.Cards == null ? 0 : Item.Cards.Count) + Theme.Light + LiveBlur.On + Styles.ClearWidgets + DeskExpand.Enabled; }
 
         void Render()
         {
@@ -612,7 +621,7 @@ namespace MacDock
 
         void Push()
         {
-            if (veiled) return;
+            if (veiled || away || fading) return;
             Surface s = fx == null ? surface : fx.Compose(surface, scale);
             LiveBlur.Transform(this, fx == null ? 1 : fx.WholeScale(Whole, scale), Width / 2f, Height / 2f, 0); // a pressed tile takes its blur with it
             s.Present(Handle, Left, Top);
@@ -622,6 +631,7 @@ namespace MacDock
         {
             double dt = clock.Next();
             PopAnim.Touch();
+            if (fading) { FadeFrame(dt); return; }
             if (PageFrame(dt)) return;
             if (settling)
             {
@@ -719,6 +729,7 @@ namespace MacDock
             }
             list.Add(MenuEntry.Sep());
             list.Add(MenuEntry.Item("Edit Widgets...", null, () => DeskWidgets.OpenGallery()));
+            list.Add(DeskWidgets.HideEntry());
             MenuEntry show = MenuEntry.Item("Show on Show Desktop", null, () => DeskWidgets.ToggleShowOnDesktop());
             show.Checked = DeskWidgets.ShowOnDesktop;
             list.Add(show);

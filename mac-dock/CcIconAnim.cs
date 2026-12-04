@@ -43,13 +43,13 @@ namespace MacDock
             releaseAt = Stopwatch.GetTimestamp();
         }
 
-        // Size of a tile's icon: eases in while held, springs back (slightly past full size) on release.
+        // Size of a tile's icon: eases in while held, eases back on release.
         public static float PressScale(string key)
         {
             if (key == null || key != pressKey) return 1f;
             if (releaseAt == 0) return (float)(1 - 0.12 * Out(Since(pressAt) / PressInMs));
             double t = Math.Min(1, Since(releaseAt) / PressOutMs);
-            return (float)(releaseFrom + (1 - releaseFrom) * Out(t) + 0.05 * Math.Sin(Math.PI * t));
+            return (float)(releaseFrom + (1 - releaseFrom) * Out(t));
         }
 
         // True while something still has to be redrawn; finished animations are dropped here.
@@ -67,7 +67,7 @@ namespace MacDock
         }
 
         static double Out(double t) { double u = 1 - Math.Max(0, Math.Min(1, t)); return 1 - u * u * u; }
-        static double Back(double t) { double u = Math.Max(0, Math.Min(1, t)) - 1; return 1 + u * u * (2.7 * u + 1.7); }
+        static double Back(double t) { double u = Math.Max(0, Math.Min(1, t)) - 1; return 1 + u * u * u; }
 
         // A tile's icon: the still glyph, or the current frame of its click animation.
         public static void DrawTileIcon(Graphics g, string name, float cx, float cy, float scale, Color c)
@@ -87,7 +87,7 @@ namespace MacDock
             using (var b = new SolidBrush(c))
             using (var p = new Pen(c, 1.9f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
-                float pop = (float)(1 - 0.2 * Math.Sin(Math.PI * 2 * t) * (1 - t)); // dips, then overshoots
+                float pop = (float)(1 - 0.2 * Math.Sin(Math.PI * t) * (1 - t)); // dips, then comes back
                 switch (name)
                 {
                     case "wifi": // the fan fills from the dot outwards

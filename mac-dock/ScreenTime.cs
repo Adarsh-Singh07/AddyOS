@@ -27,7 +27,7 @@ namespace MacDock
 
     static partial class ScreenUse
     {
-        const int StepSeconds = 5, IdleMs = 120000, SaveSeconds = 60, KeepDays = 14;
+        const int StepSeconds = 5, IdleMs = 120000, SaveSeconds = 15, KeepDays = 14;
 
         [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint Size, Time; }
         delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -35,6 +35,8 @@ namespace MacDock
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc p, IntPtr l);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
         [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -53,6 +55,7 @@ namespace MacDock
         static volatile bool locked;
         static DateTime sampled = DateTime.UtcNow, saved = DateTime.UtcNow;
         static int ticking;
+        public static int Stamp;                    // bumps on every counted step, so widgets redraw as soon as the numbers change
         static uint lastPid;
         static string lastKey, lastPath;
 
@@ -94,13 +97,34 @@ namespace MacDock
             finally { Interlocked.Exchange(ref ticking, 0); }
         }
 
+        [StructLayout(LayoutKind.Sequential)] struct WINRECT { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out WINRECT r);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+
+        // No input still counts while media plays or the front window is full screen (video, slideshow).
+        static bool Watching(IntPtr w)
+        {
+            MediaInfo m = MacDock.Feed.Media;
+            if (m != null && m.Playing) return true;
+            // A maximized window with a title bar is not full screen, even when it reaches every edge.
+            int style = GetWindowLong(w, -16);
+            if ((style & 0x01000000) != 0 && (style & 0x00C00000) == 0x00C00000) return false;
+            WINRECT r;
+            return GetWindowRect(w, out r) && Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom).Contains(System.Windows.Forms.Screen.FromHandle(w).Bounds);
+        }
+
         static void Sample(int seconds)
         {
             var info = new LASTINPUT { Size = 8 };
-            if (GetLastInputInfo(ref info) && unchecked((uint)Environment.TickCount - info.Time) > IdleMs) return;
+            bool idle = GetLastInputInfo(ref info) && unchecked((uint)Environment.TickCount - info.Time) > IdleMs;
             IntPtr w = GetForegroundWindow();
             uint pid;
-            if (w == IntPtr.Zero || GetWindowThreadProcessId(w, out pid) == 0) return;
+            if (w == IntPtr.Zero || IsIconic(w) || GetWindowThreadProcessId(w, out pid) == 0) return;
+            // Desktop, taskbar and task switcher belong to Explorer but are not use of File Explorer.
+            var cls = new StringBuilder(64); GetClassName(w, cls, 64);
+            string cn = cls.ToString();
+            if (cn == "Progman" || cn == "WorkerW" || cn == "Shell_TrayWnd" || cn == "Shell_SecondaryTrayWnd" || cn == "TaskListThumbnailWnd" || cn == "MultitaskingViewFrame" || cn == "XamlExplorerHostIslandWindow" || cn == "ForegroundStaging" || cn == "TopLevelWindowForOverflowXamlIsland") return;
+            if (idle && !Watching(w)) return;
             if (pid != lastPid)
             {
                 string path = ImagePath(pid);
@@ -128,7 +152,7 @@ namespace MacDock
             {
                 paths[lastKey] = lastPath; names[lastKey] = name;
                 Count(DateTime.Now, lastKey, seconds);
-                dirty = true;
+                dirty = true; Stamp++;
             }
         }
 

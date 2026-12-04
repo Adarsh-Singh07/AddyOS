@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.4.1 (2026-12-04)
+### Removed
+- The support/donation QR card, from the welcome tour, What's New, Settings > About and the README.
+
+### New
+- Phone notifications and Bluetooth pairing.
+- Dictation (voice typing), recognised on the PC.
+- Your own capture shortcuts, Share in Notes, Lock Menu Bar Items, and Create Memoji / Create Emoji.
+
+### Improved
+- Activity Monitor, Settings scrolling and search, and Uninstall in Launchpad.
+
+### Fixed
+- Pinned folders keep their icon when Windows is slow to deliver it; the Dock no longer jumps when its width changes; minimized windows show thumbnails; window previews no longer flash black.
+
 ## v3.4.0 (2026-12-02)
 ### New
 - Island timer view: a ruler to set the time, a running view and a compact dial in the pill. Hover the compact timer to open it; the Control Center Timer tile opens it too.

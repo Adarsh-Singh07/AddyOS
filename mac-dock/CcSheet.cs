@@ -125,7 +125,7 @@ namespace MacDock
 
             var area = Rectangle.FromLTRB(f.Left + Sx(8), f.Top + Sx(52), f.Right - Sx(8), f.Bottom - Sx(6));
             v.ScrollMax = Math.Max(0, v.SheetRows.Skip(1).Sum(r => r.Height) - area.Height);
-            v.Scroll = Math.Min(v.Scroll, v.ScrollMax);
+            if (smoothOf != v || !smooth.Active) v.Scroll = Math.Min(v.Scroll, v.ScrollMax);
             GraphicsState state = g.Save();
             g.SetClip(area);
             int y = area.Top - v.Scroll;
@@ -139,7 +139,7 @@ namespace MacDock
                 bool clickable = r.Click != null && (r.Kind == RowKind.Item || r.Kind == RowKind.Button);
                 if (clickable)
                 {
-                    if (v.Hits.Count == v.Hover) FillRound(g, rc, Math.Min(Sx(14), rc.Height / 2f), Color.FromArgb(48, fg));
+                    if (v.Hits.Count == v.Hover) FillRound(g, rc, Sx(7), Color.FromArgb(48, fg));
                     v.Hits.Add(new KeyValuePair<Rectangle, Action>(hit, () => SheetClick(r)));
                 }
                 switch (r.Kind)
@@ -214,16 +214,20 @@ namespace MacDock
             return false;
         }
 
+        SmoothScroll smooth; MediaView smoothOf;
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
             if (LevelWheel(e)) return;
             MediaView v = media;
             if (v == null || v.Sheet == null || v.Moving) return;
-            int to = Math.Max(0, Math.Min(v.ScrollMax, v.Scroll - e.Delta * Sx(40) / 120));
-            if (to == v.Scroll) return;
-            v.Scroll = to;
-            MediaRefresh();
+            if (smoothOf != v)
+            {
+                smoothOf = v;
+                smooth = new SmoothScroll(this, () => v.Scroll, to => v.Scroll = (int)Math.Round(to), () => v.ScrollMax, () => v.Full.Height - Sx(58), MediaRefresh);
+            }
+            smooth.Wheel(e.Delta, Sx(40) / 120f);
         }
     }
 
@@ -266,7 +270,12 @@ namespace MacDock
             string active = DoNotDisturb.IsOn() ? CcFocus.Mode : null;
             DateTime? until = active != null ? CcFocus.Until : null;
             DateTime now = DateTime.Now;
-            var rows = new List<PanelRow> { PanelRow.Title("Focus") };
+            var rows = new List<PanelRow> { PanelRow.Title("Focus", active != null, want => Task.Run(() =>
+            {
+                CcFocus.Set(want ? CcFocus.Mode : null, null);
+                DoNotDisturb.Set(want);
+                Background(panel, () => FocusRows(panel));
+            })) };
             Action<PanelRow, string, DateTime?> press = (row, mode, end) =>
             {
                 row.KeepOpen = true;

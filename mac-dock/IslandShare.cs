@@ -31,6 +31,14 @@ namespace MacDock
         static object manager;  // DataTransferManager of that window
         static object items;    // List<IStorageItem> for the share in progress
 
+        static string textTitle, textBody; // set instead of items when plain text is shared
+
+        public static void ShowText(Control ui, string title, string body, Action<string> failed)
+        {
+            try { textTitle = title; textBody = body; Open(); }
+            catch (Exception ex) { Program.Log("Share sheet: " + ex); failed("Sharing isn't available"); }
+        }
+
         // Reads the files off the UI thread, then opens the share sheet on it.
         public static void Show(Control ui, string[] files, Action<string> failed)
         {
@@ -49,7 +57,7 @@ namespace MacDock
                     if (list.Count == 0) throw new FileNotFoundException("nothing to share");
                     ui.BeginInvoke((Action)(() =>
                     {
-                        try { items = list; Open(); }
+                        try { items = list; textBody = null; Open(); }
                         catch (Exception ex) { Program.Log("Share sheet: " + ex); failed("Sharing isn't available"); }
                     }));
                 }
@@ -101,7 +109,8 @@ namespace MacDock
             {
                 object data = Rt.Get(Rt.Get(args, "Request"), "Data");
                 object props = Rt.Get(data, "Properties");
-                props.GetType().GetProperty("Title").SetValue(props, "Share from MacDock", null);
+                props.GetType().GetProperty("Title").SetValue(props, textBody != null ? textTitle : "Share from MacDock", null);
+                if (textBody != null) { data.GetType().GetMethod("SetText").Invoke(data, new object[] { textBody }); return; }
                 MethodInfo set = data.GetType().GetMethods().First(m => m.Name == "SetStorageItems" && m.GetParameters().Length == 1);
                 set.Invoke(data, new[] { items });
             }

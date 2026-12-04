@@ -40,7 +40,7 @@ namespace MacDock
                             else if (row == 3) HubArt.Draw(g, n, x, cy, sizes[s], Color.White);
                             else TabGlyph(g, n, x, cy, sizes[s], Color.White);
                         }
-                        g.DrawString(n, nameFont, Brushes.Gray, i * cell + 4, y + 108);
+                        g.DrawStringAA(n, nameFont, Brushes.Gray, i * cell + 4, y + 108);
                     }
                 sheet.Save(file, ImageFormat.Png);
             }

@@ -14,7 +14,7 @@ namespace MacDock
     {
         volatile List<CapUse> privacyUses = new List<CapUse>();
         int privacyPolling;
-        ToolTip privacyTip;
+        MacTip privacyTip;
         string privacyTipShown;
 
         void PollPrivacy()
@@ -57,9 +57,8 @@ namespace MacDock
             string text = popup == null && iconRects.TryGetValue("privacy", out r) && r.Contains(local.X, local.Y) ? PrivacyText() : null;
             if (text == privacyTipShown) return;
             privacyTipShown = text;
-            // SetToolTip, not Show(): the bar is never the active window, and Show() does nothing then.
-            if (privacyTip == null) privacyTip = new ToolTip { ShowAlways = true, InitialDelay = 250 };
-            privacyTip.SetToolTip(this, text);
+            if (privacyTip == null) privacyTip = new MacTip();
+            privacyTip.Say(text, new Point(PointToScreen(local).X, Bottom + 4));
         }
 
         void OpenPrivacyMenu()

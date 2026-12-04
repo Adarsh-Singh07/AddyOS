@@ -173,17 +173,19 @@ namespace MacDock
         // Returns the icon if it is ready within waitMs, else null (the result arrives later through Ready).
         public static Bitmap Request(Control ui, string key, Item it, bool disk, bool force, int waitMs)
         {
-            Job j;
+            Job j; bool queued;
             lock (queue)
             {
-                if (!pending.TryGetValue(key, out j))
+                queued = pending.TryGetValue(key, out j);
+                if (!queued)
                 {
                     j = new Job { Key = key, It = it, Disk = disk, Force = force };
                     pending[key] = j; queue.Enqueue(j); Monitor.Pulse(queue);
                     if (thread == null) { thread = new Thread(() => Loop(ui)); thread.IsBackground = true; thread.Name = "IconWorker"; thread.SetApartmentState(ApartmentState.STA); thread.Start(); }
                 }
             }
-            if (waitMs > 0 && j.Done.WaitOne(waitMs)) { lock (queue) pending.Remove(key); return j.Result; }
+            // Only the first asker waits: later rebuilds must not block again on an icon that is still being built.
+            if (waitMs > 0 && j.Done.WaitOne(queued ? 0 : waitMs)) { lock (queue) pending.Remove(key); return j.Result; }
             return null;
         }
 

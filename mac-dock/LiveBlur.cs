@@ -72,6 +72,8 @@ namespace MacDock
         }
 
         public static bool On { get { return BlurStyle.Native; } }
+        // Blur can be drawn for a window made on this thread.
+        public static bool Here { get { return On && Supported && System.Threading.Thread.CurrentThread.ManagedThreadId == uiThread; } }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void Start()
@@ -85,6 +87,32 @@ namespace MacDock
             watch = new Timer { Interval = 400 }; // follows the setting, Windows' transparency switch and z-order changes
             watch.Tick += (s, e) => { foreach (Pane p in new List<Pane>(panes.Values)) p.Sync(); };
             watch.Start();
+        }
+
+        // Opens or closes a see-through window by fading the window itself, its blur with it. A still copy of it
+        // (Genie.Pop) has no blur and lies over the window at the hand-over, which flashed flat and dark.
+        public static void Ramp(bool open, int ms, Func<bool> current, Action<double> step, Action done)
+        {
+            var clock = new System.Diagnostics.Stopwatch(); // from the first tick: a slow first paint must not use up the fade
+            var t = new Timer { Interval = 10 };
+            t.Tick += (s, e) =>
+            {
+                if (!current()) { t.Dispose(); return; }
+                clock.Start();
+                double k = Math.Min(1, clock.ElapsedMilliseconds / (double)Math.Max(1, ms)), eased = 1 - (1 - k) * (1 - k);
+                step(open ? eased : 1 - eased);
+                if (k >= 1) { t.Dispose(); done(); }
+            };
+            step(open ? 0 : 1);
+            t.Start();
+        }
+
+        // Makes a window's blur ready before it is first shown, so it is not built (and sent late) behind the first frames.
+        public static void Warm(Control host, float radius)
+        {
+            if (host == null || host.IsDisposed || !host.IsHandleCreated || !Here) return;
+            Set(host, new GlassShape(new RectangleF(0, 0, Math.Max(1, host.Width), Math.Max(1, host.Height)), radius));
+            Presented(host.Handle, 0);
         }
 
         public static void Set(Control host, params GlassShape[] shapes) { Set(host, (IList<GlassShape>)shapes); }
@@ -235,6 +263,7 @@ namespace MacDock
                 bool same = shapes.Count == last.Length;
                 for (int i = 0; same && i < last.Length; i++) same = shapes[i].Rect == last[i].Rect && shapes[i].Radius == last[i].Radius;
                 if (same) return;
+                bool fresh = last.Length == 0 && shapes.Count > 0; // the blur appears (or returns): commit now
                 var c = (Compositor)compositor;
                 var r = (ContainerVisual)root;
                 while (visuals.Count < shapes.Count)
@@ -262,7 +291,7 @@ namespace MacDock
                     g.CornerRadius = new Vector2(rad, rad);
                 }
                 last = now;
-                if (Wide) c.RequestCommitAsync(); // now, not when this thread next waits: the Dock's new picture is sent at once
+                if (Wide || fresh) c.RequestCommitAsync(); // now, not when this thread next waits: the Dock's new picture is sent at once
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]

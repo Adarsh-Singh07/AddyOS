@@ -123,7 +123,7 @@ namespace MacDock
             DrawBatteryRing(g, left, top + 6, d, pct, charging, saver, "macbook", alpha);
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
             using (var white = new SolidBrush(A(Color.White, alpha)))
-                g.DrawString(pct + "%", nameFont, white, new RectangleF(left - 12, top + 6 + d + 1, d + 24, 18 * Ds), sf);
+                g.DrawStringAA(pct + "%", nameFont, white, new RectangleF(left - 12, top + 6 + d + 1, d + 24, 18 * Ds), sf);
         }
 
         // Test hook: the ring in the states worth checking, saved side by side.
@@ -143,7 +143,7 @@ namespace MacDock
                         g.DrawImageUnscaled(b, (int)((i * 80 + 7) * us), (int)(2 * us));
                     var state = g.Save(); g.ScaleTransform(us, us);
                     using (var sf = new StringFormat { Alignment = StringAlignment.Center })
-                        g.DrawString(pct[i] + "%", bodyFont, Brushes.White, new RectangleF(i * 80, 62, 80, 22), sf);
+                        g.DrawStringAA(pct[i] + "%", bodyFont, Brushes.White, new RectangleF(i * 80, 62, 80, 22), sf);
                     g.Restore(state);
                 }
                 sheet.Save(file, ImageFormat.Png);

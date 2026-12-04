@@ -421,26 +421,27 @@ namespace MacDock
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit; // layered (see-through) window: default text comes out jagged
             using (var pen = new Pen(Color.FromArgb(40, 30, 0), 1))
-            using (var font = Typography.SystemFont("Segoe UI", 10, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (var big = Typography.SystemFont("Segoe UI", 18, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var font = Typography.Pixel(10, FontStyle.Regular, null))
+            using (var big = Typography.Pixel(18, FontStyle.Bold, null))
             using (var ink = new SolidBrush(pen.Color))
             {
                 for (int x = 0; x < Width; x += 10)
                 {
                     g.DrawLine(pen, x, 0, x, x % 100 == 0 ? 18 : x % 50 == 0 ? 13 : 7);
-                    if (x % 100 == 0) g.DrawString(x.ToString(), font, ink, x, 19);
+                    if (x % 100 == 0) g.DrawStringAA(x.ToString(), font, ink, x, 19);
                 }
                 for (int y = 10; y < Height; y += 10)
                 {
                     g.DrawLine(pen, 0, y, y % 100 == 0 ? 18 : y % 50 == 0 ? 13 : 7, y);
-                    if (y % 50 == 0) g.DrawString(y.ToString(), font, ink, 20, y - 7);
+                    if (y % 50 == 0) g.DrawStringAA(y.ToString(), font, ink, 20, y - 7);
                 }
                 g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 {
-                    g.DrawString(Width + " x " + Height + " px", big, ink, new RectangleF(0, 0, Width, Height), sf);
-                    g.DrawString("X", big, ink, CloseBox, sf);
+                    g.DrawStringAA(Width + " x " + Height + " px", big, ink, new RectangleF(0, 0, Width, Height), sf);
+                    g.DrawStringAA("X", big, ink, CloseBox, sf);
                 }
                 for (int i = 5; i < Grip; i += 5) g.DrawLine(pen, Width - i, Height - 2, Width - 2, Height - i);
             }
@@ -746,7 +747,7 @@ namespace MacDock
         void Save()
         {
             using (var owner = new Form { TopMost = true, ShowInTaskbar = false })
-            using (var d = new SaveFileDialog { Filter = "PNG image|*.png", FileName = "qr-code.png", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) })
+            using (var d = new MacSaveDialog { Filter = "PNG image|*.png", FileName = "qr-code.png", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) })
                 if (d.ShowDialog(owner) == DialogResult.OK) code.Save(d.FileName, ImageFormat.Png);
         }
     }

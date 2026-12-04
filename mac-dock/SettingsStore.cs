@@ -64,7 +64,7 @@ namespace MacDock
         {
             if (File.Exists(AppPaths.Config) || Directory.Exists(Backups)) return;
             using (var w = new StreamWriter(new FileStream(AppPaths.Config, FileMode.CreateNew), new UTF8Encoding(false)))
-                foreach (string line in DockForm.DefaultConfig) w.WriteLine(line);
+            foreach (string line in DockForm.DefaultConfig) w.WriteLine(line);
         }
 
         // Once, by the running dock, before anything reads a setting.
@@ -129,7 +129,7 @@ namespace MacDock
         {
             var show = new System.Threading.Thread(() =>
             {
-                if (System.Windows.Forms.MessageBox.Show("The settings file " + Path.GetFileName(file) + " is damaged. MacDock has left it untouched.\n\nOpen the folder with the saved copies, so you can choose what to put back?",
+                if (MacBox.Show("The settings file " + Path.GetFileName(file) + " is damaged. MacDock has left it untouched.\n\nOpen the folder with the saved copies, so you can choose what to put back?",
                     "MacDock", System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Warning) != System.Windows.Forms.DialogResult.Yes) return;
                 try { System.Diagnostics.Process.Start("explorer.exe", "\"" + Backups + "\""); } catch (Exception e) { Program.Log(e); }
             }) { IsBackground = true };

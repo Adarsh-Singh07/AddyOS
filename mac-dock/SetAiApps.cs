@@ -116,7 +116,7 @@ namespace MacDock
                         string url = RenameBox.Show("https://", "Web address (put {q} where the question goes)");
                         if (url == null) return;
                         add = AiApps.CustomEntry("custom-" + DateTime.UtcNow.Ticks.ToString("x"), name, url);
-                        if (add == null) { MessageBox.Show(this, "Use an address that starts with https:// or http://.", "MacDock"); return; }
+                        if (add == null) { MacBox.Show(this, "Use an address that starts with https:// or http://.", "MacDock"); return; }
                     }
                     var l = list.ToList(); l.Add(add); apply(l);
                 };

@@ -47,7 +47,9 @@ namespace MacDock
                     pc.AddFontFile(file);
                     privateList.Add(pc);
                     FontFamily ff = pc.Families[0];
-                    string st = Path.GetFileNameWithoutExtension(file).EndsWith("Bold", StringComparison.OrdinalIgnoreCase) && string.Equals(ff.Name, "Inter", StringComparison.OrdinalIgnoreCase) ? "Bold" : "Regular";
+                    string tail = Path.GetFileNameWithoutExtension(file); tail = tail.Substring(tail.LastIndexOf('-') + 1); // Inter-Bold, InterDisplay-LightItalic: other weights are families of their own
+                    bool italic = tail.EndsWith("Italic"), bold = tail == "Bold" || tail == "BoldItalic";
+                    string st = bold ? (italic ? "BoldItalic" : "Bold") : italic ? "Italic" : "Regular";
                     privateMap[ff.Name + "|" + st] = ff;
                     bundled.Add(ff.Name);
                 }
@@ -66,16 +68,11 @@ namespace MacDock
             string wanted = SetCfg.Get("font");
             scale = AppFont.ReadScale();
             Program.T("typo-read");
-            // No choice: SF Pro if the user installed it, else the bundled Inter.
-            string chosen = null, display = null;
-            if (!string.IsNullOrEmpty(wanted)) { chosen = LoadChosen(wanted); display = chosen; }
-            else
-            {
-                chosen = LoadChosen("SF Pro Text") ?? LoadChosen("SF Pro");
-                if (chosen != null) display = LoadChosen("SF Pro Display");
-            }
+            // No choice: the bundled Inter.
+            string chosen = string.IsNullOrEmpty(wanted) ? null : LoadChosen(wanted);
             family = chosen ?? Pick(wanted, Preferred); Program.T("typo-pick");
-            displayFamily = display ?? (chosen != null || !string.IsNullOrEmpty(wanted) ? family : Pick(null, PreferredDisplay));
+            displayFamily = !string.IsNullOrEmpty(wanted) ? family : Pick(null, PreferredDisplay);
+            if (displayFamily == "Inter" && bundled.Contains("Inter Display")) displayFamily = "Inter Display"; // large text: Inter's display cut
         }
 
         static float scale = 1f; // the user's text size
@@ -113,7 +110,8 @@ namespace MacDock
         {
             if (family == null) Configure(null);
             FontFamily ff;
-            if (!privateMap.TryGetValue(family + "|Regular", out ff)) ff = SystemFamily(family);
+            bool bold = (style & FontStyle.Bold) != 0, italic = (style & FontStyle.Italic) != 0; // real faces: emboldened or slanted Regular looks jagged
+            if (!(italic && privateMap.TryGetValue(family + (bold ? "|BoldItalic" : "|Italic"), out ff)) && !(bold && privateMap.TryGetValue(family + "|Bold", out ff)) && !privateMap.TryGetValue(family + "|Regular", out ff)) ff = SystemFamily(family);
             if ((!string.IsNullOrEmpty(text) && !Covers(ff.Name, text)) || !ff.IsStyleAvailable(style)) ff = SystemFamily("Segoe UI");
             return new Font(ff, px, style, GraphicsUnit.Pixel);
         }
@@ -253,7 +251,9 @@ namespace MacDock
         // The font to draw s with: f itself when its family has every glyph, else a Segoe UI twin of the same size and style.
         public static Font FontFor(Font f, string s)
         {
-            if (f == null || string.IsNullOrEmpty(s) || Covers(f.FontFamily.Name, s)) return f;
+            if (f == null || string.IsNullOrEmpty(s)) return f;
+            s = EmojiFont.Without(s); // emoji drawn as pictures don't need a font that has them
+            if (Covers(f.FontFamily.Name, s)) return f;
             if (!Covers("Segoe UI", s)) return f;
             lock (segoeTwin)
             {
@@ -352,6 +352,16 @@ namespace MacDock
         {
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;        }
 
+        // All GDI+ text goes through these. With the default hint it comes out jagged on the dock's buffers and see-through
+        // windows; grayscale anti-aliasing works on any surface. A hint the caller chose is kept.
+        static void Smooth(Graphics g, Font f) { if (g.TextRenderingHint == TextRenderingHint.SystemDefault) g.TextRenderingHint = f != null && f.SizeInPoints >= 14f ? TextRenderingHint.AntiAlias : TextRenderingHint.AntiAliasGridFit; } // large text: unhinted, so curves have no stair steps
+        public static void DrawStringAA(this Graphics g, string s, Font f, Brush b, float x, float y) { Smooth(g, f); if (!EmojiFont.Draw(g, s, f, b, new PointF(x, y), null)) g.DrawString(s, f, b, x, y); }
+        public static void DrawStringAA(this Graphics g, string s, Font f, Brush b, PointF p) { Smooth(g, f); if (!EmojiFont.Draw(g, s, f, b, p, null)) g.DrawString(s, f, b, p); }
+        public static void DrawStringAA(this Graphics g, string s, Font f, Brush b, RectangleF r) { Smooth(g, f); if (!EmojiFont.Draw(g, s, f, b, r, null)) g.DrawString(s, f, b, r); }
+        public static void DrawStringAA(this Graphics g, string s, Font f, Brush b, float x, float y, StringFormat sf) { Smooth(g, f); if (!EmojiFont.Draw(g, s, f, b, new PointF(x, y), sf)) g.DrawString(s, f, b, x, y, sf); }
+        public static void DrawStringAA(this Graphics g, string s, Font f, Brush b, PointF p, StringFormat sf) { Smooth(g, f); if (!EmojiFont.Draw(g, s, f, b, p, sf)) g.DrawString(s, f, b, p, sf); }
+        public static void DrawStringAA(this Graphics g, string s, Font f, Brush b, RectangleF r, StringFormat sf) { Smooth(g, f); if (!EmojiFont.Draw(g, s, f, b, r, sf)) g.DrawString(s, f, b, r, sf); }
+
         // Tight format: no extra padding, trimmed with an ellipsis, vertically centered.
         public static StringFormat Format(StringAlignment horizontal = StringAlignment.Near)
         {
@@ -382,7 +392,7 @@ namespace MacDock
                 string s = c.ToString();
                 float advance = char.IsDigit(c) ? cell : CharWidth(g, c, font);
                 float offset = char.IsDigit(c) ? (cell - CharWidth(g, c, font)) / 2f : 0; // center digits in their cell
-                if (c != ' ') g.DrawString(s, font, brush, new RectangleF(x + offset, top, advance + 4, height), format);
+                if (c != ' ') g.DrawStringAA(s, font, brush, new RectangleF(x + offset, top, advance + 4, height), format);
                 x += advance;
             }
         }

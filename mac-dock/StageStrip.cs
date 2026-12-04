@@ -151,7 +151,7 @@ namespace MacDock
                     shapes.Add(new GlassShape(pill, h / 2));
                     using (var b = new SolidBrush(Color.White))
                     using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                        g.DrawString(name, f, b, pill, sf);
+                        g.DrawStringAA(name, f, b, pill, sf);
                 }
             }
             LiveBlur.Set(this, shapes.ToArray());

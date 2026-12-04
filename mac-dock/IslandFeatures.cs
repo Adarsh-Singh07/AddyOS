@@ -91,7 +91,7 @@ namespace MacDock
                     text = Typography.Safe(LiveActivity.Detail.Length > 0 && LiveActivity.Detail.Length <= 12 ? LiveActivity.Detail : LiveActivity.Percent + "%"); break;
                 case Compact.Time:
                     fmt.Alignment = StringAlignment.Center;
-                    using (var tb = new SolidBrush(A(Color.White, alpha))) g.DrawString(DateTime.Now.ToString("h:mm"), nameFont, tb, new RectangleF(pill.Left, pill.Top, pill.Width, h + 1), fmt);
+                    using (var tb = new SolidBrush(A(Color.White, alpha))) g.DrawStringAA(DateTime.Now.ToString("h:mm"), nameFont, tb, new RectangleF(pill.Left, pill.Top, pill.Width, h + 1), fmt);
                     return true;
                 case Compact.Media:
                     DrawArt(g, new RectangleF(pill.Left + 6, pill.Top + 3, h - 6, h - 6), (h - 6) / 4f, alpha);
@@ -125,7 +125,7 @@ namespace MacDock
             }
             if (compact == Compact.Pomo && RingsOn) Ring(g, new RectangleF(pill.Left + 5, pill.Top + 4, h - 8, h - 8), PomoFraction, pomoPaused ? Color.Gray : c, 2.5f, alpha);
             else if (glyph != null) DrawLiveGlyph(g, glyph, lead, cy, (h - 5) / 24f, A(c, alpha));
-            using (var b = new SolidBrush(A(c, alpha))) g.DrawString(text ?? "", nameFont, b, trail, fmt);
+            using (var b = new SolidBrush(A(c, alpha))) g.DrawStringAA(text ?? "", nameFont, b, trail, fmt);
             return true;
         }
 

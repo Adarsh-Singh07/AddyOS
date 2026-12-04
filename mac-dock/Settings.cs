@@ -45,6 +45,11 @@ namespace MacDock
         public static volatile int Version; // bumped by every save made here
         static void ForgetMemo() { lock (memoGate) { memo.Clear(); memoTicks = -1; memoLen = -1; Version++; } }
 
+        // The last value read for each key: a save replaces dock.txt, and a read in that moment must not look like "not set"
+        // (the weather widget would fall back to another city and show "Loading").
+        static readonly Dictionary<string, string> last = new Dictionary<string, string>();
+        static string Last(string key) { lock (memoGate) { string v; return last.TryGetValue(key, out v) ? v : null; } }
+
         public static string Get(string key)
         {
             try
@@ -57,7 +62,7 @@ namespace MacDock
                     if (memoTicks >= 0 && unchecked(now - memoAt) < 100 && memo.TryGetValue(key, out hit)) return hit; // stat at most ~10x a second
                 }
                 var fi = new FileInfo(AppPaths.Config);
-                if (!fi.Exists) return null;
+                if (!fi.Exists) return Last(key);
                 ticks = fi.LastWriteTimeUtc.Ticks; len = fi.Length;
                 lock (memoGate)
                 {
@@ -74,10 +79,10 @@ namespace MacDock
                     int eq = t.IndexOf('=');
                     found = (eq >= 0 ? t.Substring(eq + 1) : t).Trim();
                 }
-                lock (memoGate) { if (ticks == memoTicks && len == memoLen) memo[key] = found; }
+                lock (memoGate) { if (ticks == memoTicks && len == memoLen) memo[key] = found; last[key] = found; }
                 return found;
             }
-            catch { return null; }
+            catch { return Last(key); }
         }
 
         public static bool GetBool(string key, bool def)
@@ -138,7 +143,7 @@ namespace MacDock
                 catch (Exception ex)
                 {
                     if (ex is IOException && attempt < 40) { System.Threading.Thread.Sleep(50); continue; }
-                    MessageBox.Show("Could not save settings:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MacBox.Show("Could not save settings:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
@@ -186,25 +191,25 @@ namespace MacDock
             Dark = dark;
             if (dark)
             {
-                Side = Color.FromArgb(45, 45, 47); Content = Color.FromArgb(37, 37, 39);
+                Side = Color.FromArgb(37, 37, 39); Content = Color.FromArgb(37, 37, 39);
                 Card = Color.FromArgb(46, 46, 49); CardLine = Color.FromArgb(52, 52, 56);
                 Text = Color.FromArgb(236, 236, 240); Dim = Color.FromArgb(150, 150, 160);
                 Track = Color.FromArgb(92, 92, 98); Chevron = Color.FromArgb(125, 125, 135); RowLine = Color.FromArgb(62, 62, 66);
                 SepLine = Color.FromArgb(60, 255, 255, 255);
                 SearchFill = Color.FromArgb(70, 70, 73); SearchLine = Color.FromArgb(78, 78, 82);
                 PillFill = Color.FromArgb(48, 48, 51); PillLine = Color.FromArgb(78, 78, 82);
-                NavDim = Color.FromArgb(100, 100, 108); HoverFill = Color.FromArgb(22, 255, 255, 255); EdgeLine = Color.FromArgb(18, 18, 20);
+                NavDim = Color.FromArgb(100, 100, 108); HoverFill = Color.FromArgb(22, 255, 255, 255); EdgeLine = Color.FromArgb(24, 255, 255, 255);
             }
             else
             {
-                Side = Color.FromArgb(232, 232, 238); Content = Color.FromArgb(246, 246, 249);
+                Side = Color.FromArgb(246, 246, 249); Content = Color.FromArgb(246, 246, 249);
                 Card = Color.FromArgb(255, 255, 255); CardLine = Color.FromArgb(218, 218, 224);
                 Text = Color.FromArgb(28, 28, 32); Dim = Color.FromArgb(112, 112, 122);
                 Track = Color.FromArgb(200, 200, 206); Chevron = Color.FromArgb(160, 160, 170); RowLine = Color.FromArgb(228, 228, 233);
                 SepLine = Color.FromArgb(40, 0, 0, 0);
                 SearchFill = Color.FromArgb(247, 247, 250); SearchLine = Color.FromArgb(204, 204, 212);
                 PillFill = Color.FromArgb(255, 255, 255); PillLine = Color.FromArgb(214, 214, 220);
-                NavDim = Color.FromArgb(180, 180, 188); HoverFill = Color.FromArgb(18, 0, 0, 0); EdgeLine = Color.FromArgb(206, 206, 212);
+                NavDim = Color.FromArgb(180, 180, 188); HoverFill = Color.FromArgb(18, 0, 0, 0); EdgeLine = Color.FromArgb(28, 0, 0, 0);
             }
         }
 
@@ -250,7 +255,7 @@ namespace MacDock
         public static void OpenTarget(string target)
         {
             try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
-            catch (Exception ex) { MessageBox.Show("Could not open " + target + "\n" + ex.Message, "MacDock"); }
+            catch (Exception ex) { MacBox.Show("Could not open " + target + "\n" + ex.Message, "MacDock"); }
         }
 
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -281,7 +286,8 @@ namespace MacDock
 
         static readonly object autoLock = new object();
 
-        // ONE logon entry, the per-user Run value (listed in Task Manager > Startup apps). On: set it. Off: remove it.
+        // The per-user Run value (listed in Task Manager > Startup apps) plus a logon-only task (MacDockLogon) that starts the
+        // dock first, because Windows runs Run entries one after another. On: set both. Off: remove both. The later start just exits.
         // Never chosen: nothing is created. Crash restarts are the dock's own job (Program.Relaunch, RegisterApplicationRestart).
         static void ApplyAutostart()
         {
@@ -296,9 +302,50 @@ namespace MacDock
                         if (choice == 1) k.SetValue("MacDock", "\"" + AutoExe() + "\"");
                         else k.DeleteValue("MacDock", false);
                     }
+                    LogonTask(choice == 1 && !StartupDisabled());
                 }
                 catch (Exception ex) { Program.Log(ex); }
             }
+        }
+
+        // Switched off in Task Manager > Startup apps (odd first byte): the task must not start the dock either.
+        static bool StartupDisabled()
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"))
+            {
+                var v = k == null ? null : k.GetValue("MacDock") as byte[];
+                return v != null && v.Length > 0 && (v[0] & 1) == 1;
+            }
+        }
+
+        // One logon trigger, no repeat, no restart. Priority 2 = above normal from the first instruction (the default, 7, is below normal).
+        static void LogonTask(bool on)
+        {
+            const string name = "MacDockLogon";
+            const System.Reflection.BindingFlags call = System.Reflection.BindingFlags.InvokeMethod;
+            try
+            {
+                Type t = Type.GetTypeFromProgID("Schedule.Service"); object svc = Activator.CreateInstance(t);
+                t.InvokeMember("Connect", call, null, svc, null);
+                object root = t.InvokeMember("GetFolder", call, null, svc, new object[] { "\\" });
+                if (!on)
+                {
+                    try { root.GetType().InvokeMember("DeleteTask", call, null, root, new object[] { name, 0 }); }
+                    catch (Exception) { } // not there
+                    return;
+                }
+                string user = System.Security.SecurityElement.Escape(System.Security.Principal.WindowsIdentity.GetCurrent().Name);
+                string xml = "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">"
+                    + "<Triggers><LogonTrigger><UserId>" + user + "</UserId></LogonTrigger></Triggers>"
+                    + "<Principals><Principal id=\"Author\"><UserId>" + user + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
+                    + "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+                    + "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>2</Priority></Settings>"
+                    + "<Actions Context=\"Author\"><Exec><Command>" + System.Security.SecurityElement.Escape(AutoExe()) + "</Command><Arguments>--detached</Arguments></Exec></Actions></Task>";
+                // 6 = create or update, 3 = interactive token
+                root.GetType().InvokeMember("RegisterTask", call, null, root, new object[] { name, xml, 6, null, null, 3, null });
+                Program.Log("logon task set");
+            }
+            catch (Exception ex) { Program.Log(ex); } // the Run value still starts the dock
         }
 
         public static int RegInt(string path, string name, int def)
@@ -324,8 +371,12 @@ namespace MacDock
         static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
         public static void BroadcastSettingChange(string what)
         {
-            UIntPtr r;
-            SendMessageTimeout(new IntPtr(0xFFFF), 0x1A, UIntPtr.Zero, what, 2, 1000, out r);
+            // off the UI thread: a slow or busy top-level window must never stall Settings
+            var t = new System.Threading.Thread(() =>
+            {
+                try { UIntPtr r; SendMessageTimeout(new IntPtr(0xFFFF), 0x1A, UIntPtr.Zero, what, 2, 1000, out r); } catch { }
+            });
+            t.IsBackground = true; t.Start();
         }
 
         // Shuts MacDock down for good: blocks self-relaunch, kills other MacDock.exe, exits.
@@ -352,7 +403,7 @@ namespace MacDock
                 Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--wait") { UseShellExecute = false });
                 Application.Exit();
             }
-            catch (Exception ex) { MessageBox.Show("Could not restart MacDock:\n" + ex.Message, "MacDock"); }
+            catch (Exception ex) { MacBox.Show("Could not restart MacDock:\n" + ex.Message, "MacDock"); }
         }
     }
 
@@ -445,7 +496,13 @@ namespace MacDock
         public bool Chevron;
         public Control Widget;
         public Action Click;
+        public Action Clear;   // a recorded value: the round x (or a right-click) removes it
+        public bool Check;     // the chosen one of a list: a drawn tick at the right
+        public Action Source;  // a small blue "Source" link before the value, with its own click
+        public bool Out;       // the whole row is a link: blue label and an arrow
+        Rectangle sourceAt;
         public bool Highlight; // set briefly when a search result jumps here
+        public bool NoHover;   // text-field rows: the opaque TextBox would show as a dark box on a lit row
         int widgetW;
 
         // A dependent option whose master switch is off: label dimmed, control visible but inactive.
@@ -475,6 +532,8 @@ namespace MacDock
             Widget = w;
             widgetW = w.Width;
             Controls.Add(w);
+            w.MouseEnter += (s, e) => Point_();
+            w.MouseLeave += (s, e) => Point_();
             PlaceWidget();
         }
 
@@ -493,14 +552,68 @@ namespace MacDock
         protected override void OnClick(EventArgs e)
         {
             base.OnClick(e);
+            var m = e as MouseEventArgs;
+            if (Clear != null && m != null && (m.Button == MouseButtons.Right || m.X >= Width - 38)) { Clear(); return; }
+            if (Source != null && m != null && sourceAt.Contains(m.Location)) { Source(); return; }
             if (Click != null) Click();
         }
+
+        // An arrow pointing up and right, as macOS marks a link that leaves the app.
+        static void OutArrow(Graphics g, float x, float y)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(Color.FromArgb(10, 132, 255), 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                g.DrawLine(pen, x, y + 7, x + 7, y);
+                g.DrawLines(pen, new[] { new PointF(x + 2, y), new PointF(x + 7, y), new PointF(x + 7, y + 5) });
+            }
+        }
+
+        // Hover: the menus' rounded fill with the widgets' soft light at the pointer. Only one row is ever lit:
+        // scrolling can move a row away from under the pointer without a MouseLeave.
+        int litX = -1;
+        static Bitmap glow;
+        static SetRow litRow;
+        public static void Unlight()
+        {
+            SetRow r = litRow;
+            litRow = null;
+            if (r != null && !r.IsDisposed) { r.litX = -1; r.Invalidate(); }
+        }
+        void Point_()
+        {
+            Point p = PointToClient(Cursor.Position);
+            bool on = !greyed && !NoHover && (Click != null || Widget != null || Source != null) && ClientRectangle.Contains(p);
+            if (Source != null) Cursor = on && (Click != null || sourceAt.Contains(p)) ? Cursors.Hand : Cursors.Default;
+            int x = on ? p.X : -1;
+            if (x == litX) return;
+            if (on && litRow != this) { Unlight(); litRow = this; }
+            litX = x;
+            Cursor = on && (Click != null || (Source != null && sourceAt.Contains(p))) ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Point_(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Point_(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             const TextFormatFlags f = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
             int right = Width - 12;
+            if (litX >= 0)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var path = SetUi.Round(new RectangleF(4.5f, 3.5f, Width - 9, Height - 7), 7))
+                using (var b = new SolidBrush(SetUi.HoverFill))
+                {
+                    g.FillPath(b, path);
+                    if (PressFx.On)
+                    {
+                        if (glow == null) glow = PressFx.Glow(1);
+                        var old = g.Save(); g.SetClip(path); g.DrawImage(glow, litX - glow.Width / 2, Height / 2 - glow.Height / 2); g.Restore(old);
+                    }
+                }
+            }
             if (Highlight)
                 using (var path = SetUi.Round(new RectangleF(4.5f, 3.5f, Width - 9, Height - 7), 10))
                 using (var b = new SolidBrush(Color.FromArgb(90, 59, 130, 246))) g.FillPath(b, path);
@@ -515,6 +628,27 @@ namespace MacDock
                 }
                 right -= 14;
             }
+            if (Check)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float y = Height / 2f;
+                using (var pen = new Pen(Color.FromArgb(10, 132, 255), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    g.DrawLines(pen, new[] { new PointF(right - 14, y), new PointF(right - 10, y + 4.5f), new PointF(right - 2, y - 5) });
+                right -= 22;
+            }
+            if (Clear != null)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float cx = right - 8, cy = Height / 2f;
+                using (var b = new SolidBrush(SetUi.Chevron)) g.FillEllipse(b, cx - 8, cy - 8, 16, 16);
+                using (var pen = new Pen(Color.White, 1.6f))
+                {
+                    pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round;
+                    g.DrawLine(pen, cx - 3, cy - 3, cx + 3, cy + 3);
+                    g.DrawLine(pen, cx - 3, cy + 3, cx + 3, cy - 3);
+                }
+                right -= 24;
+            }
             int labelRight = Width - 12;
             if (!string.IsNullOrEmpty(Value))
             {
@@ -527,19 +661,30 @@ namespace MacDock
             }
             else if (Widget != null) labelRight = Widget.Left - 12;
             else labelRight = right;
+            if (Source != null)
+            {
+                Font sf = Typography.Body();
+                int sw = SetText.MeasureText(g, "Source", sf, new Size(int.MaxValue, Height), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + 2;
+                int end = string.IsNullOrEmpty(Value) ? labelRight : labelRight - 6;
+                sourceAt = new Rectangle(end - sw - 14, 0, sw + 14, Height);
+                SetText.DrawText(g, "Source", sf, new Rectangle(sourceAt.X, 0, sw, Height), Color.FromArgb(10, 132, 255), f | TextFormatFlags.Right);
+                OutArrow(g, sourceAt.X + sw + 4, Height / 2f - 3.5f);
+                labelRight = sourceAt.X - 12;
+            }
+            if (Out) { Chevron = false; OutArrow(g, Width - 22, Height / 2f - 3.5f); }
             if (!string.IsNullOrEmpty(Sub))
             {
                 int x = 14 + Indent, tw = SubWidth(Width) - Indent;
-                if (Symbol != 0) { RowSymbol.Draw(g, Symbol, new RectangleF(12 + Indent, (Height - 28) / 2f, 28, 28)); x += 38; tw -= 4; }
-                if (!string.IsNullOrEmpty(Value)) tw = Math.Max(60, Math.Min(tw, labelRight - x));
+                if (Symbol != 0) { RowSymbol.Draw(g, Symbol, new RectangleF(14 + Indent, (Height - 28) / 2f, 28, 28)); x += 38; tw -= 4; }
+                if (!string.IsNullOrEmpty(Value) || Source != null) tw = Math.Max(60, Math.Min(tw, labelRight - x));
                 SetText.DrawText(g, Label, Typography.Text(10.5f, Weight.Medium), new Rectangle(x, 6, tw, 25), SetUi.Text, f | TextFormatFlags.Left);
                 SetText.DrawText(g, Sub, Typography.Caption(), new Rectangle(x, 31, tw, Math.Max(0, Height - 31)), SetUi.Dim, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
                 return;
             }
             int lead = 14 + Indent;
-            if (Symbol != 0) { RowSymbol.Draw(g, Symbol, new RectangleF(12 + Indent, (Height - 24) / 2f, 24, 24)); lead = 48 + Indent; }
-            else if (Icon != null && SideIcons.Draw(g, Icon, new RectangleF(12, (Height - 24) / 2f, 24, 24), Glyph ?? "", SetUi.IconFont)) lead = 48;
-            SetText.DrawText(g, Label, Typography.Body(), new Rectangle(lead, 0, Math.Max(0, labelRight - lead), Height), greyed ? SetUi.Dim : SetUi.Text, f | TextFormatFlags.Left);
+            if (Symbol != 0) { RowSymbol.Draw(g, Symbol, new RectangleF(14 + Indent, (Height - 24) / 2f, 24, 24)); lead = 50 + Indent; }
+            else if (Icon != null && SideIcons.Draw(g, Icon, new RectangleF(14, (Height - 24) / 2f, 24, 24), Glyph ?? "", SetUi.IconFont)) lead = 50;
+            SetText.DrawText(g, Label, Typography.Body(), new Rectangle(lead, 0, Math.Max(0, labelRight - lead), Height), greyed ? SetUi.Dim : Out ? Color.FromArgb(10, 132, 255) : SetUi.Text, f | TextFormatFlags.Left);
         }
     }
 
@@ -592,7 +737,7 @@ namespace MacDock
                 using (var p = new Pen(SetUi.CardLine)) g.DrawPath(p, path);
             }
             using (var p = new Pen(SetUi.RowLine))
-                for (int i = 1; i < rows.Count; i++) g.DrawLine(p, rows[i].Icon != null || rows[i].Symbol != 0 ? 48 : 14, rows[i].Top, Width - 14, rows[i].Top);
+                for (int i = 1; i < rows.Count; i++) g.DrawLine(p, rows[i].Icon != null || rows[i].Symbol != 0 ? 50 : 14, rows[i].Top, Width - 14, rows[i].Top);
         }
     }
 
@@ -624,7 +769,11 @@ namespace MacDock
         }
 
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { drag = true; Capture = true; Pick(e.X); } }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (drag) Pick(e.X); }
+        int lit = -1; // pointer x while hovering
+        Bitmap glow;
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); lit = e.X; if (drag) Pick(e.X); else Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); lit = -1; Invalidate(); }
+        protected override void Dispose(bool disposing) { if (disposing && glow != null) glow.Dispose(); base.Dispose(disposing); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); drag = false; Capture = false; Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); }
 
@@ -635,6 +784,14 @@ namespace MacDock
             int a = Enabled ? 255 : 110;
             float k = Height / 28f, cy = Height / 2f, x = Pad + (float)val * (Width - 2 * Pad);
             var track = new RectangleF(Pad, cy - 3 * k, Width - 2 * Pad, 6 * k);
+            if (lit >= 0 && Enabled && PressFx.On)
+                using (var area = SetUi.Round(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), (Height - 1) / 2f))
+                using (var wash = new SolidBrush(Color.FromArgb(Theme.Light ? 14 : 22, Theme.Light ? Color.Black : Color.White)))
+                {
+                    g.FillPath(wash, area);
+                    if (glow == null) glow = PressFx.Glow(k);
+                    var old = g.Save(); g.SetClip(area); g.DrawImage(glow, lit - glow.Width / 2, (int)cy - glow.Height / 2); g.Restore(old);
+                }
             Color fill = Color.FromArgb(a, Theme.Light ? Color.FromArgb(28, 28, 30) : Color.White);
             using (var p = SetUi.Round(track, 3 * k))
             using (var b = new SolidBrush(SetUi.Track)) g.FillPath(b, p);
@@ -725,7 +882,11 @@ namespace MacDock
         struct PowerStatus { public byte Ac, Flag, Life, Saver; public int Left, Full; }
         [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out PowerStatus s);
 
-        static readonly Guid SubVideo = new Guid("7516b95f-f776-4464-8c53-06167f40cc99"), VideoIdle = new Guid("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e");
+        public static readonly Guid SubButtons = new Guid("4f971e89-eebd-4455-a8de-9e59040e7347");
+        // The raw value of a power setting on the active plan, or -1.
+        public static int Index(bool ac, Guid sub, string setting) { uint? v = ReadIndex(ac, sub, new Guid(setting)); return v.HasValue ? (int)v.Value : -1; }
+        public static readonly Guid SubVideo = new Guid("7516b95f-f776-4464-8c53-06167f40cc99");
+        static readonly Guid VideoIdle =new Guid("3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e");
         static readonly Guid SubSleep = new Guid("238c9fa8-0aad-41ed-83f4-97be242c8f20"), StandbyIdle = new Guid("29f6c1db-86da-48c5-9fdb-f2b67b1f44da");
         static readonly Guid SubEnergy = new Guid("de830923-a562-41af-a086-e3a2c6bad2da"), BattThreshold = new Guid("e69653ca-cf7f-4f05-aa73-cb833fa90ad4");
 
@@ -976,6 +1137,27 @@ namespace MacDock
 
         byte Opacity255() { double k = Math.Min(1, clock.Elapsed.TotalMilliseconds / 110); return (byte)(255 * (1 - Math.Pow(1 - k, 3))); }
 
+        PressFx fx;
+        PressFx Fx
+        {
+            get
+            {
+                if (fx == null)
+                {
+                    fx = new PressFx(this, p =>
+                    {
+                        int i = closing ? -1 : RowAt(PointToScreen(Point.Round(p)));
+                        return i < 0 ? (RectangleF?)null : new RectangleF(M + Pad, M + Pad + i * RowH, menu.Width - 2 * Pad, RowH);
+                    }, () => { if (!closing) Redraw(); }) { AlwaysHand = true, Radii = r => Radius - Pad };
+                    Disposed += (s, e) => fx.Dispose();
+                }
+                return fx;
+            }
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Fx.Move(e.Location); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) Fx.Down(e.Location); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Fx.Leave(); }
+
         void FadeOut() { if (closing) return; closing = true; clock.Restart(); StartFader(); }
 
         void Pick(int i)
@@ -1055,10 +1237,11 @@ namespace MacDock
                             }
                         if (icons != null && icons[i] != null) g.DrawImage(icons[i], row.Left + 24, row.Top + (row.Height - 18) / 2, 18, 18);
                         float lead = icons == null ? 24 : 48;
-                        using (var b = new SolidBrush(fg)) g.DrawString(options[i], Typography.Secondary(), b, new RectangleF(row.Left + lead, row.Top, row.Width - lead - 2, row.Height), middle);
+                        using (var b = new SolidBrush(fg)) g.DrawStringAA(options[i], Typography.Secondary(), b, new RectangleF(row.Left + lead, row.Top, row.Width - lead - 2, row.Height), middle);
                     }
             }
             LiveBlur.Set(this, new GlassShape(new RectangleF(M + 0.5f, M + 0.5f, menu.Width - 1, menu.Height - 1), Radius));
+            if (fx != null) fx.Apply(surface, 1, new Rectangle(0, 0, Width, Height));
             surface.Present(Handle, Left, Top, shownFully || closing ? (byte)255 : Opacity255());
         }
 
@@ -1268,7 +1451,7 @@ namespace MacDock
         }
     }
 
-    sealed class SetSide : Control
+    sealed partial class SetSide : Control
     {
         public sealed class Item
         {
@@ -1335,9 +1518,8 @@ namespace MacDock
             bar = new OverlayScrollbar(Total, () => Height, () => off, (to, glide) =>
             {
                 int n = (int)Math.Round(Math.Max(0, Math.Min(Math.Max(0, Total() - Height), to)));
-                if (glide) { Scroll(n - off); return; }
-                if (vsync != null) vsync.Sleep();
-                offF = offTarget = n; offS.Snap(n);
+                if (glide) { GlideTo(n); return; }
+                Halt(off);
                 ShowOffset(n);
             });
             Controls.Add(bar);
@@ -1351,7 +1533,7 @@ namespace MacDock
             if (bar == null) return;
             bar.SetBounds(Width - 13, 0, 12, Height);
             int max = Math.Max(0, Total() - Height); // a taller window must not leave blank space under the last item
-            if (off > max || offTarget > max) { if (vsync != null) vsync.Sleep(); off = Math.Min(off, max); offF = offTarget = off; offS.Snap(off); Invalidate(); }
+            if (Moving || off > max) { Halt(Math.Max(0, Math.Min(off, max))); Invalidate(); }
             bar.Sync();
         }
 
@@ -1376,9 +1558,7 @@ namespace MacDock
                     }
                 }
             }
-            off = Math.Max(0, Math.Min(Math.Max(0, Total() - Height), to));
-            offF = offTarget = off; offS.Snap(off);
-            if (vsync != null) vsync.Sleep();
+            Halt(Math.Max(0, Math.Min(Math.Max(0, Total() - Height), to)));
             Invalidate();
             bar.Reset();
         }
@@ -1396,8 +1576,7 @@ namespace MacDock
                 {
                     int n = top < off ? top : Math.Max(off, top + h - Height);
                     if (n == off) return;
-                    if (vsync != null) vsync.Sleep();
-                    off = n; offF = offTarget = n; offS.Snap(n);
+                    Halt(n);
                     Invalidate(); bar.Poke();
                     return;
                 }
@@ -1413,25 +1592,6 @@ namespace MacDock
         int Total() { int t = 0; foreach (Item i in shown) t += HeightOf(i); return t + 8; }
         public static bool BenchOn; public static readonly List<double> BGap = new List<double>(), BPaint = new List<double>();
         public int BenchTotal { get { return Total(); } }
-
-        float offF, offTarget; Spring offS = new Spring(0);
-        VsyncDriver vsync; readonly FrameClock clock = new FrameClock();
-
-        // Wheel input moves a target; a vsync-timed loop (monitor refresh rate, delta-time easing) glides the offset to it.
-        public void Scroll(int delta)
-        {
-            offTarget = Math.Max(0, Math.Min(Math.Max(0, Total() - Height), offTarget + delta));
-            if (vsync == null)
-                vsync = new VsyncDriver(this, () =>
-                {
-                    double rawS = clock.Next(); if (BenchOn) BGap.Add(rawS * 1000.0); double dt = vsync.Frame(rawS);
-                    offS.Step(offTarget, SettingsForm.ScrollOmega, 1, dt);
-                    if (offS.IsSettled(offTarget, 0.5)) { offS.Snap(offTarget); vsync.Sleep(); }
-                    offF = (float)offS.Value;
-                    ShowOffset((int)Math.Round(offF));
-                });
-            if (!vsync.Active) { offF = off; offS.Snap(off); offTarget = Math.Max(0, Math.Min(Math.Max(0, Total() - Height), off + delta)); clock.Reset(); vsync.Wake(); }
-        }
 
         int IndexAt(int y)
         {
@@ -1449,6 +1609,7 @@ namespace MacDock
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (Moving) return; // a hover change redraws the whole list: not in the middle of a scroll
             int i = IndexAt(e.Y);
             bool hand = i >= 0 && (shown[i].Kind == 0 || shown[i].Kind == 2);
             if (i >= 0 && shown[i].Kind != 0) i = -1;
@@ -1461,6 +1622,7 @@ namespace MacDock
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (Moving) { Halt(Math.Max(0, Math.Min(Math.Max(0, Total() - Height), off))); bar.Sync(); } // a click stops the glide
             int i = IndexAt(e.Y);
             if (i >= 0 && shown[i].Kind == 2) { Selected = "profile"; Invalidate(); if (Picked != null) Picked(Selected); return; }
             if (i < 0 || shown[i].Kind != 0) return;
@@ -1473,64 +1635,62 @@ namespace MacDock
         {
             var psw = System.Diagnostics.Stopwatch.StartNew();
             int w = Math.Max(1, Width), h = Math.Max(1, Total());
-            if (cache == null || cacheDirty || cache.Width != w || cache.Height != h)
+            if (Moving)
             {
-                if (cache != null && (cache.Width != w || cache.Height != h)) { cache.Dispose(); cache = null; }
-                if (cache == null) cache = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
-                using (Graphics cg = Graphics.FromImage(cache)) PaintList(cg);
-                cacheDirty = false;
+                lock (motion)
+                {
+                    if (cacheDirty) TakeFilm(); // something on the list changed while it moves
+                    IntPtr dc = e.Graphics.GetHdc();
+                    try { Blit(dc); } finally { e.Graphics.ReleaseHdc(dc); }
+                }
+                return;
             }
+            EnsureCache(w, h);
             e.Graphics.Clear(SetUi.Side);
             e.Graphics.DrawImageUnscaled(cache, 0, -off);
             PaintSelection(e.Graphics);
             if (BenchOn) BPaint.Add(psw.Elapsed.TotalMilliseconds);
         }
 
+        void EnsureCache(int w, int h)
+        {
+            if (cache != null && !cacheDirty && cache.Width == w && cache.Height == h) return;
+            if (cache != null && (cache.Width != w || cache.Height != h)) { cache.Dispose(); cache = null; }
+            if (cache == null) cache = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            using (Graphics cg = Graphics.FromImage(cache)) PaintList(cg);
+            cacheDirty = false;
+        }
+
         // The whole list is drawn once into a bitmap and only re-drawn when something changes (hover, selection, filter,
         // theme); scrolling just blits it, so a frame costs well under one refresh interval.
         Bitmap cache; bool cacheDirty = true, scrollInval;
         protected override void OnInvalidated(InvalidateEventArgs e) { if (!scrollInval) cacheDirty = true; base.OnInvalidated(e); }
-        protected override void Dispose(bool disposing) { if (disposing && pillDrive != null) { pillDrive.Dispose(); pillDrive = null; } if (disposing && cache != null) { cache.Dispose(); cache = null; } base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) { lock (motion) { if (vsync != null) { vsync.Dispose(); vsync = null; } FreeFilm(); } } if (disposing && cache != null) { cache.Dispose(); cache = null; } base.Dispose(disposing); }
 
-        // The blue selection is painted over the cached list, so it can travel to the new row without redrawing the list.
-        Spring pill; double pillTarget = -1; string pillKey; VsyncDriver pillDrive; readonly FrameClock pillClock = new FrameClock();
-
+        // The blue selection is painted over the cached list, so choosing a row doesn't redraw the list.
+        // It appears on the new row at once, as in System Settings: no travel between rows.
         void PaintSelection(Graphics g)
         {
-            int y = 0, target = -1;
-            foreach (Item i in shown) { if (i.Kind == 0 && i.Key == Selected) { target = y; break; } y += HeightOf(i); }
-            if (target < 0) { pillTarget = -1; pillKey = null; return; }
-            if (Selected != pillKey)
-            {
-                // Glide from the row shown before; a first appearance, a filtered list or reduced motion jumps.
-                bool glide = pillKey != null && pillTarget >= 0 && !filtered && !Motion.Reduced && Visible;
-                if (!glide) pill.Snap(target);
-                pillKey = Selected;
-                if (glide)
-                {
-                    if (pillDrive == null)
-                        pillDrive = new VsyncDriver(this, () =>
-                        {
-                            pill.Step(pillTarget, 42, 1, pillDrive.Frame(pillClock.Next())); // settles in about 150 ms
-                            if (pillTarget < 0 || pill.IsSettled(pillTarget, 0.5)) { pill.Snap(pillTarget); pillDrive.Sleep(); }
-                            scrollInval = true; Invalidate(); scrollInval = false; Update();
-                        });
-                    pillClock.Reset(); pillDrive.Wake();
-                }
-            }
-            else if (pillTarget != target) pill.Snap(target); // the list itself changed
-            pillTarget = target;
-            float top = (float)pill.Value - off;
-            var row = new RectangleF(10, top + 1, Width - 20, 32);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = SetUi.Round(row, 8))
-            using (var b = new SolidBrush(Color.FromArgb(59, 130, 246))) g.FillPath(b, path);
-            y = -off;
+            int y = -off;
             foreach (Item i in shown)
             {
                 int h = HeightOf(i);
-                if (i.Kind == 0 && y + h > row.Top && y < row.Bottom) PaintRow(g, i, y, h, Math.Abs(y - top) < h / 2f);
-                else if (i.Kind == 3 && y + h > row.Top && y < row.Bottom) SetText.DrawText(g, i.Name, Typography.Label(), new Rectangle(18, y, Width - 24, h), Color.White, TextFormatFlags.Left | TextFormatFlags.Bottom | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding); // passing over a section label
+                if (i.Kind == 0 && i.Key == Selected)
+                {
+                    // Pill and text are drawn on a real GDI surface: ClearType drawn straight into a bitmap blends
+                    // against near-black and leaves a dark stroke around the white letters on blue.
+                    using (var buffer = BufferedGraphicsManager.Current.Allocate(g, new Rectangle(0, y, Width, h)))
+                    {
+                        Graphics b2 = buffer.Graphics;
+                        using (var back = new SolidBrush(SetUi.Side)) b2.FillRectangle(back, 0, y, Width, h);
+                        b2.SmoothingMode = SmoothingMode.AntiAlias;
+                        using (var path = SetUi.Round(new RectangleF(10, y + 1, Width - 20, 32), 8))
+                        using (var b = new SolidBrush(Color.FromArgb(59, 130, 246))) b2.FillPath(b, path);
+                        PaintRow(b2, i, y, h, true);
+                        buffer.Render(g);
+                    }
+                    return;
+                }
                 y += h;
             }
         }
@@ -1562,7 +1722,7 @@ namespace MacDock
                 else
                 {
                     if (idx == hover && it.Key != Selected)
-                        using (var path = SetUi.Round(new RectangleF(10, y + 1, Width - 20, h - 2), 8))
+                        using (var path = SetUi.Round(new RectangleF(10, y + 1, Width - 20, h - 2), 7))
                         using (var b = new SolidBrush(SetUi.HoverFill))
                             g.FillPath(b, path);
                     PaintRow(g, it, y, h, false); // the selection pill is painted over this
@@ -1626,6 +1786,7 @@ namespace MacDock
         static void Prewarm()
         {
             if (instance != null && !instance.IsDisposed) return;
+            WarmInBackground(); // compile the page code and load the wallpaper previews meanwhile
             try
             {
                 var sw = Stopwatch.StartNew();
@@ -1647,7 +1808,7 @@ namespace MacDock
                 Program.Log("ShowSettings failed: " + ex);
                 try { if (instance != null && !instance.IsDisposed) instance.Dispose(); } catch { }
                 instance = null;
-                try { MessageBox.Show("MacDock Settings could not open: " + ex.Message + "\r\nDetails are in dock.log. The dock keeps running.", "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+                try { MacBox.Show("MacDock Settings could not open: " + ex.Message + "\r\nDetails are in dock.log. The dock keeps running.", "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
             }
         }
 
@@ -1717,6 +1878,7 @@ namespace MacDock
         Panel body = new SmoothPanel(), shownBody; // body: page being built or shown; shownBody: the one on screen
         readonly TextBox search = new TextBox();
         readonly Panel searchHost = new Panel();
+        Label searchHint;
         readonly List<Control> flow = new List<Control>();
         readonly List<string> history = new List<string>();
         int historyAt = -1;
@@ -1730,12 +1892,16 @@ namespace MacDock
         static readonly string[][] SystemPages =
         {
             // key, title, glyph, then label|uri pairs
-            new[] { "sys-display", "Display & Sound", "", "Display|ms-settings:display", "Night light|ms-settings:nightlight", "Sound|ms-settings:sound", "Multitasking|ms-settings:multitasking" },
             new[] { "sys-network", "Network & Bluetooth", "", "Wi-Fi|ms-settings:network-wifi", "Ethernet|ms-settings:network-ethernet", "VPN|ms-settings:network-vpn", "Bluetooth & devices|ms-settings:bluetooth", "Printers & scanners|ms-settings:printers", "Mouse|ms-settings:mousetouchpad", "Touchpad|ms-settings:devices-touchpad", "Typing|ms-settings:typing" },
-            new[] { "sys-power", "Power & Battery", "", "Battery|ms-settings:batterysaver", "Power & sleep|ms-settings:powersleep", "Storage|ms-settings:storagesense" },
-            new[] { "sys-personal", "Personalization", "", "Background|ms-settings:personalization-background", "Colors|ms-settings:colors", "Themes|ms-settings:themes", "Lock screen|ms-settings:lockscreen", "Taskbar|ms-settings:taskbar" },
+            new[] { "sys-devices", "Devices", "", "Bluetooth & devices|ms-settings:bluetooth", "AutoPlay|ms-settings:autoplay" },
             new[] { "sys-notif", "Notifications & Focus", "", "Notifications|ms-settings:notifications", "Focus|ms-settings:quiethours" },
+            new[] { "sys-display", "Display & Sound", "", "Display|ms-settings:display", "Night light|ms-settings:nightlight", "Sound|ms-settings:sound", "Multitasking|ms-settings:multitasking" },
+            new[] { "sys-personal", "Personalization", "", "Background|ms-settings:personalization-background", "Colors|ms-settings:colors", "Themes|ms-settings:themes", "Lock screen|ms-settings:lockscreen", "Taskbar|ms-settings:taskbar" },
+            new[] { "sys-access", "Accessibility", "", "Accessibility|ms-settings:easeofaccess" },
             new[] { "sys-privacy", "Privacy & Security", "", "Privacy & security|ms-settings:privacy", "Windows Security|windowsdefender:", "Location|ms-settings:privacy-location", "Camera|ms-settings:privacy-webcam", "Microphone|ms-settings:privacy-microphone" },
+            new[] { "sys-power", "Power & Battery", "", "Battery|ms-settings:batterysaver", "Power & sleep|ms-settings:powersleep", "Storage|ms-settings:storagesense" },
+            new[] { "sys-system", "Storage & System", "", "Storage|ms-settings:storagesense", "Multitasking|ms-settings:multitasking", "About|ms-settings:about" },
+            new[] { "sys-input", "Keyboard, Mouse & Touchpad", "", "Typing|ms-settings:typing", "Mouse|ms-settings:mousetouchpad", "Touchpad|ms-settings:devices-touchpad" },
             new[] { "sys-apps", "Apps", "", "Installed apps|ms-settings:appsfeatures", "Default apps|ms-settings:defaultapps", "Startup apps|ms-settings:startupapps" },
             new[] { "sys-accounts", "Accounts", "", "Your info|ms-settings:yourinfo", "Sign-in options|ms-settings:signinoptions", "Email & accounts|ms-settings:emailandaccounts" },
             new[] { "sys-time", "Time & Language", "", "Date & time|ms-settings:dateandtime", "Language & region|ms-settings:regionlanguage" },
@@ -1767,7 +1933,8 @@ namespace MacDock
             Program.Mark = "SET sidebar-items"; AddSidebarItems(); Program.Mark = "SET sidebar-added";
             Controls.Add(side);
 
-            searchHost.SetBounds(14, PillY, SideW - 28, PillH);
+            // Same width as the sidebar selection; magnifier on the icon column, text on the row-label column.
+            searchHost.SetBounds(10, PillY, SideW - 20, PillH);
             searchHost.BackColor = SetUi.Side;
             searchHost.Paint += (s, e) =>
             {
@@ -1780,13 +1947,23 @@ namespace MacDock
                 using (var p = new Pen(SetUi.Dim, 1.6f))
                 {
                     p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
-                    e.Graphics.DrawEllipse(p, 15, 8, 9, 9); e.Graphics.DrawLine(p, 23, 16, 27, 20); // magnifier
-                    if (Query.Length > 0) { int x = searchHost.Width - 19; e.Graphics.DrawLine(p, x - 4, 10, x + 4, 18); e.Graphics.DrawLine(p, x + 4, 10, x - 4, 18); } // clear
+                    e.Graphics.DrawEllipse(p, 12.5f, 8, 9, 9); e.Graphics.DrawLine(p, 20.5f, 16, 24, 19.5f); // magnifier
+                    if (Query.Length > 0) // clear: a filled circle with the x cut out
+                    {
+                        float x = searchHost.Width - 16, y = searchHost.Height / 2f;
+                        using (var b = new SolidBrush(SetUi.Dim)) e.Graphics.FillEllipse(b, x - 7.5f, y - 7.5f, 15, 15);
+                        using (var cut = new Pen(SetUi.SearchFill, 1.5f))
+                        {
+                            cut.StartCap = LineCap.Round; cut.EndCap = LineCap.Round;
+                            e.Graphics.DrawLine(cut, x - 2.8f, y - 2.8f, x + 2.8f, y + 2.8f);
+                            e.Graphics.DrawLine(cut, x + 2.8f, y - 2.8f, x - 2.8f, y + 2.8f);
+                        }
+                    }
                 }
             };
             searchHost.MouseDown += (s, e) =>
             {
-                if (Query.Length > 0 && e.X >= searchHost.Width - 32) search.Text = "";
+                if (Query.Length > 0 && e.X >= searchHost.Width - 32) { search.Text = ""; search.Select(0, 0); } // Select moves the caret back
                 search.Focus();
             };
             search.BorderStyle = BorderStyle.None;
@@ -1794,7 +1971,7 @@ namespace MacDock
             search.ForeColor = SetUi.Dim;
             Program.Mark = "SET search-font"; search.Font = Typography.Body(); Program.Mark = "SET search-done";
             search.Text = "Search";
-            search.SetBounds(34, 0, searchHost.Width - 68, search.Height);
+            search.SetBounds(36, 0, searchHost.Width - 66, search.Height);
             search.Top = (searchHost.Height - search.Height) / 2 + 1;
             search.GotFocus += (s, e) => { if (searchPlaceholder) { search.Text = ""; search.ForeColor = SetUi.Text; searchPlaceholder = false; } };
             search.LostFocus += (s, e) => { if (search.Text.Length == 0) FlushSearch(); if (search.Text.Length == 0) { searchPlaceholder = true; search.Text = "Search"; search.ForeColor = SetUi.Dim; } };
@@ -1803,6 +1980,14 @@ namespace MacDock
             search.TextChanged += (s, e) => { if (!searchPlaceholder && !resettingSearch) { searchHost.Invalidate(); searchTimer.Stop(); searchTimer.Start(); } };
             Disposed += (s, e) => searchTimer.Dispose();
             searchHost.Controls.Add(search);
+            SearchCaret.Attach(search);
+            // The placeholder stays while the focused field is empty, as in System Settings.
+            searchHint = new Label { Text = "Search", AutoSize = false, Font = search.Font, ForeColor = SetUi.Dim, BackColor = SetUi.SearchFill, UseMnemonic = false, Visible = false, Cursor = Cursors.IBeam };
+            searchHint.MouseDown += (s, e) => search.Focus();
+            searchHint.SetBounds(-2, -1, search.Width + 2, search.Height + 1); // a Label insets its text more than the field does
+            search.Controls.Add(searchHint);
+            EventHandler hint = (s, e) => searchHint.Visible = search.Focused && search.TextLength == 0;
+            search.GotFocus += hint; search.LostFocus += hint; search.TextChanged += hint;
             Controls.Add(searchHost);
 
             // Content
@@ -1838,8 +2023,9 @@ namespace MacDock
             page("dock", "Dock", "", Color.FromArgb(90, 90, 96));
             page("windows", "Windows & Previews", "\uE737", Color.FromArgb(10, 132, 255));
             page("launchpad", "Launchpad", "", Color.FromArgb(94, 92, 230));
-            page("wallpaper", "Wallpaper", "\uEB9F", Color.FromArgb(255, 95, 150));
             page("widgets", "Widgets", "\uE8A1", Color.FromArgb(48, 209, 88));
+            section("Wallpaper & Screensaver");
+            page("wallpaper", "Wallpaper", "\uEB9F", Color.FromArgb(255, 95, 150));
             page("screensaver", "Screensaver", "\uE7F4", Color.FromArgb(94, 92, 230));
             section("Menu Bar & Island");
             page("menubar", "Menu Bar", "", Color.FromArgb(120, 120, 128));
@@ -1847,9 +2033,12 @@ namespace MacDock
             page("island", "Dynamic Island", "\uEA8F", Color.FromArgb(90, 90, 96));
             page("island-nowplaying", "Now Playing", "", Color.FromArgb(255, 45, 85));
             page("island-siri", "Siri","", Color.FromArgb(94, 92, 230));
+            page("phone", "Phone notifications", "E8EA", Color.FromArgb(48, 209, 88));
             section("Tools");
             page("capture", "Screenshots & Recording", "\uE722", Color.FromArgb(10, 132, 255));
+            page("dictation", "Dictation", "\uE720", Color.FromArgb(10, 132, 255));
             page("shortcuts", "Shortcuts & Gestures", "\uE765", Color.FromArgb(99, 99, 106));
+            section("MacDock App");
             page("advanced", "Advanced", "\uE90F", Color.FromArgb(142, 142, 147));
             page("about", "About MacDock", "\uE946", Color.FromArgb(10, 132, 255));
             side.All.Add(new SetSide.Item { Kind = 1 });
@@ -1876,7 +2065,7 @@ namespace MacDock
             side.Selected = ParentOf(key);
             side.Reveal(side.Selected);
             side.Invalidate();
-            Bitmap from = null, to = null;
+            Bitmap from = null;
             bool fade = IsHandleCreated && Visible && viewport.Width > 0 && viewport.Height > 0 && key != current;
             var switching = Stopwatch.StartNew();
             if (fade)
@@ -1884,55 +2073,69 @@ namespace MacDock
                 from = ViewportImage();
                 fade = from != null;
             }
+            long tFrom = switching.ElapsedMilliseconds;
             HideFade();
-            if (fade) SendMessage(viewport.Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); // WM_SETREDRAW off: build without flicker
+            // The old page stays on screen as a cover while the new one is built and drawn beneath it, then fades away.
+            if (fade) { fade = Cover(from); if (fade) SendMessage(viewport.Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); } // WM_SETREDRAW off: build without flicker
             if (record || !pageScroll.TryGetValue(key, out returnTo)) returnTo = 0;
             // Back / forward and sub-pages push like System Settings; choosing another category only cross-fades.
             int enter = navDir != 0 ? navDir : ParentOf(current) != ParentOf(key) ? 0 : Depth(key) > Depth(current) ? 1 : Depth(key) < Depth(current) ? -1 : 0;
             navDir = 0;
             string titleBefore = fade ? ShownTitle() : null;
             BuildPage(key);
+            long tBuilt = switching.ElapsedMilliseconds;
             if (fade)
             {
                 SendMessage(viewport.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
-                to = GpuSurface.Usable ? VisibleImage() : ViewportImage();
+                PaintNow(); // the new page paints now, under the cover
+                Invalidate(new Rectangle(SideW, 0, Width - SideW, TopH)); Update(); // the title changes in the same instant
+                HideFade(); // swap at once, as System Settings does: any cross-fade showed both pages' text on top of each other
             }
-            if (fade && from != null && to != null) StartFade(from, to, enter, titleBefore);
-            else { if (from != null) from.Dispose(); if (to != null) to.Dispose(); viewport.Invalidate(true); }
-            if (fade) Program.Log("SET switch " + key + " ready in " + switching.ElapsedMilliseconds + " ms");
+            else { if (from != null) from.Dispose(); viewport.Invalidate(true); }
+            long tPainted = switching.ElapsedMilliseconds;
+                        if (fade) Program.Log("SET switch " + key + " ready in " + switching.ElapsedMilliseconds + " ms (old page picture " + tFrom + ", build " + (tBuilt - tFrom) + ", paint " + (tPainted - tBuilt) + ")");
             Invalidate(new Rectangle(SideW, 0, Width - SideW, TopH));
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
-        // Clean cross-fade between category pages: old and new pages are snapshotted and blended on a cover; no layout is animated.
-        SetGpuView fadeView, fadeCover; // fadeCover = fadeView while a fade runs
+        [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr region, uint flags);
+        // Paints the page and every control on it before returning: Update() paints only the viewport, leaving blank rows that fill in late.
+        void PaintNow() { if (viewport.IsHandleCreated) RedrawWindow(viewport.Handle, IntPtr.Zero, IntPtr.Zero, 0x185); } // invalidate, erase, all children, now
+        // Cross-fade between pages: the old page, as a picture in a layered window over the viewport, fades (and, for back / forward
+        // and sub-pages, moves a little) while the live new page shows through.
+        SetCover fadeCover;
+        Bitmap coverPicture;
         FrameTimer fadeTimer;
 
         int fadeDir, navDir; Stopwatch fadeClock; string titleWas; float titleOld, titleNew;
-        const double FadeMs = 150, PushMs = 220; // short, as in System Settings
-        const float PushOld = 24, PushNew = 36; // how far the leaving and arriving pages travel
+        const double FadeMs = 100, PushMs = 200; // short, as in System Settings
+        const float PushOld = 24; // how far the leaving page travels
 
         string ShownTitle() { return current == "search" ? "Search results" : TitleOf(current); }
 
-        // enter: 1 into a sub-page (comes from the right), -1 back out of it (from the left), 0 another category.
-        void StartFade(Bitmap from, Bitmap to, int enter, string title)
+        bool Cover(Bitmap from)
         {
-            if (fadeView == null)
+            try
             {
-                fadeView = new SetGpuView { Visible = false };
-                Controls.Add(fadeView);
+                coverPicture = from;
+                fadeCover = new SetCover(from, viewport.RectangleToScreen(viewport.ClientRectangle));
+                fadeCover.Show(this); // owned: it stays with this window
+                return true;
+            }
+            catch (Exception ex) { Program.Log(ex); HideFade(); if (from != null) from.Dispose(); return false; }
+        }
+
+        // enter: 1 into a sub-page (the old one leaves to the left), -1 back out of it (to the right), 0 another category.
+        void StartFade(int enter, string title)
+        {
+            if (fadeTimer == null)
+            {
                 fadeTimer = new FrameTimer(this); // one step per monitor refresh
                 fadeTimer.Tick += FadeStep;
                 Disposed += (s, e) => fadeTimer.Dispose();
             }
             fadeDir = Motion.Reduced ? 0 : enter;
             titleWas = title; titleOld = 1; titleNew = 0;
-            fadeView.Under = from; fadeView.Over = to; fadeView.Alpha = 0; fadeView.Bounds = viewport.Bounds;
-            fadeView.OverX = fadeDir * PushNew; fadeView.OverY = 0; fadeView.UnderAlpha = 1; fadeView.UnderX = 0;
-            fadeCover = fadeView;
-            fadeView.Visible = true;
-            fadeView.BringToFront();
-            fadeView.Update();
             fadeClock = null; // starts with the first frame
             fadeTimer.Start();
         }
@@ -1944,34 +2147,27 @@ namespace MacDock
             if (fadeClock == null) fadeClock = Stopwatch.StartNew();
             double t = Math.Min(1.0, fadeClock.Elapsed.TotalMilliseconds / (fadeDir != 0 ? PushMs : FadeMs)), k = 1 - (1 - t) * (1 - t) * (1 - t);
             bool done = t >= 1;
-            // The old page and title are mostly gone before the new ones show, so text never doubles up.
             float leaving = (float)Math.Max(0, 1 - t / 0.45), arriving = (float)Math.Max(0, (t - 0.2) / 0.8);
             arriving = 1 - (1 - arriving) * (1 - arriving);
-            fadeView.UnderAlpha = fadeDir != 0 ? leaving : 1;
-            fadeView.UnderX = -fadeDir * PushOld * (float)k;
-            fadeView.Alpha = fadeDir != 0 ? arriving : (float)k;
-            fadeView.OverX = fadeDir * PushNew * (float)(1 - k);
             titleOld = leaving; titleNew = arriving;
+            // The old page is mostly gone early in a push, so text never doubles up; a plain category change just fades it.
+            double seen = fadeDir != 0 ? leaving : 1 - k;
+            fadeCover.Show((int)Math.Round(-fadeDir * PushOld * k), (byte)Math.Round(255 * Math.Max(0, Math.Min(1, seen))));
             Invalidate(TitleRect());
             Update();
             if (benching) { if (pushTick != null && t > 0) bPush.Add(pushTick.Elapsed.TotalMilliseconds); pushTick = done ? null : Stopwatch.StartNew(); }
-            fadeView.Invalidate();
-            fadeView.Update();
-            if (done) { HideFade(); viewport.Invalidate(true); }
+            if (done) HideFade();
         }
 
         void HideFade()
         {
             if (fadeCover == null) return;
-            fadeCover = null;
+            var cover = fadeCover; fadeCover = null;
             titleWas = null;
             Invalidate(TitleRect());
-            fadeTimer.Stop();
-            Bitmap a = fadeView.Under, b = fadeView.Over;
-            fadeView.Visible = false;
-            fadeView.Clear();
-            if (a != null) a.Dispose();
-            if (b != null) b.Dispose();
+            if (fadeTimer != null) fadeTimer.Stop();
+            cover.Close(); cover.Dispose();
+            if (coverPicture != null) { coverPicture.Dispose(); coverPicture = null; }
         }
 
         // Pages reached from a row on another page. The sidebar keeps the parent selected; Back returns to it.
@@ -1982,8 +2178,19 @@ namespace MacDock
             new[] { "island-alerts", "island", "Alerts", "\uE7E7" }, new[] { "island-popups", "island", "Pop-ups", "\uE8BD" },
             new[] { "island-gestures", "island", "Gestures", "\uE7C9" },
             new[] { "island-internet", "island", "Internet", "\uE774" }, new[] { "island-advanced", "island", "Advanced", "\uE72E" },
+            new[] { "menubar-clock", "menubar", "Clock and Account" }, new[] { "menubar-controls", "menubar", "Controls" }, new[] { "menubar-status", "menubar", "System Status" }, new[] { "menubar-tools", "menubar", "Tools" }, new[] { "menubar-apps", "menubar", "Apps" },
             new[] { "menubar-readouts", "menubar", "System Readouts" }, new[] { "menubar-order", "menubar", "Item Order" },
+            new[] { "dictation-engine", "dictation", "Speech Engine", "\uE720" }, new[] { "dictation-advanced", "dictation", "Advanced", "\uE713" },
             new[] { "tray", "menubar", "Tray Icons" }, new[] { "touchpad", "shortcuts", "Touchpad Gestures", "\uE962" },
+            new[] { "windows-apps", "windows", "MacDock Apps" }, new[] { "windows-quicklook", "windows", "Quick Look" }, new[] { "windows-stage", "windows", "Stage Manager" },
+            new[] { "windows-minimize", "windows", "Minimizing" }, new[] { "windows-previews", "windows", "Window Previews" },
+            new[] { "widgets-gallery", "widgets", "Choose Widgets" }, new[] { "widgets-data", "widgets", "Region and Internet Data" },
+            new[] { "capture-recording", "capture", "Screen Recording" },
+            new[] { "screensaver-standby", "screensaver", "StandBy" }, new[] { "screensaver-media", "screensaver", "Photos and Video" },
+            new[] { "sys-display-sound", "sys-display", "Sound Devices" },
+            new[] { "sys-network-wifi", "sys-network", "Wi-Fi Networks" }, new[] { "sys-network-bluetooth", "sys-network", "Bluetooth Devices" }, new[] { "sys-network-advanced", "sys-network", "Hotspot, VPN and IP" },
+            new[] { "sys-notif-apps", "sys-notif", "App Notifications" }, new[] { "sys-privacy-permissions", "sys-privacy", "App Permissions" },
+            new[] { "sys-apps-startup", "sys-apps", "Start with Windows" }, new[] { "sys-apps-installed", "sys-apps", "Installed Apps" },
             new[] { "wallpaper-online", "wallpaper", "Online Gallery" }, new[] { "wallpaper-aerial", "wallpaper", "Aerial Videos" },
             new[] { "wallpaper-credits", "wallpaper", "Credits" }, new[] { "wallpaper-auto", "wallpaper", "Auto Change" }, new[] { "wallpaper-location", "wallpaper", "Download Location" }
         };
@@ -2125,6 +2332,7 @@ namespace MacDock
             BackColor = SetUi.Content;
             searchHost.BackColor = SetUi.Side;
             search.BackColor = SetUi.SearchFill;
+            searchHint.BackColor = SetUi.SearchFill; searchHint.ForeColor = SetUi.Dim;
             search.ForeColor = searchPlaceholder ? SetUi.Dim : SetUi.Text;
             side.BackColor = SetUi.Side;
             viewport.BackColor = SetUi.Content;
@@ -2229,7 +2437,7 @@ namespace MacDock
             if (SetPopup.Current != null) { SetPopup.Dismiss(); return true; }
             if (!Bounds.Contains(Cursor.Position)) return false;
             int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
-            if (side.RectangleToScreen(side.ClientRectangle).Contains(Cursor.Position)) { side.Scroll(-delta * 60 / 120); return true; }
+            if (side.RectangleToScreen(side.ClientRectangle).Contains(Cursor.Position)) { side.Scroll(delta); return true; }
             Wheel(delta);
             return true;
         }
@@ -2265,10 +2473,10 @@ namespace MacDock
             lines.Add("refresh interval ms: " + refMs.ToString("0.00") + " (" + (1000.0 / refMs).ToString("0") + " Hz); window " + f.Width + "x" + f.Height);
             benching = true;
             foreach (bool nosnap in new[] { false })
-                foreach (string page in new[] { "wallpaper", "wallpaper-aerial", "widgets" })
+                foreach (string page in new[] { "wallpaper", "wallpaper-credits", "widgets", "island" })
                 {
                     NoSnap = nosnap;
-                    try { f.GoTo(page, false); } catch (Exception ex) { lines.Add("page " + page + " not built outside the dock: " + ex.Message); continue; } pump(1500);
+                    try { if (page == "wallpaper-credits") f.openCredits = "Stills: Featured"; f.GoTo(page, false); } catch (Exception ex) { lines.Add("page " + page + " not built outside the dock: " + ex.Message); continue; } pump(1500);
                     bGap.Clear(); bCost.Clear(); bPaint.Clear();
                     if (f.body.Height > f.viewport.Height) { f.DropPageBitmap(); var one = Stopwatch.StartNew(); f.PageSnapshot(); double full = one.Elapsed.TotalMilliseconds; foreach (Control k in f.body.Controls) if (k is SetWallGrid) { k.Invalidate(); break; } one.Restart(); f.PageSnapshot(); lines.Add("snapshot " + page + ": whole page " + full.ToString("0") + " ms, after one part changed " + one.Elapsed.TotalMilliseconds.ToString("0.0") + " ms"); }
                     // a fast flick: 5 wheel notches per 16 ms frame-ish for ~1.2 s, then down/up
@@ -2309,7 +2517,7 @@ namespace MacDock
             benching = false;
             f.Height = 560; pump(400);
             SetSide.BenchOn = true; SetSide.BGap.Clear(); SetSide.BPaint.Clear();
-            for (int pass = 0; pass < 2; pass++) { for (int i = 0; i < 40; i++) { f.side.Scroll(pass == 0 ? 60 : -60); pump(30); } pump(900); }
+            for (int pass = 0; pass < 2; pass++) { for (int i = 0; i < 40; i++) { f.side.Scroll(pass == 0 ? -120 : 120); pump(30); } pump(900); }
             SetSide.BenchOn = false;
             lines.Add(""); lines.Add("== sidebar content=" + f.side.BenchTotal + "px view=" + f.side.Height + "px");
             lines.Add(Stats("  frame gap ms ", SetSide.BGap, refMs)); lines.Add(Stats("  paint ms     ", SetSide.BPaint, refMs));
@@ -2320,11 +2528,10 @@ namespace MacDock
 
         internal void Wheel(int delta)
         {
-            // Accumulate fractional (touchpad) deltas and glide to the target instead of jumping a notch per tick.
-            scrollTarget -= delta * 56f / 120f;
-            ClampTarget();
+            if (body.Height <= viewport.Height) return;
             contentBar.Poke();
-            Glide();
+            Glide(); // first: starting from rest picks up the offset on screen
+            lock (pageMotion) Kin.Wheel(delta);
         }
 
         OverlayScrollbar contentBar;
@@ -2332,12 +2539,12 @@ namespace MacDock
         // Dragging the thumb follows the pointer; a page click or a flick glides.
         void ScrollFromBar(float to, bool glide)
         {
-            if (glide) { scrollTarget = to; ClampTarget(); Glide(); return; }
-            if (vsync != null) vsync.Sleep();
+            if (glide) { Glide(); lock (pageMotion) Kin.Glide(to); return; }
+            StopPage();
             int n = (int)Math.Round(Math.Max(0, Math.Min(Math.Max(0, body.Height - viewport.Height), to)));
             EnsureSnapTimer();
             if (n != scroll && snap == null) BeginSnap();
-            scroll = n; scrollF = scrollTarget = n; scrollS.Snap(n);
+            scroll = n; Kin.Jump(n);
             ApplyScroll();
             snapTimer.Stop(); snapTimer.Start(); // the real controls come back once the thumb rests
         }
@@ -2349,51 +2556,83 @@ namespace MacDock
             snapTimer.Tick += (s, e) => { if (contentBar.Dragging) return; if (vsync == null || !vsync.Active) EndSnap(); else snapTimer.Stop(); };
         }
 
+        // The page scrolls on the vsync thread (like the sidebar): it steps the physics and copies the page picture to
+        // the window, so work on the UI thread can't make it miss refreshes. Controls and the scrollbar follow after.
+        readonly object pageMotion = new object();
+        IntPtr snapWindow; int pageMax, pageView, viewWidth, followPending;
+
         void Glide()
         {
-            if (vsync == null)
-                vsync = new VsyncDriver(this, () =>
+            if (vsync == null) vsync = new VsyncDriver(this, PageFrame) { OffThread = true };
+            EnsureSnapTimer();
+            snapTimer.Stop();
+            lock (pageMotion) { pageMax = body.Height - viewport.Height; pageView = viewport.Height; viewWidth = viewport.Width; }
+            // The page snapshot is costly to take, so one taken for the previous notch is reused instead of re-taken per notch.
+            if (!vsync.Active)
+            {
+                Kin.Jump(scroll);
+                if (snap == null) BeginSnap();
+                vsyncClock.Reset(); vsync.Wake();
+            }
+        }
+
+        void PageFrame()
+        {
+            var v = vsync;
+            try
+            {
+                bool shown = false;
+                lock (pageMotion)
                 {
+                    if (v == null || !v.Active) return;
                     var cw = Stopwatch.StartNew();
                     double raw = vsyncClock.Next();
                     if (benching) bGap.Add(raw * 1000.0);
-                    double dt = vsync.Frame(raw);
-                    // Critically damped spring: speed builds and decays continuously, so notches blend into one glide.
-                    scrollS.Step(scrollTarget, ScrollOmega, 1, dt);
-                    if (scrollS.IsSettled(scrollTarget, 0.5)) { scrollS.Snap(scrollTarget); vsync.Sleep(); }
-                    scrollF = (float)scrollS.Value;
-                    scroll = (int)Math.Round(scrollF);
-                    ApplyScroll();
-                    contentBar.Poke();
-                    EnsureSnapTimer();
-                    if (!vsync.Active) snapTimer.Start(); // glide finished: real controls come back shortly, unless the wheel turns again
-                    if (benching) { bCost.Add(cw.Elapsed.TotalMilliseconds); }
-                });
-            EnsureSnapTimer();
-            snapTimer.Stop();
-            // The page snapshot is costly to take, so one taken for the previous notch is reused instead of re-taken per notch.
-            if (!vsync.Active) { scrollF = scroll; scrollS.Snap(scroll); if (snap == null) BeginSnap(); vsyncClock.Reset(); vsync.Wake(); }
+                    double dt = v.Frame(raw);
+                    // Launchpad's physics: speed builds and decays continuously, so notches blend into one glide.
+                    bool more = Kin.Step(dt);
+                    int n = (int)Math.Round(Kin.Value);
+                    var s = snap;
+                    shown = s != null && (n == scroll || s.Present(snapWindow, viewWidth, pageView, n));
+                    scroll = n;
+                    if (!more) v.Sleep();
+                    if (benching) bCost.Add(cw.Elapsed.TotalMilliseconds);
+                }
+                if (System.Threading.Interlocked.Exchange(ref followPending, 1) == 0)
+                    BeginInvoke((Action)(() =>
+                    {
+                        followPending = 0;
+                        if (IsDisposed) return;
+                        if (snap == null) ApplyScroll(); // no picture of this page: move the real controls
+                        contentBar.Poke();
+                        EnsureSnapTimer();
+                        if (!v.Active && snap != null) snapTimer.Start(); // real controls come back shortly, unless the wheel turns again
+                    }));
+            }
+            catch (Exception ex) { if (v != null) v.Sleep(); Program.Log(ex); }
         }
 
         SetGpuView snap, snapView; System.Windows.Forms.Timer snapTimer; // snap = snapView while it covers the page
-        internal const double ScrollOmega = 24; // rad/s: one notch settles in about a quarter second
 
         void BeginSnap()
         {
             EndSnap();
             try
             {
+                SetRow.Unlight(); // the scrolling picture of the page carries no hover
                 Bitmap bmp = PageSnapshot();
                 if (bmp == null) return;
                 if (snapView == null)
                 {
                     snapView = new SetGpuView { Visible = false };
-                    snapView.MouseDown += (s, e) => { scrollTarget = scroll; if (vsync != null) vsync.Sleep(); EndSnap(); }; // a click stops the glide and frees the controls
+                    snapView.MouseDown += (s, e) => { StopPage(); ApplyScroll(); Kin.Jump(scroll); EndSnap(); }; // a click stops the glide and frees the controls
                     viewport.Controls.Add(snapView);
                 }
                 snap = snapView;
                 snap.Under = bmp; snap.Off = scroll; snap.Bounds = viewport.ClientRectangle;
                 snap.Visible = true;
+                snapWindow = snap.Handle;
+                snap.Ready();
                 snap.BringToFront();
                 contentBar.BringToFront();
                 snap.Invalidate();
@@ -2406,23 +2645,20 @@ namespace MacDock
         {
             if (snapTimer != null) snapTimer.Stop();
             if (snap == null) return;
-            var s = snap; snap = null;
-            body.Top = -scroll;
+            SetGpuView s;
+            lock (pageMotion) { s = snap; snap = null; }
+            body.Top = -Math.Max(0, Math.Min(Math.Max(0, body.Height - viewport.Height), scroll));
             body.Update();
             s.Visible = false;
         }
 
+        void StopPage() { lock (pageMotion) { if (vsync != null) vsync.Sleep(); } }
+
         bool Scrolling { get { return snap != null || (vsync != null && vsync.Active); } }
 
-        float scrollF, scrollTarget; Spring scrollS = new Spring(0);
+        KineticScroll kin;
+        KineticScroll Kin { get { return kin ?? (kin = new KineticScroll(() => pageMax, () => pageView)); } }
         VsyncDriver vsync; readonly FrameClock vsyncClock = new FrameClock();
-
-        void ClampTarget()
-        {
-            float max = Math.Max(0, body.Height - viewport.Height);
-            if (scrollTarget < 0) scrollTarget = 0;
-            if (scrollTarget > max) scrollTarget = max;
-        }
 
         // ----- page body -----
 
@@ -2438,8 +2674,9 @@ namespace MacDock
         {
             filledKey = null;
             HotkeyHook.Capture = null; // never leave key recording on across pages
-            scroll = 0; scrollF = 0; scrollTarget = 0;
-            if (vsync != null) vsync.Sleep();
+            StopPage();
+            scroll = 0;
+            Kin.Jump(0);
             EndSnap();
             flow.Clear();
             DropPageBitmap();
@@ -2490,11 +2727,11 @@ namespace MacDock
         void ApplyScroll()
         {
             int max = Math.Max(0, body.Height - viewport.Height);
-            if (scroll < 0) scroll = 0;
-            if (scroll > max) scroll = max;
-            ClampTarget();
-            if (snap != null) { if (snap.Off != scroll) { snap.Off = scroll; snap.Invalidate(); snap.Update(); /* paint right after the vsync wake so it lands in the next DWM frame */ } return; }
-            if (body.Top != -scroll) body.Top = -scroll;
+            // While moving, the offset may run past an end (the rubber band); at rest it is inside the page.
+            if (vsync == null || !vsync.Active) scroll = Math.Max(0, Math.Min(max, scroll));
+            if (snap != null) { if (snap.Off != scroll) { snap.Off = scroll; snap.Scrolled(); /* paint right after the vsync wake so it lands in the next DWM frame */ } return; }
+            int top = -Math.Max(0, Math.Min(max, scroll));
+            if (body.Top != top) body.Top = top;
         }
 
         void Head(string text)
@@ -2569,6 +2806,23 @@ namespace MacDock
             s.Changed += changed;
             row.SetWidget(s);
             return card.Add(row);
+        }
+
+        // Menu bar padding: whole pixels around the default (0), applied to the bar while dragging.
+        void PadRow(SetCard card, string label, string key, int lo, int hi)
+        {
+            int cur; int.TryParse(SetCfg.Get(key), out cur); cur = Math.Max(lo, Math.Min(hi, cur));
+            Func<int, string> text = v => label + "  " + (v == 0 ? "Default" : (v > 0 ? "+" : "") + v + " px");
+            SetRow row = null;
+            row = SliderRow(card, text(cur), (cur - lo) / (double)(hi - lo), true, f =>
+            {
+                int v = lo + (int)Math.Round(f * (hi - lo));
+                if (v == cur) return;
+                cur = v;
+                SetCfg.Set(key, v.ToString(), false);
+                row.Label = text(v); row.Invalidate();
+                TopBar.PadNow();
+            });
         }
 
         // Click to step through a few presets; the value is stored in dock.txt.
@@ -2802,8 +3056,10 @@ namespace MacDock
             tb.Text = value ?? "";
             string last = tb.Text;
             Action save = () => { string v = tb.Text.Trim(); if (v != last) { last = v; commit(v); } };
+            tb.GotFocus += (s, e) => NameEditor.ThinCaret(tb);
             tb.Leave += (s, e) => save();
             tb.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; save(); card.Focus(); } };
+            row.NoHover = true;
             row.SetWidget(tb);
             if (!string.IsNullOrEmpty(hint)) row.Value = null;
             return card.Add(row);
@@ -2838,18 +3094,63 @@ namespace MacDock
             new[] { "hotkey-launchpad", HotkeyHook.DefaultLaunchpad, "Launchpad" },
             new[] { "hotkey-island-note", IslandForm.DefaultNoteKey, "Quick note" },
             new[] { "hotkey-island-calc", IslandForm.DefaultCalcKey, "Calculator" },
-            new[] { "hotkey-island-siri", IslandForm.DefaultSiriKey, "Siri" }
+            new[] { "hotkey-island-siri", IslandForm.DefaultSiriKey, "Siri" },
+            new[] { "hotkey-mission", HotkeyHook.DefaultMission, "Mission Control" },
+            new[] { "hotkey-shot-full", "None", "Capture full screen" },
+            new[] { "hotkey-shot-region", "None", "Capture selection" },
+            new[] { "hotkey-shot-window", "None", "Capture window" },
+            new[] { "hotkey-record", "None", "Start/stop recording" },
+            new[] { "hotkey-record-window", "None", "Record window" },
+            new[] { EmojiKeys.CfgKey, EmojiKeys.Default, "Emoji & Symbols" },
+            new[] { "hotkey-dictation", Dictation.ToggleKey, "Start/stop dictation" },
+            new[] { "hotkey-dictation-hold", "None", "Hold to talk" }
         };
 
-        void HotkeyRow(SetCard card, string label, string cfgKey, string def)
+        // Combinations Windows itself uses; a capture shortcut on one is kept, with a warning.
+        static readonly string[] WindowsKeys = { "Win+Shift+S", "Win+Alt+R", "Win+Alt+PrintScreen", "Win+PrintScreen", "Alt+PrintScreen", "Alt+F4", "Alt+Tab", "Alt+Escape", "Alt+Space", "Ctrl+Escape", "Ctrl+Shift+Escape", "Win+L", "Win+D", "Win+E", "Win+R", "Win+G", "Win+V" };
+
+        void CaptureWarning(string cfgKey, string text, int mods, int vk)
         {
-            var row = Link(card, label, SetCfg.Get(cfgKey) ?? def, null);
+            if (!CaptureKeys.Slots.Any(s => s[0] == cfgKey)) return;
+            bool windows = WindowsKeys.Any(w => { int m, k; return HotkeyHook.TryParse(w, out m, out k) && m == mods && k == vk; });
+            bool taken = CaptureKeys.Taken(cfgKey);
+            if (!windows && !taken) return;
+            string why = taken ? text + " is already taken by Windows or another app, so it won't work here. Pick a different combination."
+                               : text + " is a Windows shortcut. MacDock may override it or never receive it.";
+            BeginInvoke((Action)(() => MacBox.Show(this, why, "MacDock")));
+        }
+
+        const string RecDefaultKey = "Ctrl+Alt+Shift+R"; // the older on/off recording shortcut (rec-hotkey)
+
+        // inline: no "Reset" row; the value is cleared with the row's x or a right-click.
+        void HotkeyRow(SetCard card, string label, string cfgKey, string def, bool inline = false)
+        {
+            bool record = cfgKey == "hotkey-record";
+            Func<string> show = () =>
+            {
+                string own = SetCfg.Get(cfgKey);
+                if (!record || !RecCfg.Hotkey) return own ?? def;
+                return own == null ? RecDefaultKey : own + ", " + RecDefaultKey;
+            };
+            var row = Link(card, label, show(), null);
+            if (inline)
+            {
+                row.Chevron = false;
+                if (show() != def) row.Clear = () =>
+                {
+                    CancelCapture();
+                    SetCfg.Set(cfgKey, null, true);
+                    if (record && RecCfg.Hotkey) RecCfg.Hotkey = false;
+                    CaptureKeys.Apply();
+                    BuildPage(current);
+                };
+            }
             row.Click = () =>
             {
                 CancelCapture();
                 row.Value = "Press shortcut... (Esc cancels)";
                 row.Invalidate();
-                cancelCapture = () => { row.Value = SetCfg.Get(cfgKey) ?? def; row.Invalidate(); };
+                cancelCapture = () => { row.Value = show(); row.Invalidate(); };
                 captureTimer.Interval = 8000;
                 captureTimer.Start();
                 HotkeyHook.Capture = (mods, vk) =>
@@ -2857,29 +3158,44 @@ namespace MacDock
                     HotkeyHook.Capture = null;
                     captureTimer.Stop();
                     cancelCapture = null;
-                    if (vk == 0x1B && mods == 0) { row.Value = SetCfg.Get(cfgKey) ?? def; row.Invalidate(); return; }
+                    if (vk == 0x1B && mods == 0) { row.Value = show(); row.Invalidate(); return; }
                     string text = HotkeyHook.Format(mods, vk);
                     int m, k;
-                    if (!HotkeyHook.TryParse(text, out m, out k)) { row.Value = SetCfg.Get(cfgKey) ?? def; row.Invalidate(); MessageBox.Show("Use at least one modifier key (Win, Ctrl, Alt or Shift) with the shortcut.", "MacDock"); return; }
+                    if (!HotkeyHook.TryParse(text, out m, out k, inline)) { row.Value = show(); row.Invalidate(); MacBox.Show("Use at least one modifier key (Win, Ctrl, Alt or Shift) with the shortcut.", "MacDock"); return; }
                     // Refuse a combo another shortcut already uses.
+                    int dm, dk;
+                    foreach (string fixedKey in new[] { "Ctrl+Alt+Shift+D", RecCfg.Hotkey && !record ? RecDefaultKey : "" })
+                        if (HotkeyHook.TryParse(fixedKey, out dm, out dk) && dm == m && dk == k)
+                        {
+                            row.Value = show(); row.Invalidate();
+                            MacBox.Show(text + " is already used by " + (dk == 'D' ? "Dock keyboard focus" : "the recording shortcut") + ". Pick a different combination.", "MacDock");
+                            return;
+                        }
                     foreach (string[] other in HotkeySlots)
                     {
                         if (other[0] == cfgKey) continue;
                         int om, ok;
-                        if (HotkeyHook.TryParse(SetCfg.Get(other[0]) ?? other[1], out om, out ok) && om == m && ok == k)
+                        if (HotkeyHook.TryParse(SetCfg.Get(other[0]) ?? other[1], out om, out ok, true) && om == m && ok == k)
                         {
-                            row.Value = SetCfg.Get(cfgKey) ?? def; row.Invalidate();
-                            MessageBox.Show(text + " is already used by " + other[2] + ". Pick a different combination.", "MacDock");
+                            row.Value = show(); row.Invalidate();
+                            MacBox.Show(text + " is already used by " + other[2] + ". Pick a different combination.", "MacDock");
                             return;
                         }
                     }
-                    SetCfg.Set(cfgKey, text, true);
+                    // One place for recording: Ctrl+Alt+Shift+R is the old switch, any other key replaces it.
+                    bool old = record && text == RecDefaultKey;
+                    SetCfg.Set(cfgKey, old ? null : text, true);
+                    if (record && RecCfg.Hotkey != old) RecCfg.Hotkey = old;
                     HotkeyHook.Reload();
+                    CaptureKeys.Apply();
+                    EmojiKeys.Apply();
                     row.Value = text;
                     row.Invalidate();
+                    if (inline) BeginInvoke((Action)(() => BuildPage(current)));
+                    CaptureWarning(cfgKey, text, m, k);
                 };
             };
-            Link(card, "Reset " + label + " shortcut", def, () => { CancelCapture(); SetCfg.Set(cfgKey, null, true); HotkeyHook.Reload(); BuildPage(current); });
+            if (!inline) Link(card, "Reset " + label + " shortcut", def, () => { CancelCapture(); SetCfg.Set(cfgKey, null, true); HotkeyHook.Reload(); CaptureKeys.Apply(); EmojiKeys.Apply(); BuildPage(current); });
         }
 
         // ----- backup & restore -----
@@ -2899,7 +3215,7 @@ namespace MacDock
 
         void DoBackup()
         {
-            using (var d = new SaveFileDialog())
+            using (var d = new MacSaveDialog())
             {
                 d.Title = "Back up MacDock settings";
                 d.Filter = "Zip archive (*.zip)|*.zip";
@@ -2908,9 +3224,9 @@ namespace MacDock
                 try
                 {
                     WriteBackup(d.FileName);
-                    MessageBox.Show("Backup saved to\n" + d.FileName, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MacBox.Show("Backup saved to\n" + d.FileName, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
-                catch (Exception ex) { MessageBox.Show("Backup failed:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch (Exception ex) { MacBox.Show("Backup failed:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             }
         }
 
@@ -2929,15 +3245,15 @@ namespace MacDock
         {
             string err;
             int n = IconPack.InstallPack(source, out err);
-            if (n < 0) { MessageBox.Show(err, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (n < 0) { MacBox.Show(err, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
             IconChoice.Changed();
             BuildPage("icons");
-            MessageBox.Show("Installed " + n + " icon(s). They show for apps whose name matches a file name.", "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MacBox.Show("Installed " + n + " icon(s). They show for apps whose name matches a file name.", "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         void DoRestore()
         {
-            using (var d = new OpenFileDialog())
+            using (var d = new MacOpenDialog())
             {
                 d.Title = "Restore MacDock settings";
                 d.Filter = "Zip archive (*.zip)|*.zip";
@@ -2952,7 +3268,7 @@ namespace MacDock
                             string dest = SafeDestination(en.FullName);
                             if (dest != null) plan.Add(new KeyValuePair<ZipArchiveEntry, string>(en, dest));
                         }
-                        if (plan.Count == 0) { MessageBox.Show("That zip has no MacDock settings (dock.txt, iconmap.txt or icons/).", "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                        if (plan.Count == 0) { MacBox.Show("That zip has no MacDock settings (dock.txt, iconmap.txt or icons/).", "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
                         string safety = Path.Combine(AppPaths.DataDir, "backups", "before-restore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".zip");
                         Directory.CreateDirectory(Path.GetDirectoryName(safety));
@@ -2964,18 +3280,18 @@ namespace MacDock
                             item.Key.ExtractToFile(item.Value, true);
                         }
                         HotkeyHook.Reload();
-                        if (MessageBox.Show("Restored " + plan.Count + " file(s). Your previous files were saved to\n" + safety + "\n\nRestart MacDock now to apply everything?", "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        if (MacBox.Show("Restored " + plan.Count + " file(s). Your previous files were saved to\n" + safety + "\n\nRestart MacDock now to apply everything?", "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                             SetUi.RestartApp();
                         else ApplyTheme(SetUi.WantDark());
                     }
                 }
-                catch (Exception ex) { MessageBox.Show("Restore failed:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                catch (Exception ex) { MacBox.Show("Restore failed:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             }
         }
 
         static Action Confirm(string question, Action action)
         {
-            return () => { if (MessageBox.Show(question, "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) action(); };
+            return () => { if (MacBox.Show(question, "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) action(); };
         }
 
         const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -3007,6 +3323,7 @@ namespace MacDock
                         try { BeginInvoke((Action)(() => { if (current == key) BuildPage(key); })); } catch { }
                     });
                 }
+                if (flow.Count == 0) { Note("Loading…"); Relayout(); } // never an empty page while waiting
                 AttachBody();
                 return;
             }
@@ -3018,11 +3335,11 @@ namespace MacDock
                 FillPage(key);
                 scroll = keep; returnTo = 0;
                 Relayout(); // clamps the offset to the new page height
-                scrollF = scrollTarget = scroll; scrollS.Snap(scroll);
+                Kin.Jump(scroll);
                 AttachBody();
                 filledKey = key;
             }
-            finally { if (quiet) { SendMessage(viewport.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); viewport.Invalidate(true); } }
+            finally { if (quiet) { SendMessage(viewport.Handle, 0x000B, (IntPtr)1, IntPtr.Zero); PaintNow(); } }
             FocusPendingHit();
         }
 
@@ -3058,7 +3375,7 @@ namespace MacDock
                     RestartRow(c);
                     Link(c, "Force stop MacDock", null, () =>
                     {
-                        if (MessageBox.Show("Stop MacDock completely?\n\nThe dock will close and will not come back on its own until you start MacDock yourself.", "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                        if (MacBox.Show("Stop MacDock completely?\n\nThe dock will close and will not come back on its own until you start MacDock yourself.", "MacDock", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                             SetUi.ForceStop();
                     });
                     break;
@@ -3101,11 +3418,16 @@ namespace MacDock
                     Head("Illustrations");
                     Add(new SetAvatarGrid(Avatars.IllustrationIds()) { Tag = "grid" });
                     Head("Memoji");
+                    c = NewCard();
+                    Link(c, "Create Memoji...", null, () => { MemojiMaker.Choose(this); if (current == "profile") BuildPage(current); });
+                    Add(new SetAvatarGrid(Avatars.MemojiIds()) { Tag = "grid" });
+                    Note("Tapback Memojis, MIT License, © 2024 Wes Wimell.");
+                    Head("Faces");
                     Add(new SetAvatarGrid(Avatars.FaceIds()) { Tag = "grid" });
                     Head("Emoji");
+                    c = NewCard();
+                    Link(c, "Create Emoji...", null, () => { MemojiMaker.Choose(this, true); if (current == "profile") BuildPage(current); });
                     Add(new SetAvatarGrid(Avatars.EmojiIds()) { Tag = "grid" });
-                    Head("Symbols");
-                    Add(new SetAvatarGrid(Avatars.SymbolIds()) { Tag = "grid" });
                     break;
 
                 case "appearance":
@@ -3115,6 +3437,20 @@ namespace MacDock
                     Toggle(c, "Match Windows appearance", theme == "system", v => { SetCfg.Set("theme", v ? "system" : (SetUi.Dark ? "dark" : "light"), false); ReapplyTheme(); });
                     Toggle(c, "Dark mode", SetUi.Dark, v => { SetCfg.Set("theme", v ? "dark" : "light", false); DarkMode.Set(v); ReapplyTheme(); });
                     Note("Dark mode also switches Windows apps.");
+                    Head("Icon and widget style");
+                    c = NewCard();
+                    PickerRow(c, "Widget style", Styles.WidgetNames, Styles.ClearWidgets ? 1 : 0, Styles.SetWidgetStyle, "Could not change the widget style.");
+                    PickerRow(c, "App icon style", Styles.IconNames, Styles.IconStyle, i => { bool ok = Styles.SetIconStyle(i); OnUi(() => BuildPage("appearance")); return ok; }, "Could not change the icon style.");
+                    if (Styles.IconStyle == IconGlass.Tinted)
+                    {
+                        PickerRow(c, "Tint colour", Styles.TintNames.Concat(new[] { "Custom" }).ToArray(), Styles.TintIndex < 0 ? Styles.TintNames.Length : Styles.TintIndex, i => i >= Styles.TintNames.Length || Styles.SetTint(i), "Could not change the tint.");
+                        Link(c, "Choose a custom colour...", null, () =>
+                        {
+                            Color? picked = MacColorPicker.Pick(this, Styles.Tint);
+                            if (picked != null) { Styles.SetTint(picked.Value); BuildPage("appearance"); }
+                        });
+                    }
+                    Note("Clear widgets need the Live blur style.");
                     FontControls();
                     Head("Glass");
                     c = NewCard();
@@ -3189,6 +3525,44 @@ namespace MacDock
                     break;
 
                 case "windows":
+                    Head("Apps and files");
+                    SubPageCard("windows-apps", "windows-quicklook");
+                    Head("Windows");
+                    SubPageCard("windows-stage", "windows-minimize", "windows-previews");
+                    break;
+
+                case "windows-apps":
+                    Head("MacDock apps");
+                    c = NewCard();
+                    Toggle(c, "Notes", NotesApp.Enabled, v => { SetCfg.SetBool("notes-app", v); AppDirectory.Forget(NotesApp.Target.Substring(ShellIcons.AppsFolderPrefix.Length)); });
+                    Note("Open from Launchpad or search. Shared with widgets and the Island.");
+                    c = NewCard();
+                    Toggle(c, "Calculator", CalculatorApp.Enabled, v => { SetCfg.SetBool("calculator-app", v); AppDirectory.Forget(CalculatorApp.Target.Substring(ShellIcons.AppsFolderPrefix.Length)); });
+                    Note("MacDock's own Calculator. It shares sums and history with the Calculator widget.");
+                    c = NewCard();
+                    Toggle(c, "Reminders", RemindersApp.Enabled, v => { SetCfg.SetBool("reminders-app", v); AppDirectory.Forget(RemindersApp.Target.Substring(ShellIcons.AppsFolderPrefix.Length)); });
+                    Note("The same reminders and alerts as the Island and the Reminders widget.");
+                    c = NewCard();
+                    Toggle(c, "Calendar", CalendarApp.Enabled, v => { SetCfg.SetBool("calendar-app", v); AppDirectory.Forget(CalendarApp.Target.Substring(ShellIcons.AppsFolderPrefix.Length)); });
+                    Note("The same events as the Calendar widgets and the Island.");
+                    c = NewCard();
+                    Toggle(c, "PC Manager", PCManagerApp.Enabled, v => { SetCfg.SetBool("pcmanager-app", v); AppDirectory.Forget(PCManagerApp.Target.Substring(ShellIcons.AppsFolderPrefix.Length)); });
+                    Note("Boost, cleanup, startup apps and security. It asks before deleting anything.");
+                    c = NewCard();
+                    Toggle(c, "Quiet MacDock during Game Boost", SetCfg.GetBool("pcmanager-game-quiet", false), v => { SetCfg.SetBool("pcmanager-game-quiet", v); PcGame.Apply(); });
+                    Toggle(c, "Do Not Disturb during Game Boost", SetCfg.GetBool("pcmanager-game-dnd", false), v => SetCfg.SetBool("pcmanager-game-dnd", v));
+                    Note("Pauses animations, widgets and banners. All come back when the boost stops.");
+                    break;
+
+                case "windows-quicklook":
+                    Head("Quick Look");
+                    c = NewCard();
+                    Toggle(c, "Preview files with Space", QuickLook.Enabled, v => SetCfg.SetBool("quicklook", v));
+                    Toggle(c, "Share, markup and info tools", QuickLookWindow.Tools, v => SetCfg.SetBool("quicklook-tools", v));
+                    Note("Select a file in Explorer or on the desktop and press Space. Space or Esc closes it.");
+                    break;
+
+                case "windows-stage":
                     Head("Stage Manager");
                     c = NewCard();
                     Toggle(c, "Stage Manager", StageManager.On, v => StageManager.Set(v));
@@ -3196,10 +3570,13 @@ namespace MacDock
                     Toggle(c, "Show desktop items", StageManager.DesktopItems, v => { SetCfg.SetBool("stage-desktop-items", v); StageManager.Reapply(); });
                     PickerRow(c, "Show windows from an application", new[] { "All at once", "One at a time" }, StageManager.OneAtATime ? 1 : 0, i => { SetCfg.Set("stage-windows", i == 1 ? "one" : "all", false); StageManager.Reapply(); return true; }, "Couldn't change how windows are shown.");
                     Note("Other apps wait as cards on the left; click to switch.");
+                    break;
+
+                case "windows-minimize":
                     Head("Minimizing");
                     c = NewCard();
                     Toggle(c, "Genie effect", SetCfg.GetBool("genie", true), v => SetCfg.SetBool("genie", v));
-                    { string[] gfx = { "genie", "scale", "fade" }; int gi = Array.IndexOf(gfx, SetCfg.Get("genie-style") ?? "genie"); PickerRow(c, "Minimize effect", new[] { "Genie", "Scale", "Fade" }, gi < 0 ? 0 : gi, i => { SetCfg.Set("genie-style", gfx[i], false); Program.Log("SET minimize effect " + gfx[i]); if (!SetCfg.GetBool("genie", true)) { SetCfg.SetBool("genie", true); OnUi(() => BuildPage("windows")); } return SetCfg.Get("genie-style") == gfx[i]; }, "Couldn't change the minimize effect."); } // choosing an effect switches effects on
+                    { string[] gfx = { "genie", "scale", "fade" }; int gi = Array.IndexOf(gfx, SetCfg.Get("genie-style") ?? "genie"); PickerRow(c, "Minimize effect", new[] { "Genie", "Scale", "Fade" }, gi < 0 ? 0 : gi, i => { SetCfg.Set("genie-style", gfx[i], false); Program.Log("SET minimize effect " + gfx[i]); if (!SetCfg.GetBool("genie", true)) { SetCfg.SetBool("genie", true); OnUi(() => BuildPage(current)); } return SetCfg.Get("genie-style") == gfx[i]; }, "Couldn't change the minimize effect."); } // choosing an effect switches effects on
                     { string[] gsp = { "slow", "normal", "fast", "veryfast" }; int si = Array.IndexOf(gsp, SetCfg.Get("genie-speed") ?? "normal"); PickerRow(c, "Effect speed", new[] { "Slow", "Normal", "Fast", "Very fast" }, si < 0 ? 1 : si, i => { SetCfg.Set("genie-speed", gsp[i], false); Program.Log("SET minimize speed " + gsp[i]); return (SetCfg.Get("genie-speed") ?? "") == gsp[i]; }, "Couldn't change the effect speed."); } // read again at every effect
                     Link(c, "Preview effect", null, () =>
                     {
@@ -3207,6 +3584,9 @@ namespace MacDock
                         DockForm.Instance.BeginInvoke(new Action(() => { try { Genie.Preview(); } catch (Exception ex) { Program.Log(ex); } }));
                     });
                     Toggle(c, "Minimize windows into the Dock (as thumbnails)", MinimizedDock.On, v => { SetCfg.SetBool("minimize-to-dock", v); DockForm.Instance.RebuildSoon(); });
+                    break;
+
+                case "windows-previews":
                     Head("Window previews");
                     c = NewCard();
                     {
@@ -3253,6 +3633,12 @@ namespace MacDock
                           PickerRow(c, "Extra spacing between items", sp.Select(v => v == 0 ? "None" : v + " px").ToArray(), si, i => { SetCfg.Set("bar-spacing", sp[i].ToString(), false); return true; }, "Couldn't change the spacing."); }
                     Note("Extra spacing adds room after every item.");
 
+                    Head("Padding");
+                    c = NewCard();
+                    PadRow(c, "Horizontal padding", "bar-pad-x", TopBar.MinPadX, TopBar.MaxPadX);
+                    PadRow(c, "Vertical padding", "bar-pad-y", TopBar.MinPadY, TopBar.MaxPadY);
+                    Link(c, "Reset padding", null, () => { SetCfg.Set("bar-pad-x", "0", false); SetCfg.Set("bar-pad-y", "0", false); TopBar.PadNow(); BuildPage(current); });
+
                     Head("Windows tray icons");
                     c = NewCard();
                     Toggle(c, "Show tray icons in the menu bar", TrayIcons.BarOn, v => { TrayIcons.BarOn = v; });
@@ -3261,6 +3647,10 @@ namespace MacDock
                     Toggle(c, "Keep them folded", TrayIcons.Collapsed, v => { TrayIcons.Collapsed = v; });
                     Link(c, "Choose tray icons", TrayIcons.Selected().Count + " shown", () => GoTo("tray", true));
                     Note("Click an icon to use it; scanning briefly opens the tray.");
+                    break;
+
+                case "menubar-clock": case "menubar-controls": case "menubar-status": case "menubar-tools": case "menubar-apps":
+                    StatusIconsPage(key);
                     break;
 
                 case "menubar-readouts":
@@ -3274,7 +3664,8 @@ namespace MacDock
                     Toggle(c, "Arrows next to network speed", SetCfg.GetBool("stats-net-arrows", true), v => SetCfg.SetBool("stats-net-arrows", v));
                     Toggle(c, "Temperature", SetCfg.GetBool("stats-temp", false), v => SetCfg.SetBool("stats-temp", v));
                     Toggle(c, "Weather as text with the readouts", SetCfg.GetBool("stats-weather", false), v => SetCfg.SetBool("stats-weather", v));
-                    Note("Click a readout to open Task Manager.");
+                    Toggle(c, "Use Activity Monitor", SetCfg.GetBool("taskmgr-own", true), v => SetCfg.SetBool("taskmgr-own", v));
+                    Note("Click a readout to open Activity Monitor (Windows' Task Manager when the switch is off).");
                     break;
 
                 case "menubar-order":
@@ -3301,6 +3692,7 @@ namespace MacDock
                     Link(c, "Reset Control Center to default", null, () => { CcLayout.Reset(); if (TopBar.CcHost != null) TopBar.CcHost.CcRefresh(); BeginInvoke((Action)(() => BuildPage("controlcenter"))); });
                     Note("Use \"Edit Controls\" in Control Center to arrange it.");
 
+                    Head("Motion");
                     c = NewCard();
                     Toggle(c, "Animate Control Center icons", SetCfg.GetBool("cc-icon-animation", true), v => SetCfg.SetBool("cc-icon-animation", v));
 
@@ -3341,19 +3733,42 @@ namespace MacDock
                 case "island-advanced": IslandAdvancedPage(); break;
 
                 case "capture": CapturePage(); break;
+                case "dictation": DictationPage(); break;
+                case "dictation-engine": DictationEnginePage(); break;
+                case "dictation-advanced": DictationAdvancedPage(); break;
+                case "phone": PhonePage(); break;
                 case "screensaver": ScreensaverPage(); break;
 
                 case "widgets":
                     WidgetsPage();
                     break;
+                case "widgets-gallery": WidgetGalleryPage(); break;
+                case "widgets-data": WidgetDataSettings(); break;
+                case "capture-recording": RecordingPage(); break;
+                case "screensaver-standby": StandByPage(); break;
+                case "screensaver-media": SaverMediaPage(); break;
+                case "sys-display-sound": case "sys-network-wifi": case "sys-network-bluetooth": case "sys-network-advanced": case "sys-notif-apps": case "sys-privacy-permissions": case "sys-apps-startup": case "sys-apps-installed":
+                    SysSubPage(key);
+                    break;
 
                 case "shortcuts":
-                    Head("Keyboard shortcuts");
+                    Head("Apps and system");
                     c = NewCard();
                     HotkeyRow(c, "Search (Spotlight)", "hotkey-spotlight", HotkeyHook.DefaultSpotlight);
                     HotkeyRow(c, "Launchpad", "hotkey-launchpad", HotkeyHook.DefaultLaunchpad);
                     Info(c, "Lock screen", "Win + L");
+                    Toggle(c, "Calculator key opens Calculator", CalculatorKey.On, v => { SetCfg.SetBool("calculator-key", v); CalculatorKey.Apply(); });
                     Note("Click a shortcut, then press keys with Win, Ctrl, Alt or Shift.");
+                    Head("Emoji");
+                    c = NewCard();
+                    HotkeyRow(c, "Emoji & Symbols", EmojiKeys.CfgKey, EmojiKeys.Default);
+                    Toggle(c, "Apple-style emoji in MacDock", EmojiFont.InText, v => EmojiFont.InText = v);
+                    Toggle(c, "Suggest emoji while typing", EmojiSuggest.On, v => EmojiSuggest.On = v);
+                    Note("Type : and two letters. Apps that share no text can't show it; passwords are skipped.");
+                    c = NewCard();
+                    Toggle(c, "Online GIFs", GifCfg.On, v => { if (v) MacBox.Show(this, GifCfg.Notice, "Online GIFs"); GifCfg.On = v; });
+                    Note("From Wikimedia Commons, no key needed. They load only while the GIF tab is open.");
+                    Note("Emoji are Google's Noto Color Emoji (SIL OFL); Apple's font can't be bundled.");
                     Head("Trackpad gestures");
                     SubPageCard("touchpad");
                     break;
@@ -3363,8 +3778,8 @@ namespace MacDock
                 case "launchpad":
                     Head("Appearance");
                     c = NewCard();
-                    PickerRow(c, "Launchpad style", new[] { "Applications panel has categories; Classic is Launchpad.", "Classic" }, MissionControl.PanelStyle ? 0 : 1, i => { SetCfg.Set("launchpad-style", i == 1 ? "classic" : "panel", false); return MissionControl.PanelStyle == (i == 0); }, "Couldn't change the Launchpad style.");
-                    Note("Applications panel: a glass panel over the desktop with categories and a Grid or List view (the \"...\" button). Right-click an app to change its category. Classic: the original Launchpad.");
+                    PickerRow(c, "Launchpad style", new[] { "Applications panel", "Classic", "Full screen" }, Array.IndexOf(new[] { "panel", "classic", "fullscreen" }, MissionControl.StyleName), i => { string s = new[] { "panel", "classic", "fullscreen" }[i]; SetCfg.Set("launchpad-style", s, false); return MissionControl.StyleName == s; }, "Couldn't change the Launchpad style.");
+                    Note("Applications panel: a glass panel over the desktop with categories and a Grid or List view (the \"...\" button). Right-click an app to change its category. Classic: the earlier centred panel. Full screen: pages of large icons, as in older macOS; hold an icon to rearrange or remove.");
                     c = NewCard();
                     Toggle(c, "Hover animation", MissionControl.HoverSetting, v => SetCfg.SetBool("launchpad-hover", v));
                     Note("Icons lift under the pointer. Off: a plain highlight.");
@@ -3404,12 +3819,12 @@ namespace MacDock
                     Info(c, "Installed icons", IconPack.CustomPackCount() + " in custom-pack");
                     Link(c, "Install icon pack from folder...", null, () =>
                     {
-                        using (var fd = new FolderBrowserDialog { Description = "Choose a folder of icons (PNG, ICO or ICNS named after each app)" })
+                        using (var fd = new MacFolderDialog { Description = "Choose a folder of icons (PNG, ICO or ICNS named after each app)" })
                             if (fd.ShowDialog(this) == DialogResult.OK) InstallIconPack(fd.SelectedPath);
                     });
                     Link(c, "Install icon pack from .zip...", null, () =>
                     {
-                        using (var od = new OpenFileDialog { Title = "Choose an icon pack", Filter = "Zip archive (*.zip)|*.zip" })
+                        using (var od = new MacOpenDialog { Title = "Choose an icon pack", Filter = "Zip archive (*.zip)|*.zip" })
                             if (od.ShowDialog(this) == DialogResult.OK) InstallIconPack(od.FileName);
                     });
                     Link(c, "Open custom pack folder", null, () => { try { Directory.CreateDirectory(IconPack.CustomDir); } catch { } SetUi.OpenTarget(IconPack.CustomDir); });
@@ -3455,15 +3870,12 @@ namespace MacDock
                 case "about":
                     Head("About MacDock");
                     c = NewCard();
-                    Info(c, "Credits", Credits.Line);
+                    Info(c, "Credits", null).Sub = Credits.Line; // under the title, wrapped, so it is never cut off
                     Link(c, "What's New...", null, () => WhatsNewForm.Open());
                     Link(c, "Welcome tour...", null, () => OnboardingForm.Open());
                     Head("Follow us");
                     c = NewCard();
                     foreach (string[] l in Credits.Links) { string u = l[1]; Link(c, l[0], null, () => SetUi.OpenTarget(u)); }
-                    Head("Support");
-                    Note("MacDock is free, with no ads or tracking.");
-                    Add(new DonationBox());
                     break;
 
                 default:
@@ -3482,10 +3894,21 @@ namespace MacDock
 
         string Query { get { return searchPlaceholder ? "" : search.Text.Trim(); } }
 
-        static readonly string[] OwnPages = { "general", "appearance", "icons", "menubar-readouts", "menubar-order", "wallpaper", "wallpaper-online", "wallpaper-aerial", "wallpaper-credits", "wallpaper-auto", "wallpaper-location", "dock", "windows", "launchpad", "widgets", "capture", "screensaver", "menubar", "tray", "island", "island-widgets", "island-nowplaying", "island-alerts", "island-popups", "island-gestures", "island-internet", "island-siri", "island-advanced", "controlcenter", "touchpad", "shortcuts", "advanced", "about", "profile", "sys-files", "sys-about" };
+        static readonly string[] OwnPages = { "general", "appearance", "icons", "windows-apps", "windows-quicklook", "windows-stage", "windows-minimize", "windows-previews", "widgets-gallery", "widgets-data", "capture-recording", "screensaver-standby", "screensaver-media", "menubar-clock", "menubar-controls", "menubar-status", "menubar-tools", "menubar-apps", "menubar-readouts", "menubar-order", "wallpaper", "wallpaper-online", "wallpaper-aerial", "wallpaper-credits", "wallpaper-auto", "wallpaper-location", "dock", "windows", "launchpad", "widgets", "capture", "dictation", "dictation-engine", "dictation-advanced", "screensaver", "menubar", "tray", "island", "island-widgets", "island-nowplaying", "island-alerts", "island-popups", "island-gestures", "island-internet", "island-siri", "island-advanced", "phone", "controlcenter", "touchpad", "shortcuts", "advanced", "about", "profile", "sys-files", "sys-about" };
 
         // Rows of the Windows pages that are built from live queries, listed here so searching never has to run those queries.
         static readonly string[] LiveRows = {
+            "sys-network-wifi|Wi-Fi networks|Wi-Fi networks", "sys-network-wifi|Saved networks|Saved networks", "sys-network-bluetooth|Bluetooth devices|Bluetooth devices", "sys-network-advanced|Hotspot and VPN|Mobile hotspot", "sys-network-advanced|Hotspot and VPN|VPN", "sys-network-advanced|Connections|IP and DNS", "sys-network-advanced|Connections|Data usage", "sys-network-advanced|Proxy|Proxy",
+            "sys-display|Display & Sound|HDR", "sys-display|Display & Sound|Resolution", "sys-display|Display & Sound|Refresh rate", "sys-display|Display & Sound|Orientation", "sys-display|Display & Sound|Multiple displays", "sys-display-sound|Sound devices|Input volume", "sys-display-sound|Sound devices|Output device", "sys-display-sound|App volume|App volume", "sys-display-sound|Sound options|Mono audio",
+            "sys-power|Power & Battery|Lid close action", "sys-power|Power & Battery|Power button action", "sys-power|Power & Battery|Hibernate",
+            "sys-personal|Personalization|Taskbar auto-hide", "sys-personal|Personalization|Taskbar alignment", "sys-personal|Personalization|Hidden files",
+            "sys-notif|Notifications & Focus|Do Not Disturb", "sys-notif|Notifications & Focus|Notification sounds", "sys-notif-apps|Apps|App notifications",
+            "sys-input|Keyboard, Mouse & Touchpad|Key repeat rate", "sys-input|Keyboard, Mouse & Touchpad|On-screen keyboard", "sys-input|Keyboard, Mouse & Touchpad|Pointer speed", "sys-input|Keyboard, Mouse & Touchpad|Scroll lines", "sys-input|Keyboard, Mouse & Touchpad|Touchpad", "sys-input|Keyboard, Mouse & Touchpad|Tap to click",
+            "sys-system|Storage & System|Storage Sense", "sys-system|Storage & System|Empty Recycle Bin", "sys-system|Storage & System|Clipboard history", "sys-system|Storage & System|Game Mode", "sys-system|Storage & System|Snap layouts",
+            "sys-apps-startup|Start with Windows|Startup apps", "sys-apps-installed|Installed apps (click to uninstall)|Uninstall apps", "sys-time|Time & Language|24-hour clock", "sys-update|Windows Update|Pause updates", "sys-accounts|Accounts|Dynamic lock",
+            "sys-privacy-permissions|Camera|Camera access", "sys-privacy-permissions|Microphone|Microphone access", "sys-privacy-permissions|Location|Location access", "sys-privacy|Privacy & Security|Firewall", "sys-privacy|Privacy & Security|Defender quick scan",
+            "sys-access|Accessibility|Magnifier", "sys-access|Accessibility|Narrator", "sys-access|Accessibility|Sticky keys", "sys-access|Accessibility|Filter keys", "sys-access|Accessibility|Visual alerts",
+            "sys-devices|Devices|Printers and scanners", "sys-devices|Devices|Eject USB", "sys-devices|Devices|AutoPlay",
             "sys-display|Display|Brightness", "sys-display|Display|External monitor brightness", "sys-display|Display|Link all displays", "sys-display|Display|Show a slider per display", "sys-display|Display|Brightness pop-up", "sys-display|Display|Night light", "sys-display|Sound|Output volume", "sys-display|Sound|Mute",
             "sys-network|Wireless|Wi-Fi", "sys-network|Wireless|Bluetooth", "sys-network|Wireless|Airplane mode",
             "sys-power|Battery|Battery level", "sys-power|Battery|Turn on Battery Saver automatically", "sys-power|Power mode|Power mode",
@@ -3494,12 +3917,28 @@ namespace MacDock
             "sys-personal|Appearance|Dark mode", "sys-personal|Appearance|Transparency effects" };
 
         // Built from the pages themselves (once per window), so a newly added setting is searchable without extra bookkeeping.
-        void BuildIndex()
+        // One page per timer tick: all of them at once froze the dock for seconds. The pages are real controls, so
+        // this cannot move to another thread.
+        System.Windows.Forms.Timer indexTimer;
+        List<Hit> indexing;
+        int indexAt;
+        Stopwatch indexClock;
+
+        void StartIndex()
         {
-            var sw = Stopwatch.StartNew();
-            index = new List<Hit>();
-            foreach (string page in OwnPages)
+            if (indexTimer == null) { indexTimer = new System.Windows.Forms.Timer { Interval = 15 }; indexTimer.Tick += (s, e) => IndexStep(); }
+            if (indexTimer.Enabled) return;
+            indexing = new List<Hit>(); indexAt = 0; indexClock = Stopwatch.StartNew();
+            indexTimer.Start();
+        }
+
+        void IndexStep()
+        {
+            // left the search page (or closed): building more would replace the page now showing
+            if (IsDisposed || current != "search") { indexTimer.Stop(); return; }
+            if (indexAt < OwnPages.Length)
             {
+                string page = OwnPages[indexAt++];
                 ClearBody();
                 current = page;
                 try { FillPage(page); }
@@ -3514,26 +3953,30 @@ namespace MacDock
                     {
                         last.Clear();
                         foreach (SetRow r in card.Rows) last.Add(new Hit { Page = page, PageName = TitleOf(page), Section = section, Label = r.Label, Note = r.Sub });
-                        index.AddRange(last.Where(h => !card.Rows.Any(r => r.Label == h.Label && r.Icon != null))); // sub-page rows are indexed on their own page
+                        indexing.AddRange(last.Where(h => !card.Rows.Any(r => r.Label == h.Label && r.Icon != null))); // sub-page rows are indexed on their own page
                     }
                     else if (ctl is Label) { foreach (Hit h in last) h.Note += " " + ctl.Text; }
-                    else if (ctl is SetAvatarGrid || ctl is DonationBox) index.Add(new Hit { Page = page, PageName = TitleOf(page), Section = section, Label = section });
+                    else if (ctl is SetAvatarGrid) indexing.Add(new Hit { Page = page, PageName = TitleOf(page), Section = section, Label = section });
                 }
+                ClearBody();
+                current = "search";
+                return;
             }
+            indexTimer.Stop();
             foreach (string row in LiveRows)
             {
                 string[] p = row.Split('|');
-                index.Add(new Hit { Page = p[0], PageName = TitleOf(p[0]), Section = p[1], Label = p[2] });
+                indexing.Add(new Hit { Page = p[0], PageName = TitleOf(p[0]), Section = p[1], Label = p[2] });
             }
             foreach (string[] p in SystemPages)
             {
                 bool live = p[0] == "sys-display" || p[0] == "sys-network" || p[0] == "sys-power" || p[0] == "sys-personal";
                 for (int i = 3; i < p.Length; i++)
-                    index.Add(new Hit { Page = p[0], PageName = p[1], Section = live ? "More..." : p[1], Label = p[i].Substring(0, p[i].IndexOf('|')) });
+                    indexing.Add(new Hit { Page = p[0], PageName = p[1], Section = live ? "More..." : p[1], Label = p[i].Substring(0, p[i].IndexOf('|')) });
             }
-            ClearBody();
-            current = "search";
-            Program.Log("SET search index " + index.Count + " entries in " + sw.ElapsedMilliseconds + " ms");
+            index = indexing; indexing = null;
+            Program.Log("SET search index " + index.Count + " entries in " + indexClock.ElapsedMilliseconds + " ms, one page per tick");
+            ApplySearch();
         }
 
         static bool HasAll(string text, string[] words)
@@ -3590,7 +4033,7 @@ namespace MacDock
         void BuildSearch()
         {
             const int Max = 60;
-            if (index == null) BuildIndex();
+            if (index == null) { firstHit = null; side.Filter(null); Note("Searching…"); Relayout(); StartIndex(); return; }
             string q = Query;
             List<Hit> hits = FindHits(q);
             side.Filter(new HashSet<string>(hits.Select(h => ParentOf(h.Page))));
@@ -3658,7 +4101,7 @@ namespace MacDock
             pendingHit = null;
             scroll = Math.Max(0, row != null ? target.Top + row.Top - viewport.Height / 3 : target.Top - 6);
             ApplyScroll();
-            scrollF = scrollTarget = scroll; scrollS.Snap(scroll);
+            Kin.Jump(scroll);
             if (row == null) return;
             row.Highlight = true;
             var t = new System.Windows.Forms.Timer { Interval = 2500 };
@@ -3700,6 +4143,7 @@ namespace MacDock
                     c = NewCard();
                     Link(c, "Choose a wallpaper...", null, () => GoTo("wallpaper", true));
                 }
+                SysPanel(key);
                 Head(live ? "More..." : p[1]);
                 c = NewCard();
                 for (int i = 3; i < p.Length; i++)

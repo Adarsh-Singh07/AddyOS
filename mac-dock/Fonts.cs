@@ -1,7 +1,7 @@
 // The user's font choice: presets, installed fonts (found through the Fonts registry and loaded from their files, never
 // looked up by name), imported .ttf/.otf files (loaded privately, nothing is installed) and a text size scale.
 // Saved in dock.txt as "@font = Family" and "@font-scale 110". Typography applies it when MacDock starts.
-// SF Pro is never bundled (Apple's licence); it is used only when the user has installed it.
+// SF Pro is never bundled or preset (Apple's licence); the default is the bundled Inter.
 
 using System;
 using System.Collections.Generic;
@@ -17,6 +17,10 @@ namespace MacDock
     static class AppFont
     {
         public static readonly int[] Scales = { 90, 92, 100, 110, 115, 120, 130 };
+
+        // What this MacDock process started with (Typography reads the font once, at start): Settings compares against it to offer Apply.
+        public static readonly string RunFamily = SetCfg.Get("font") ?? "";
+        public static readonly int RunScale = (int)Math.Round(ReadScale() * 100);
 
         // The central factory for new code: cached (never dispose it), user's family and size, falling back to Inter then Segoe UI.
         // Point sizes follow the system DPI and the size scale.
@@ -146,16 +150,14 @@ namespace MacDock
         public static List<Preset> Presets()
         {
             var list = new List<Preset>();
-            bool sf = Faces("SF Pro Text").Count > 0 || Faces("SF Pro").Count > 0;
-            list.Add(new Preset { Name = "San Francisco style (" + (sf ? "SF Pro" : "Inter") + ", default)" });
-            if (sf) list.Add(new Preset { Name = "Inter", Family = "Inter" });
+            list.Add(new Preset { Name = "San Francisco style (Inter, default)" });
             Action<string, string[]> add = (name, families) =>
             {
                 string f = families.FirstOrDefault(x => Faces(x).Count > 0);
                 if (f != null) list.Add(new Preset { Name = name + " (" + f + ")", Family = f });
             };
             add("Display headings", new[] { "Inter Display" });
-            add("Rounded", new[] { "SF Pro Rounded", "Nunito", "Segoe UI Rounded", "Quicksand" });
+            add("Rounded", new[] { "Nunito", "Segoe UI Rounded", "Quicksand" });
             foreach (string f in new[] { "Geist", "Figtree", "Public Sans", "Plus Jakarta Sans" }) add("SF-like", new[] { f });
             add("System", new[] { "Segoe UI Variable Text", "Segoe UI" });
             add("Mono", new[] { "Cascadia Mono", "Cascadia Code", "Consolas" });
@@ -201,8 +203,42 @@ namespace MacDock
             using (var text = new SolidBrush(SetUi.Text)) using (var dim = new SolidBrush(SetUi.Dim))
             using (var sf = Typography.Format())
             {
-                g.DrawString("The quick brown fox  9:41", big, text, new RectangleF(4, 0, Width - 8, Height / 2), sf);
-                g.DrawString("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz", small, dim, new RectangleF(4, Height / 2, Width - 8, Height / 2), sf);
+                g.DrawStringAA("The quick brown fox  9:41", big, text, new RectangleF(4, 0, Width - 8, Height / 2), sf);
+                g.DrawStringAA("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz", small, dim, new RectangleF(4, Height / 2, Width - 8, Height / 2), sf);
+            }
+        }
+    }
+
+    sealed class ApplyPill : Control
+    {
+        bool hot, down;
+        public ApplyPill()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            BackColor = Color.Transparent; Size = new Size(84, 28); Cursor = Cursors.Hand;
+        }
+        protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hot = down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var r = new RectangleF(0.5f, 0.5f, Width - 2, Height - 2);
+            float d = r.Height;
+            Color fill = down ? Color.FromArgb(0, 102, 214) : hot ? Color.FromArgb(40, 150, 255) : Color.FromArgb(10, 132, 255);
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                path.AddArc(r.X, r.Y, d, d, 90, 180); path.AddArc(r.Right - d, r.Y, d, d, 270, 180); path.CloseFigure();
+                using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+            }
+            Typography.Prepare(g);
+            var f = Typography.Text(10.5f, Weight.Semibold); // cached: never dispose
+            using (var w = new SolidBrush(Color.White)) using (var sf = Typography.Format())
+            {
+                sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+                g.DrawStringAA("Apply", f, w, new RectangleF(0, 0, Width, Height), sf);
             }
         }
     }
@@ -214,7 +250,7 @@ namespace MacDock
         public FontPicker(string current)
         {
             Text = "Choose a font"; ClientSize = new Size(560, 520); StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+            MacLook.Sheet(this, true); MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             Font = Typography.Body(); BackColor = SetUi.Content; ForeColor = SetUi.Text;
             var all = AppFont.InstalledFamilies();
             var search = new TextBox { Bounds = new Rectangle(14, 14, 532, 26), BackColor = SetUi.Card, ForeColor = SetUi.Text };
@@ -233,6 +269,9 @@ namespace MacDock
             list.SelectedIndexChanged += (s, e) => { Picked = list.SelectedItem as string; ok.Enabled = Picked != null; if (Picked != null) sample.Family = Picked; };
             list.DoubleClick += (s, e) => { if (Picked != null) DialogResult = DialogResult.OK; };
             ok.Enabled = false;
+            MacLook.Pill(ok, true); MacLook.Pill(cancel, false);
+            list.BorderStyle = BorderStyle.None; search.BorderStyle = BorderStyle.FixedSingle;
+            if (SetUi.Dark) list.HandleCreated += (s, e) => MacLook.SetWindowTheme(list.Handle, "DarkMode_Explorer", null);
             Controls.AddRange(new Control[] { search, list, sample, cancel, ok });
             AcceptButton = ok; CancelButton = cancel;
             fill();
@@ -241,27 +280,49 @@ namespace MacDock
 
     sealed partial class SettingsForm
     {
+        // Picks are held here until Apply: the font is read once when MacDock starts, so applying saves it and restarts.
+        bool fontPending; string pendFamily; int pendScale;
+        string ShownFamily { get { return fontPending ? pendFamily : SetCfg.Get("font"); } }
+        int ShownScale { get { return fontPending ? pendScale : (int)Math.Round(AppFont.ReadScale() * 100); } }
+
         void ChooseFont(string family, int scale)
         {
-            SetCfg.Set("font", family, true);
-            if (scale > 0) SetCfg.Set("font-scale", scale == 100 ? null : scale.ToString(), false);
+            int s = scale > 0 ? scale : ShownScale;
+            pendFamily = family; pendScale = s; fontPending = true;
             BuildPage(current);
+        }
+
+        void ApplyFont()
+        {
+            SetCfg.Set("font", string.IsNullOrEmpty(pendFamily) ? null : pendFamily, true);
+            SetCfg.Set("font-scale", pendScale == 100 ? null : pendScale.ToString(), false);
+            fontPending = false;
+            SetUi.RestartApp();
         }
 
         void FontControls()
         {
-            Head("Font");
-            string family = SetCfg.Get("font");
-            int percent = (int)Math.Round(AppFont.ReadScale() * 100);
+            Head("Font family");
+            string family = ShownFamily;
+            int percent = ShownScale;
             Add(new FontSample(family) { Tag = "card" });
             SetCard c = NewCard();
             Info(c, "Selected font", string.IsNullOrEmpty(family) ? "Default" : family);
-            foreach (AppFont.Preset p in AppFont.Presets())
+            Action<AppFont.Preset> presetRow = preset =>
             {
-                AppFont.Preset preset = p;
                 bool on = preset.Scale > 0 ? percent == preset.Scale : string.Equals(family ?? "", preset.Family ?? "", StringComparison.OrdinalIgnoreCase);
-                Link(c, preset.Name, on ? "✓" : null, () => ChooseFont(preset.Scale > 0 ? family : preset.Family, preset.Scale > 0 ? preset.Scale : 0));
-            }
+                Link(c, preset.Name, on ? "\u2713" : null, () => ChooseFont(preset.Scale > 0 ? family : preset.Family, preset.Scale > 0 ? preset.Scale : 0));
+            };
+            foreach (AppFont.Preset p in AppFont.Presets()) if (p.Scale <= 0) presetRow(p);
+            Head("Text size");
+            c = NewCard();
+            foreach (AppFont.Preset p in AppFont.Presets()) if (p.Scale > 0) presetRow(p);
+            Link(c, "Text size", percent + "%", () =>
+            {
+                int i = Array.IndexOf(AppFont.Scales, percent);
+                ChooseFont(family, AppFont.Scales[(i + 1) % AppFont.Scales.Length]);
+            });
+            Head("Manage fonts");
             c = NewCard();
             Link(c, "All installed fonts...", null, () =>
             {
@@ -270,17 +331,26 @@ namespace MacDock
             });
             Link(c, "Import font file...", ".ttf / .otf", () =>
             {
-                using (var open = new OpenFileDialog { Filter = "Fonts (*.ttf;*.otf)|*.ttf;*.otf", Title = "Import font file" })
+                using (var open = new MacOpenDialog { Filter = "Fonts (*.ttf;*.otf)|*.ttf;*.otf", Title = "Import font file" })
                 {
                     if (open.ShowDialog(this) != DialogResult.OK) return;
                     try { ChooseFont(AppFont.Import(open.FileName), 0); }
-                    catch (Exception ex) { MessageBox.Show(this, "Could not import the font:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    catch (Exception ex) { MacBox.Show(this, "Could not import the font:\n" + ex.Message, "MacDock", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 }
             });
-            CycleRow(c, "Text size", "font-scale", AppFont.Scales, 100, "%");
             Link(c, "Reset to default", null, () => ChooseFont(null, 100));
-            RestartRow(c);
-            Note("Restart MacDock to apply the font everywhere.");
+            bool changed = fontPending && (!string.Equals(pendFamily ?? "", AppFont.RunFamily, StringComparison.OrdinalIgnoreCase) || pendScale != AppFont.RunScale);
+            if (changed)
+            {
+                SetCard ac = NewCard();
+                var row = new SetRow("Apply font and text size");
+                var btn = new ApplyPill();
+                btn.Click += (s, e) => ApplyFont();
+                row.SetWidget(btn);
+                ac.Add(row);
+                Note("MacDock restarts to apply the font everywhere.");
+            }
+            else Note("Pick a font or size, then press Apply.");
         }
     }
 }

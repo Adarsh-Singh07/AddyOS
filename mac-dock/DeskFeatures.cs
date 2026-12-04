@@ -104,6 +104,10 @@ namespace MacDock
                 case "activity": id = "rings"; break;
                 case "netdisk": id = "network"; break;
                 case "actions": id = "tools"; break;
+                case "pcmanager": id = "pcmanager"; break;
+                case "activitymon": id = "activitymon"; break;
+                case "quicklook": id = "quicklook"; break;
+                case "calculator": id = "calculator"; break;
                 case "islandcard": id = CardsFor(i)[0]; break;
                 default: return null;
             }

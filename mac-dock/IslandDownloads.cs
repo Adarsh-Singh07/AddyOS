@@ -174,8 +174,8 @@ namespace MacDock
             string name = Typography.Safe(d.Name);
             string sub = d.Done ? DownloadWatch.Bytes(d.Size) + "  ·  Click to open"
                 : DownloadWatch.Bytes(d.Size) + (d.Speed > 0 ? "  ·  " + DownloadWatch.Bytes(d.Speed) + "/s" : "");
-            g.DrawString(name, Typography.FontFor(bodyFont, name), white, new RectangleF(tx, top, tw, h / 2f + 2), new StringFormat(fmt) { LineAlignment = StringAlignment.Far });
-            g.DrawString(sub, nameFont, gray, new RectangleF(tx, top + h / 2f + 2, tw, h / 2f - 2), new StringFormat(fmt) { LineAlignment = StringAlignment.Near });
+            g.DrawStringAA(name, Typography.FontFor(bodyFont, name), white, new RectangleF(tx, top, tw, h / 2f + 2), new StringFormat(fmt) { LineAlignment = StringAlignment.Far });
+            g.DrawStringAA(sub, nameFont, gray, new RectangleF(tx, top + h / 2f + 2, tw, h / 2f - 2), new StringFormat(fmt) { LineAlignment = StringAlignment.Near });
         }
     }
 }

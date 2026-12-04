@@ -21,7 +21,7 @@ namespace MacDock
             string t = Typography.Safe(text);
             using (var b = new SolidBrush(color))
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord })
-                g.DrawString(t, Typography.FontFor(font, t), b, r, sf);
+                g.DrawStringAA(t, Typography.FontFor(font, t), b, r, sf);
         }
 
         // Tips, the daily quote and the word of the day: step through the offline list and copy.

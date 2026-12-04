@@ -49,7 +49,7 @@ namespace MacDock
                     IslandCfg.MonitorDpi = dpi / 96f;
                     float us = IslandCfg.Scale;
                     const int cellW = 450, cellH = 92, columns = 2;
-                    int cells = toasts.Length + 5, rows = (cells + 1) / columns;
+                    int cells = toasts.Length + 6, rows = (cells + 1) / columns;
                     using (var bmp = new Bitmap((int)(cellW * columns * us), (int)(cellH * rows * us), PixelFormat.Format32bppPArgb))
                     {
                         IslandCfg.TextDpi(bmp);
@@ -74,6 +74,7 @@ namespace MacDock
                                 else if (extra == 0) { mode = Mode.Power; powerText = "Charging  " + SystemInfo.BatteryPercent + "%"; powerColor = IslandTheme.Positive; w = 280; }
                                 else if (extra == 1) { mode = Mode.Copy; copyText = longText; w = 340; }
                                 else if (extra < 4) { mode = Mode.Toast; toastKind = ToastDrive; popDrive = TestDrive(); popDriveGone = extra == 3; w = 420; h = 64; }
+                                else if (extra == 5) { mode = Mode.Toast; toastKind = ToastShot; capShot = null; capFile = null; capLength = "0:12"; capTitle = "Screen recording"; capSub = "Saved"; w = ShotPopW; h = ShotPopH; }
                                 else { mode = Mode.Notif; w = 440; h = 80; }
                                 var pill = new RectangleF(i % columns * cellW + (cellW - w) / 2, i / columns * cellH + (cellH - h) / 2, w, h);
                                 using (var path = Continuous(pill, Math.Min(h / 2, 34))) g.FillPath(Brushes.Black, path);

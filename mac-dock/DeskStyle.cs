@@ -24,9 +24,10 @@ namespace MacDock
         // "moving": a picture for the expand animation, which has no blur behind it, so it is nearly solid.
         public static void Glass(Graphics g, GraphicsPath p, RectangleF r, bool moving = false, bool panel = false)
         {
-            int shell = !LiveBlur.On ? 255 : moving ? 236 : ShellAlpha;
+            bool clear = Styles.ClearWidgets && LiveBlur.On; // Clear: the live blur with only a breath of shade for the white text
+            int shell = !LiveBlur.On ? 255 : moving ? (clear ? 120 : 236) : clear ? 34 : ShellAlpha;
             using (var b = new SolidBrush(Color.FromArgb(shell, IslandTheme.Panel))) g.FillPath(b, p);
-            using (var b = new LinearGradientBrush(RectangleF.Inflate(r, 0, 1), IslandTheme.CardTop, IslandTheme.CardBottom, 90f)) g.FillPath(b, p);
+            if (!clear) using (var b = new LinearGradientBrush(RectangleF.Inflate(r, 0, 1), IslandTheme.CardTop, IslandTheme.CardBottom, 90f)) g.FillPath(b, p);
         }
 
         public static void Rim(Graphics g, RectangleF r, float radius)

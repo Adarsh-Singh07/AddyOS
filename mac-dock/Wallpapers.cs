@@ -458,6 +458,8 @@ namespace MacDock
 
         const int Width = 3840, Height = 2160;
 
+        static int applying;
+
         static bool Show(bool fill)
         {
             if (Mode == 0)
@@ -467,6 +469,7 @@ namespace MacDock
                 return Day(DateTime.UtcNow, fill ? 900 : 4000, false, fill);
             }
             layerState = null;
+            if (!fill && Interlocked.CompareExchange(ref applying, 0, 0) > 0) return true; // a picked picture is still being handed to Windows; keep the layer up
             string video = Video;
             if (video != null)
             {
@@ -478,7 +481,8 @@ namespace MacDock
                 if (fill) SetSys.WriteStyle(0);
                 return SetSys.SetWallpaper(still);
             }
-            WpLayer.Hide();
+            bool quick = fill && !WpLayer.Broken; // a picked picture shows at once on the graphics layer; Windows' own (slow) change follows underneath
+            if (!quick) WpLayer.Hide();
             string path = Online ?? Own;
             int i = Chosen;
             if (path == null)
@@ -491,9 +495,30 @@ namespace MacDock
             }
             if (!fill && string.Equals(path, SetSys.GetWallpaper(), StringComparison.OrdinalIgnoreCase) && File.Exists(path)) return true;
             if (!File.Exists(path)) return false;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (quick) WpLayer.Show(path, path, 1f, 100, false);
             if (fill) SetSys.WriteStyle(0); // Fill
+            long layerMs = sw.ElapsedMilliseconds;
+            if (quick)
+            {
+                // Windows takes seconds over this call (it tells every window); the picture is already showing, so don't wait for it.
+                string reason = why;
+                Interlocked.Increment(ref applying);
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        var t = System.Diagnostics.Stopwatch.StartNew();
+                        bool done = SetSys.SetWallpaper(path);
+                        Program.Log("Wallpaper " + Path.GetFileName(path) + (done ? " set" : " refused") + " [" + reason + "] layer post " + layerMs + " ms, Windows apply " + t.ElapsedMilliseconds + " ms (in background)");
+                    }
+                    catch (Exception ex) { Program.Log(ex); }
+                    finally { Interlocked.Decrement(ref applying); }
+                });
+                return true;
+            }
             bool ok = SetSys.SetWallpaper(path);
-            Program.Log("Wallpaper " + Path.GetFileName(path) + (ok ? " set" : " refused") + " [" + why + "]");
+            Program.Log("Wallpaper " + Path.GetFileName(path) + (ok ? " set" : " refused") + " [" + why + "] layer post " + layerMs + " ms, Windows apply " + (sw.ElapsedMilliseconds - layerMs) + " ms");
             return ok;
         }
 

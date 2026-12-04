@@ -129,6 +129,8 @@ namespace MacDock
             HubToggle(c, "Storage category breakdown", "island-storage-categories", true);
 
             LenovoSettings();
+
+            IslandPlusSettings();
         }
 
         void IslandNowPlayingPage()
@@ -157,7 +159,13 @@ namespace MacDock
         void MusicAppPicker(SetCard c)
         {
             string chosen = SetCfg.Get(MediaFeed.MusicAppKey);
-            List<MusicApps.App> apps = MusicApps.Find(chosen);
+            // The scan of the Start menu takes a second or more: the page opens at once and fills the list when it is done.
+            List<MusicApps.App> apps = MusicApps.Cached(chosen);
+            if (apps == null)
+            {
+                apps = new List<MusicApps.App>();
+                MusicApps.Warm(chosen, () => OnUi(() => { if (current == "island-nowplaying") BuildPage(current); }));
+            }
             var names = new[] { "Last played" }.Concat(apps.Select(a => a.Name)).ToArray();
             int at = apps.FindIndex(a => a.Value == chosen) + 1;
             Program.Log("MUSIC apps: " + string.Join(", ", names));
@@ -189,6 +197,10 @@ namespace MacDock
             Link(c, "Windows notification settings", null, () => SetUi.OpenTarget("ms-settings:notifications"));
             Link(c, "Focus settings", null, () => SetUi.OpenTarget("ms-settings:quiethours"));
             Note("Follows your Windows notification and Focus settings.");
+            c = NewCard();
+            var styles = new[] { "island", "banner", "both" };
+            Choice(c, "Show app notifications in", "notif-style", new[] { "Island", "Top-right banner", "Both" }, styles, Array.IndexOf(styles, ToastMirror.Style));
+            Note("To avoid two banners, turn off an app's banners in Windows notification settings.");
 
             Head("Live activities");
             c = NewCard();

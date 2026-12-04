@@ -83,7 +83,7 @@ namespace MacDock
             using (var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
                 for (int i = 0; i < 3; i++)
                     using (var b = new SolidBrush(c.Fade(col[i])))
-                        g.DrawString(text[i], nameFont, b, new RectangleF(tx, ty + i * lh, tw, lh), sf);
+                        g.DrawStringAA(text[i], nameFont, b, new RectangleF(tx, ty + i * lh, tw, lh), sf);
 
             if (IslandCfg.PomodoroOn) CardButton(c, right, ty + lh * 0.5f, bw, lh - 2, !PomoActive ? "Start" : pomoPaused ? "Resume" : "Pause", () => { if (PomoActive) PomoTogglePause(); else PomoBegin(PomoState.Focus); });
             CardButton(c, right, ty + lh * 1.5f, bw, lh - 2, "+ Glass", () => { IslandCfg.SetWaterCount(IslandCfg.WaterCount() + 1); nextWater = DateTime.Now.AddMinutes(IslandCfg.WaterEvery); });

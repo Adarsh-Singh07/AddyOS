@@ -80,19 +80,18 @@ namespace MacDock
         {
             if (HotkeyHook.Capture != null) return false;
             bool typing = Control.FromHandle(GetFocus()) is TextBoxBase;
-            float page = viewport.Height * 0.9f, to;
-            if (key == Keys.PageDown) to = scrollTarget + page;
-            else if (key == Keys.PageUp) to = scrollTarget - page;
+            float page = viewport.Height * 0.9f, to, at = vsync != null && vsync.Active ? (float)Kin.Goal : scroll;
+            if (key == Keys.PageDown) to = at + page;
+            else if (key == Keys.PageUp) to = at - page;
             else if (typing) return false;
-            else if (key == Keys.Down) to = scrollTarget + 56;
-            else if (key == Keys.Up) to = scrollTarget - 56;
+            else if (key == Keys.Down) to = at + 56;
+            else if (key == Keys.Up) to = at - 56;
             else if (key == Keys.Home) to = 0;
             else if (key == Keys.End) to = body.Height;
             else return false;
-            scrollTarget = to;
-            ClampTarget();
             contentBar.Poke();
             Glide();
+            lock (pageMotion) Kin.Glide(to);
             return true;
         }
     }

@@ -139,33 +139,12 @@ namespace MacDock
 
 namespace MacDock
 {
-    // Small topmost rename box that takes focus; Enter confirms, Esc cancels.
+    // Rename and one-line prompts: the shared macOS sheet; Enter confirms, Esc cancels (null).
     static class RenameBox
     {
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-
         public static string Show(string current, string title = "Rename")
         {
-            string result = null;
-            using (var f = new System.Windows.Forms.Form())
-            using (var tb = new System.Windows.Forms.TextBox())
-            using (var ok = new System.Windows.Forms.Button())
-            using (var cancel = new System.Windows.Forms.Button())
-            {
-                f.Text = title; f.TopMost = true; f.ShowInTaskbar = false;
-                f.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
-                f.MaximizeBox = false; f.MinimizeBox = false;
-                f.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-                f.ClientSize = new Size(340, 84);
-                tb.SetBounds(12, 14, 316, 24); tb.Text = current;
-                ok.Text = "OK"; ok.SetBounds(172, 48, 74, 26); ok.DialogResult = System.Windows.Forms.DialogResult.OK;
-                cancel.Text = "Cancel"; cancel.SetBounds(254, 48, 74, 26); cancel.DialogResult = System.Windows.Forms.DialogResult.Cancel;
-                f.Controls.AddRange(new System.Windows.Forms.Control[] { tb, ok, cancel });
-                f.AcceptButton = ok; f.CancelButton = cancel;
-                f.Shown += (s, e) => { f.TopMost = true; f.Activate(); SetForegroundWindow(f.Handle); tb.Focus(); tb.SelectAll(); };
-                if (f.ShowDialog() == System.Windows.Forms.DialogResult.OK) result = tb.Text;
-            }
-            return result;
+            return MacSheet.Show(null, title, "", "OK", current ?? "");
         }
     }
 }

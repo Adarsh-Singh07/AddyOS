@@ -243,7 +243,7 @@ namespace MacDock
             DrawToolGlyph(c.G, glyph, cx, top + d / 2f, s, c.Fade(filled ? Color.White : color));
             c.G.Restore(st);
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                c.G.DrawString(label, toolFont, filled || hov > 0.5f ? c.White : c.Gray, new RectangleF(x - 6, top + d + gap, w + 12, 18 * s), sf);
+                c.G.DrawStringAA(label, toolFont, filled || hov > 0.5f ? c.White : c.Gray, new RectangleF(x - 6, top + d + gap, w + 12, 18 * s), sf);
         }
 
         // Continuous-corner square (superellipse), as on iOS.

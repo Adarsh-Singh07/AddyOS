@@ -42,6 +42,9 @@ namespace MacDock
             new[] { "stickies", "Stickies", "A coloured note on the desktop." },
             new[] { "timer", "Timer", "Timer and stopwatch." },
             new[] { "netdisk", "Network, Disk", "Speeds and free space." },
+            new[] { "pcmanager", "PC Manager", "Memory, storage and cleanup." },
+            new[] { "activitymon", "Activity Monitor", "CPU, memory, network and disk." },
+            new[] { "quicklook", "Quick Look", "Click a recent file to preview it." },
             new[] { "switches", "Quick Switches", "Wi-Fi, Bluetooth and Focus." },
             new[] { "actions", "Quick Actions", "Note, screenshot, recording, Siri, timers and reminders." },
             new[] { "islandcard", "Island Card", "Any Dynamic Island card, drawn by the Island itself." },
@@ -131,7 +134,7 @@ namespace MacDock
             using (GraphicsPath p = Layered.RoundedRect(r, Radius))
             {
                 Glass(g, p, r);
-                if (sky) WxArt.FillSky(g, p, r, WeatherFeed.Data, LiveBlur.On ? 200 : 255);
+                if (sky && !(Styles.ClearWidgets && LiveBlur.On)) WxArt.FillSky(g, p, r, WeatherFeed.Data, LiveBlur.On ? 200 : 255);
             }
             Rim(g, r, Radius);
             int size = item.Size;
@@ -394,6 +397,7 @@ namespace MacDock
                 using (var pen = new Pen(Dim, 3 * k)) { g.DrawLine(pen, cx - 4.5f * k, cy + 11 * k, cx - 4.5f * k, cy - 15 * k); g.DrawLine(pen, cx - 4.5f * k, cy - 15 * k, cx + 12 * k, cy - 11 * k); }
             }
             string title = m == null ? "Not playing" : m.Title, artist = m == null ? "" : m.Artist;
+            if (m != null && !DeskExpand.Enabled) OpenOn(hits, art, size == 0 ? new RectangleF(14, 88, 138, 33) : size == 1 ? new RectangleF(162, 24, 170, 42) : new RectangleF(18, 230, 308, 41)); // nothing to expand into
             bool playing = m != null && m.Playing;
             if (size == 0)
             {
@@ -413,6 +417,13 @@ namespace MacDock
                 T(g, artist, 13, false, Dim, 18, 253, 308, 18, StringAlignment.Center);
                 Transport(g, 172, 306, 1.15f, 72, playing, hits);
             }
+        }
+
+        // Cover and title bring up the playing app: large view, or the tile when expanding is off.
+        static void OpenOn(List<KeyValuePair<RectangleF, Action>> hits, RectangleF art, RectangleF title)
+        {
+            hits.Add(new KeyValuePair<RectangleF, Action>(art, MediaFeed.OpenPlaying));
+            hits.Add(new KeyValuePair<RectangleF, Action>(title, MediaFeed.OpenPlaying));
         }
 
         static void Transport(Graphics g, float cx, float cy, float k, float apart, bool playing, List<KeyValuePair<RectangleF, Action>> hits)

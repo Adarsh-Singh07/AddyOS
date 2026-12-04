@@ -271,8 +271,8 @@ namespace MacDock
             using (var wb = new SolidBrush(A(Color.White, alpha)))
             using (var cb = new SolidBrush(A(color, alpha)))
             {
-                g.DrawString(title, Typography.FontFor(bodyFont, title), wb, new RectangleF(tx, card.Top, vx - tx, card.Height - (progress >= 0 ? 4 : 0)), fmt);
-                g.DrawString(value, boldFont, cb, new RectangleF(vx, card.Top, valueRight - vx, card.Height), new StringFormat(fmt) { Alignment = StringAlignment.Far });
+                g.DrawStringAA(title, Typography.FontFor(bodyFont, title), wb, new RectangleF(tx, card.Top, vx - tx, card.Height - (progress >= 0 ? 4 : 0)), fmt);
+                g.DrawStringAA(value, boldFont, cb, new RectangleF(vx, card.Top, valueRight - vx, card.Height), new StringFormat(fmt) { Alignment = StringAlignment.Far });
             }
             if (progress >= 0)
             {

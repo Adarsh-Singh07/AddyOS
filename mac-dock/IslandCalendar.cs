@@ -415,13 +415,13 @@ namespace MacDock
             CalEvent e = CalendarFeed.Next;
             if (e == null)
             {
-                g.DrawString(CalendarFeed.Offline ? NetCfg.Blocked : CalendarFeed.Failed ? "Calendar could not be loaded" : "No upcoming meetings", bodyFont, gray, new RectangleF(tx, card.Top, card.Right - tx - 8, card.Height), fmt);
+                g.DrawStringAA(CalendarFeed.Offline ? NetCfg.Blocked : CalendarFeed.Failed ? "Calendar could not be loaded" : "No upcoming meetings", bodyFont, gray, new RectangleF(tx, card.Top, card.Right - tx - 8, card.Height), fmt);
                 return;
             }
             float jw = e.JoinUrl != null ? 66 * Ds : 0, tw = card.Right - tx - jw - 14, half = card.Height / 2f;
             string title = Typography.Safe(e.Title);
             DrawRich(g, title, Typography.FontFor(bodyFont, title), white, new RectangleF(tx, card.Top + 1, tw, half), fmt);
-            g.DrawString(Countdown(e), nameFont, gray, new RectangleF(tx, card.Top + half - 1, tw, half), fmt);
+            g.DrawStringAA(Countdown(e), nameFont, gray, new RectangleF(tx, card.Top + half - 1, tw, half), fmt);
             if (e.JoinUrl == null) return;
             string url = e.JoinUrl;
             var r = new Rectangle((int)(card.Right - 8 - jw), (int)(cy - 12 * Ds), (int)jw, (int)(24 * Ds));
@@ -429,7 +429,7 @@ namespace MacDock
             using (var path = Layered.RoundedRect(r, r.Height / 2f))
             using (var b = new SolidBrush(A(Color.FromArgb(48, 209, 88), alpha))) g.FillPath(b, path);
             IslandGlyphs.DrawSharp(g, "video", r.Left + 17 * Ds, cy, 0.6f * Ds, A(Color.White, alpha));
-            g.DrawString("Join", boldFont, white, new RectangleF(r.Left + 27 * Ds, r.Top, r.Width - 29 * Ds, r.Height), fmt);
+            g.DrawStringAA("Join", boldFont, white, new RectangleF(r.Left + 27 * Ds, r.Top, r.Width - 29 * Ds, r.Height), fmt);
         }
 
         void Join(string url)

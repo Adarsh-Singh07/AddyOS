@@ -13,6 +13,10 @@ namespace MacDock
         // Durations (seconds); Motion.Scale shortens them all to zero when Reduce Motion is on.
         public const double Fast = 0.12, Normal = 0.22, Slow = 0.38;
 
+        // Window open / close, the same curve and timing as the Launchpad folder transition (ease-out cubic, 0.22 s / 0.18 s).
+        public const double PopOpenMs = 220, PopCloseMs = 180;
+        public const float PopFrom = 0.95f;
+
         public static double Duration(double seconds) { return seconds * Motion.Scale; }
 
         // Easing: input and output are 0..1.
@@ -34,6 +38,7 @@ namespace MacDock
         {
             bool on = true;
             try { if (SystemParametersInfo(0x1042, 0, ref on, 0)) Reduced = !on; } catch { }
+            if (PcGame.Quiet) Reduced = true; // a game is being boosted
         }
     }
 }

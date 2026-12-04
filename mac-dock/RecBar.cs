@@ -19,7 +19,7 @@ namespace MacDock
                 g.FillPath(fill, p);
             g.FillRectangle(Brushes.White, right + 8, 11, 7, 7);
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(time, badgeFont, Brushes.White, new RectangleF(right + 16, pill.Y, w - 18, pill.Height), sf);
+                g.DrawStringAA(time, badgeFont, Brushes.White, new RectangleF(right + 16, pill.Y, w - 18, pill.Height), sf);
             AddHit("screenrecord", right - 3, w + 6, () => { ClosePanel(); ScreenCapture.StopRecording(); Redraw(); });
             right -= 22;
             if (held)

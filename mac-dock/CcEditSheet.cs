@@ -1,5 +1,6 @@
 // The Edit Controls sheet: search, category sidebar, What's New, Suggestions, every control by category, and the
 // footer with Reset to Default and Done. Static parts and the scrolling content are cached; a scroll frame is two blits.
+// The sheet is a real app window (MacWindow), like Notes: dock tile, previews, screenshots, stays on focus loss.
 
 using System;
 using System.Collections.Generic;
@@ -10,27 +11,80 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
+    sealed class CcSheetWindow : MacWindow
+    {
+        public const string Target = ShellIcons.AppsFolderPrefix + "macdock:editcontrols";
+        static readonly Color Dark_ = Color.FromArgb(30, 30, 32); // the controls are drawn white: dark in both themes
+        public Surface Frame;
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+
+        public CcSheetWindow() : base(Target)
+        {
+            Text = "Edit Controls";
+            FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Dark_;
+        }
+
+        public static Bitmap AppIcon(int size)
+        {
+            var b = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float m = size * 0.08f, w = size - 2 * m;
+                using (GraphicsPath p = Layered.RoundedRect(new RectangleF(m, m, w, w), w * 0.23f))
+                using (var fill = new LinearGradientBrush(new RectangleF(0, 0, size, size), Color.FromArgb(110, 112, 120), Color.FromArgb(52, 54, 60), LinearGradientMode.Vertical)) g.FillPath(fill, p);
+                for (int i = 0; i < 2; i++) // two switches
+                {
+                    float y = m + w * (0.22f + i * 0.34f), h = w * 0.22f;
+                    using (GraphicsPath p = Layered.RoundedRect(new RectangleF(m + w * 0.18f, y, w * 0.64f, h), h / 2))
+                    using (var track = new SolidBrush(i == 0 ? Color.FromArgb(10, 132, 255) : Color.FromArgb(150, 255, 255, 255))) g.FillPath(track, p);
+                    g.FillEllipse(Brushes.White, m + w * (i == 0 ? 0.60f : 0.18f), y, h, h);
+                }
+            }
+            return b;
+        }
+
+        void DarkCaption() { try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); } catch { } }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); DarkCaption(); }
+        protected override void Reskin() { BackColor = Dark_; if (IsHandleCreated) BeginInvoke((Action)DarkCaption); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Frame != null) Frame.Blit(e.Graphics, e.ClipRectangle); // GDI copy: DrawImage misses 120 Hz refreshes
+        }
+    }
+
+    sealed partial class Surface
+    {
+        public void Blit(Graphics g, Rectangle r)
+        {
+            IntPtr dc = g.GetHdc();
+            try { BitBlt(dc, r.X, r.Y, r.Width, r.Height, memDc, r.X, r.Y, 0x00CC0020); } finally { g.ReleaseHdc(dc); }
+        }
+    }
+
     sealed partial class CcEditSession
     {
         // Logical metrics measured from the macOS reference.
-        const int SheetW = 734, SheetH = 835, SheetGap = 38, SideW = 245, SheetRadius = 18, FooterH = 66;
+        const int SheetW = 734, SheetH = 835, SheetGap = 38, SideW = 245, CaptionH = 32, FooterH = 66;
         static readonly Color Blue = Color.FromArgb(10, 132, 255);
         static readonly string[] Categories = { "All Controls", "Accessibility", "Battery", "Clock", "Connectivity", "Desktop & Dock", "Display & Brightness", "Focus", "Hearing", "Lock Screen", "Now Playing", "Screenshot", "Sounds", "Utilities" };
 
         sealed class SheetItem { public RectangleF Rect; public CcInfo Info; }
 
-        CcLayer sheet;
+        CcSheetWindow sheet;
         Rectangle sheetRect;
-        Surface sheetShell, sheetBase, sheetContent, sheetFrame; // glass; sidebar and footer; scrolling controls; the last two put together
-        int innerShown = -1;                   // opacity of the inner content in what the window holds
+        Surface sheetBase, sheetContent, sheetFrame; // sidebar and footer; scrolling controls; the last two put together
         readonly List<SheetItem> items = new List<SheetItem>(); // in content coordinates
         string category = "All Controls", query = "";
         bool searchFocus, caretOn, sheetWanted = true;
         int caretAt;
-        double sheetP, sheetPresented = -1;    // slide and fade, 0..1
-        Spring scroll = new Spring(0);
-        double scrollTarget;
-        int slide;                             // how far toward Control Center the sheet starts, short of its tiles
+        double sheetP;                         // 0..1, keeps the session alive while the window animates away
+        float scroll;                          // may be past an end while stretched
+        SmoothScroll smooth;
         int contentH;
         SheetItem sheetPressed;
         RectangleF searchRect, doneRect, resetRect, viewRect;
@@ -48,32 +102,33 @@ namespace MacDock
             if (right - w < edge) right = Math.Min(tileLeft - Px(16), edge + w);
             w = Math.Min(w, Math.Max(minW, right - edge));
             int x = right - w;
-            slide = Math.Max(0, Math.Min(Px(48), tileLeft - right - Px(14)));
             if (x < edge) // Control Center is near the left edge: the sheet goes on its other side
             {
                 x = tileRight + Px(16);
                 w = Math.Max(minW, Math.Min(Px(SheetW), screen.Right - Px(8) - x));
-                slide = -Math.Min(Px(48), Px(2));
             }
-            sheetRect = new Rectangle(x, barBottom + Px(8), w, h);
+            sheetRect = new Rectangle(x, barBottom + Px(8) + Px(CaptionH), w, h - Px(CaptionH)); // the client area, under the title bar
         }
 
         void ShowSheet()
         {
-            sheet = new CcLayer(true, false) { KeyPreview = true };
-            sheet.Place(sheetRect);
+            sheet = new CcSheetWindow();
+            sheet.ClientSize = sheetRect.Size;
+            Point client = sheet.PointToScreen(Point.Empty); // creates the handle
+            sheet.Location = new Point(sheetRect.X - (client.X - sheet.Left), sheetRect.Y - (client.Y - sheet.Top) + Px(CaptionH));
             searchRect = new RectangleF(Px(20), Px(20), Px(205), Px(28));
             doneRect = new RectangleF(sheetRect.Width - Px(80), sheetRect.Height - Px(48), Px(60), Px(28));
             resetRect = new RectangleF(doneRect.Left - Px(132), doneRect.Top, Px(120), Px(28));
             viewRect = new RectangleF(Px(SideW + 1), Px(1), sheetRect.Width - Px(SideW + 2), sheetRect.Height - Px(FooterH));
             sheetBase = new Surface(sheetRect.Width, sheetRect.Height);
             sheetFrame = new Surface(sheetRect.Width, sheetRect.Height);
-            sheetShell = new Surface(sheetRect.Width, sheetRect.Height);
-            RenderShell();
+            sheet.Frame = sheetFrame;
             sheet.MouseDown += SheetDown;
             sheet.MouseMove += (o, e) => PointerMove();
             sheet.MouseUp += SheetUp;
-            sheet.MouseWheel += (o, e) => ScrollBy(-e.Delta * Px(80) / 120.0);
+            smooth = new SmoothScroll(sheet, () => scroll, v => scroll = v, () => contentH - viewRect.Height, () => viewRect.Height, () => { ComposeView(sheetFrame); sheet.Invalidate(Rectangle.Round(viewRect)); });
+            sheet.MouseWheel += (o, e) => { if (!closing) smooth.Wheel(e.Delta, s * 0.75f); };
+            sheet.FormClosed += (o, e) => { FreeSheet(); if (!disposed && !closing) CcEditor.Dismiss(null); };
             sheet.KeyPress += SheetKey;
             sheet.Deactivate += (o, e) => { if (searchFocus) { searchFocus = false; RenderSheetBase(); } };
             RenderSheetContent();
@@ -81,41 +136,29 @@ namespace MacDock
             if (Motion.Reduced) sheetP = 1;
             PresentSheet();
             sheet.Show();
-            SheetBehindGrid(); // it slides out from behind Control Center
-        }
-
-        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowPos")]
-        static extern bool PlaceBelow(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-
-        void SheetBehindGrid()
-        {
-            if (sheet != null && !sheet.IsDisposed) PlaceBelow(sheet.Handle, grid.Handle, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); // keep size and place, no activation
-        }
-
-        void RenderShell()
-        {
-            var all = new Rectangle(0, 0, sheetRect.Width, sheetRect.Height);
-            using (Graphics g = sheetShell.Begin())
-            {
-                CcPaint.Prepare(g);
-                Rectangle u = Rectangle.Union(grid.Bounds, sheetRect);
-                GlassPanel.DrawGlass(g, all, Px(SheetRadius), false, 34, backdrop, new Point(u.X - sheetRect.X, u.Y - sheetRect.Y), true);
-            }
+            WinUtil.Focus(sheet.Handle); // opened from the menu bar: bring it to the front, like the other apps
         }
 
         void DisposeSheet()
         {
-            if (sheet != null) sheet.Dispose(); // first: losing activation still redraws
-            if (sheetBase != null) sheetBase.Dispose();
-            if (sheetContent != null) sheetContent.Dispose();
-            if (sheetFrame != null) sheetFrame.Dispose();
-            if (sheetShell != null) sheetShell.Dispose();
+            if (sheet == null || sheet.IsDisposed) FreeSheet();
+            else if (!sheet.Visible) { sheet.Dispose(); FreeSheet(); }
+            else sheet.Close(); // plays the window's own close animation, then FormClosed frees the layers
+        }
+
+        void FreeSheet()
+        {
+            if (sheet != null) sheet.Frame = null;
+            if (sheetBase != null) { sheetBase.Dispose(); sheetBase = null; }
+            if (sheetContent != null) { sheetContent.Dispose(); sheetContent = null; }
+            if (sheetFrame != null) { sheetFrame.Dispose(); sheetFrame = null; }
         }
 
         public void ToggleSheet()
         {
             sheetWanted = !sheetWanted;
-            if (sheetWanted) sheet.Show();
+            if (sheetWanted) { sheet.Show(); sheet.WindowState = FormWindowState.Normal; sheet.Activate(); }
+            else sheet.Hide();
             sheetDirty = true;
             Wake();
         }
@@ -180,7 +223,7 @@ namespace MacDock
                 using (var centre = CcPaint.Centered(true))
                 {
                     if (!news.IsEmpty) DrawNews(g, news);
-                    foreach (var head in heads) g.DrawString(head.Value, Typography.Heading(), gray, new RectangleF(left, head.Key, usable, Px(22)), left_);
+                    foreach (var head in heads) g.DrawStringAA(head.Value, Typography.Heading(), gray, new RectangleF(left, head.Key, usable, Px(22)), left_);
                     foreach (float at in lines.Take(Math.Max(0, lines.Count - 1))) g.DrawLine(line, left, at, left + usable, at);
                     foreach (SheetItem item in items)
                     {
@@ -189,12 +232,12 @@ namespace MacDock
                         if (GlassRim.On) GlassRim.Draw(g, item.Rect, rad, s, true);
                         CcPaint.Content(g, item.Info, item.Rect, s);
                         float cw = Math.Max(item.Rect.Width, Px(74)) + Px(8);
-                        g.DrawString(item.Info.Name, Typography.Caption(), white, new RectangleF(item.Rect.X + item.Rect.Width / 2 - cw / 2, item.Rect.Bottom + Px(4), cw, Px(34)), centre);
+                        g.DrawStringAA(item.Info.Name, Typography.Caption(), white, new RectangleF(item.Rect.X + item.Rect.Width / 2 - cw / 2, item.Rect.Bottom + Px(4), cw, Px(34)), centre);
                     }
-                    if (sections.Count == 0) g.DrawString("No Results", Typography.Title(), gray, new RectangleF(0, 0, width, viewRect.Height), centre);
+                    if (sections.Count == 0) g.DrawStringAA("No Results", Typography.Title(), gray, new RectangleF(0, 0, width, viewRect.Height), centre);
                 }
             }
-            scrollTarget = Math.Max(0, Math.Min(scrollTarget, contentH - viewRect.Height));
+            scroll = Math.Max(0, Math.Min(scroll, contentH - viewRect.Height));
         }
 
         void DrawNews(Graphics g, RectangleF r)
@@ -205,8 +248,8 @@ namespace MacDock
             {
                 bool roomy = r.Width >= Px(440); // a narrowed sheet has no room for the picture
                 var text = new RectangleF(r.X + Px(26), r.Y + Px(24), roomy ? Px(190) : r.Width - Px(52), r.Height - Px(30));
-                g.DrawString("What’s New", Typography.Heading(), white, text.X, text.Y);
-                g.DrawString("Resize and rearrange controls to suit you: drag a tile to move it, or drag its corner to resize it. Controls can also go in the menu bar.", Typography.Caption(), soft,
+                g.DrawStringAA("What’s New", Typography.Heading(), white, text.X, text.Y);
+                g.DrawStringAA("Resize and rearrange controls to suit you: drag a tile to move it, or drag its corner to resize it. Controls can also go in the menu bar.", Typography.Caption(), soft,
                     new RectangleF(text.X, text.Y + Px(24), text.Width, text.Height - Px(24)), StringFormat.GenericTypographic);
             }
             if (r.Width < Px(440)) return;
@@ -268,7 +311,7 @@ namespace MacDock
 
         void RenderSheetBase()
         {
-            if (sheetBase == null || disposed) return;
+            if (sheetBase == null || disposed || sheet.IsDisposed) return;
             var all = new Rectangle(0, 0, sheetRect.Width, sheetRect.Height);
             using (Graphics g = sheetBase.Begin())
             {
@@ -295,7 +338,7 @@ namespace MacDock
                     }
                     var text = new RectangleF(searchRect.X + Px(30), searchRect.Y, searchRect.Width - Px(40), searchRect.Height);
                     string shown = Typography.Safe(query);
-                    g.DrawString(query.Length == 0 ? "Search Controls" : shown, Typography.Body(), query.Length == 0 ? gray : white, text, left);
+                    g.DrawStringAA(query.Length == 0 ? "Search Controls" : shown, Typography.Body(), query.Length == 0 ? gray : white, text, left);
                     if (searchFocus && caretOn)
                     {
                         float cx = text.X + (query.Length == 0 ? 0 : Math.Min(text.Width, g.MeasureString(shown, Typography.Body(), 4000, left).Width));
@@ -310,63 +353,58 @@ namespace MacDock
                         var ic = new RectangleF(r.X + Px(10), r.Y + (r.Height - Px(26)) / 2, Px(26), Px(26));
                         if (i > 0) CcPaint.Fill(g, ic, Px(7), CategoryColor(Categories[i]));
                         CcGlyphs.Draw(g, CategoryGlyph(Categories[i]), ic.X + ic.Width / 2, ic.Y + ic.Height / 2, (i > 0 ? 0.7f : 0.95f) * s, Color.White);
-                        g.DrawString(Categories[i], Typography.Body(), white, new RectangleF(r.X + Px(50), r.Y, r.Width - Px(54), r.Height), left);
+                        g.DrawStringAA(Categories[i], Typography.Body(), white, new RectangleF(r.X + Px(50), r.Y, r.Width - Px(54), r.Height), left);
                     }
 
                     float fy = all.Height - Px(FooterH) + Px(4);
                     using (var wrap = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
-                        g.DrawString("Drag a control to place it in Control Center or Menu Bar…", Typography.Caption(), white,
+                        g.DrawStringAA("Drag a control to place it in Control Center or Menu Bar…", Typography.Caption(), white,
                             new RectangleF(Px(SideW + 18), fy, resetRect.Left - Px(SideW + 28), Px(FooterH - 8)), wrap);
                     CcPaint.Fill(g, resetRect, resetRect.Height / 2, Color.FromArgb(40, 255, 255, 255));
-                    g.DrawString("Reset to Default", Typography.Caption(), white, resetRect, centre);
+                    g.DrawStringAA("Reset to Default", Typography.Caption(), white, resetRect, centre);
                     CcPaint.Fill(g, doneRect, doneRect.Height / 2, Blue);
-                    g.DrawString("Done", Typography.Heading(), white, doneRect, centre);
+                    g.DrawStringAA("Done", Typography.Heading(), white, doneRect, centre);
                 }
             }
             sheetDirty = true;
             Wake();
         }
 
-        // The sheet is drawn once; opening and closing only change where it is and how opaque its two layers are.
         void PresentSheet()
         {
-            if (sheet == null || sheet.IsDisposed) return;
-            double v = Ease(sheetP);
-            byte alpha = (byte)Math.Round(v * 255);
-            int x = sheetRect.X + (int)Math.Round((1 - v) * slide); // slides out from Control Center's side
-            // The inner content fades in over the last 150 ms.
-            int inner = (int)Math.Round(255 * Math.Max(0, Math.Min(1, (sheetP * OpenSec - (OpenSec - 0.15)) / 0.15)));
-            LiveBlur.Set(sheet, new GlassShape(new RectangleF(0, 0, sheetRect.Width, sheetRect.Height), Px(SheetRadius)));
-            if (!sheetDirty && inner == innerShown)
-            {
-                Surface.Move(sheet.Handle, x, sheetRect.Y, alpha);
-                return;
-            }
-            if (sheetDirty) ComposeSheet(sheetFrame);
+            if (sheet == null || sheet.IsDisposed || sheetFrame == null || !sheetDirty) return;
+            ComposeSheet(sheetFrame);
             sheetDirty = false;
-            innerShown = inner;
-            using (Graphics g = sheet.Surface.Begin())
-            {
-                sheetShell.BlendOnto(sheet.Surface, g, 0, 0, 255);
-                if (inner > 0) sheetFrame.BlendOnto(sheet.Surface, g, 0, 0, (byte)inner);
-            }
-            sheet.Surface.Present(sheet.Handle, x, sheetRect.Y, alpha);
+            sheet.Invalidate();
         }
 
         void ComposeSheet(Surface target)
         {
             using (Graphics g = target.Begin())
             {
+                g.Clear(sheet.BackColor);
                 sheetBase.BlendOnto(target, g, 0, 0, 255);
-                Rectangle view = Rectangle.Round(viewRect);
-                int off = (int)Math.Round(scroll.Value);
+            }
+            ComposeView(target);
+        }
+
+        // A scroll frame redraws only the controls' area: the sidebar and footer are already there.
+        void ComposeView(Surface target)
+        {
+            Rectangle view = Rectangle.Round(viewRect);
+            view.Height = Math.Min(view.Height, sheetRect.Height - Px(FooterH) - view.Y); // stop above the footer's line
+            using (Graphics g = Graphics.FromImage(target.Bitmap))
+            {
+                using (var back = new SolidBrush(sheet.BackColor)) g.FillRectangle(back, view);
+                g.Flush(FlushIntention.Sync);
+                int off = (int)Math.Round(scroll);
                 target.BlendScaled(sheetContent, new Rectangle(view.X, view.Y - off, sheetContent.Width, sheetContent.Height), view, 255);
                 double max = contentH - viewRect.Height;
                 if (max > 1)
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     float h = (float)Math.Max(Px(30), viewRect.Height * viewRect.Height / contentH);
-                    float y = viewRect.Y + Px(14) + (float)(Math.Max(0, Math.Min(1, scroll.Value / max)) * (viewRect.Height - h - Px(22)));
+                    float y = viewRect.Y + Px(14) + (float)(Math.Max(0, Math.Min(1, scroll / max)) * (viewRect.Height - h - Px(22)));
                     CcPaint.Fill(g, new RectangleF(sheetRect.Width - Px(9), y, Px(5), h), Px(3), Color.FromArgb(120, 255, 255, 255));
                 }
             }
@@ -375,31 +413,16 @@ namespace MacDock
         bool StepSheet(double dt)
         {
             double goal = sheetWanted && !closing ? 1 : 0;
-            bool showing = Advance(ref sheetP, goal, dt), scrolling = !scroll.IsSettled(scrollTarget, 0.4);
-            if (Motion.Reduced) scroll.Snap(scrollTarget);
-            else if (scrolling) { scroll.Step(scrollTarget, 18, 1, dt); sheetDirty = true; }
-            else if (scroll.Value != scrollTarget) { scroll.Snap(scrollTarget); sheetDirty = true; }
-            if (sheetDirty || showing || sheetPresented != sheetP)
-            {
-                sheetPresented = sheetP;
-                PresentSheet();
-                if (!sheetWanted && sheetP <= 0) sheet.Hide();
-            }
-            return showing || scrolling;
+            bool showing = Advance(ref sheetP, goal, dt);
+            if (sheetDirty) PresentSheet();
+            return showing;
         }
 
         // ---------- input ----------
 
-        void ScrollBy(double d)
-        {
-            scrollTarget = Math.Max(0, Math.Min(contentH - viewRect.Height, scrollTarget + d));
-            sheetDirty = true;
-            Wake();
-        }
-
         void Refilter()
         {
-            scrollTarget = 0; scroll.Snap(0);
+            scroll = 0;
             RenderSheetContent();
             RenderSheetBase();
         }
@@ -407,13 +430,12 @@ namespace MacDock
         void SheetDown(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left || landing || closing) return;
-            sheet.Activate();
             bool focus = searchRect.Contains(e.Location);
             if (focus != searchFocus) { searchFocus = focus; caretOn = focus; caretAt = Environment.TickCount; RenderSheetBase(); }
             if (focus) return;
             if (viewRect.Contains(e.Location))
             {
-                var at = new PointF(e.X - viewRect.X, e.Y - viewRect.Y + (float)scroll.Value);
+                var at = new PointF(e.X - viewRect.X, e.Y - viewRect.Y + scroll);
                 sheetPressed = items.FirstOrDefault(i => i.Rect.Contains(at));
                 pressAt = Cursor.Position;
                 if (sheetPressed != null) sheet.Capture = true;
@@ -427,7 +449,8 @@ namespace MacDock
             SheetItem item = sheetPressed; sheetPressed = null;
             Size cells = item.Info.Sizes[0];
             int step = Px(CcLayout.Unit + CcLayout.Gap), gap = Px(CcLayout.Gap);
-            float inX = pressAt.X - sheet.Left - viewRect.X - item.Rect.X, inY = pressAt.Y - sheet.Top - viewRect.Y + (float)scroll.Value - item.Rect.Y;
+            Point at = sheet.PointToClient(pressAt);
+            float inX = at.X - viewRect.X - item.Rect.X, inY = at.Y - viewRect.Y + scroll - item.Rect.Y;
             grab = new PointF(inX / item.Rect.Width * (cells.Width * step - gap), inY / item.Rect.Height * (cells.Height * step - gap));
             dragTile = null; fromGrid = false;
             StartDrag(item.Info, cells, p);

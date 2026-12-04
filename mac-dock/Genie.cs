@@ -98,11 +98,24 @@ namespace MacDock
         // Maximizing or restoring the Settings window ('change', which also repaints it; UI thread): a picture of the window
         // as it was grows or shrinks to the new size on the graphics card while the real window, hidden, changes and paints
         // underneath; it is shown once the picture is there. No black, no fade. False: the caller changes the window itself.
-        public static bool Zoom(IntPtr hwnd, Action change)
+        public static bool Zoom(IntPtr hwnd, Action change, Rectangle target = default(Rectangle))
         {
             GenieOverlay o = overlay;
             if (o == null || !SetCfg.GetBool("genie", true) || Fullscreen.Active || !o.CanZoom) return false;
-            return Post(() => { if (!o.Zoom(hwnd, change)) { var d = DockForm.Instance; if (d != null) d.BeginInvoke(change); } });
+            return Post(() => { if (!o.Zoom(hwnd, change, target)) { var d = DockForm.Instance; if (d != null) d.BeginInvoke(change); } });
+        }
+        // A window's own open / close animation, run by the compositor (see GenieGpu.Pop). 'covered' runs once the picture
+        // is up (closing: hide the window), 'done' when it has finished; both on the UI thread. False: not available.
+        public static bool Pop(Bitmap picture, Rectangle at, bool open, int ms, float solid, Action covered, Action done, Point from = default(Point))
+        {
+            GenieOverlay o = overlay;
+            if (o == null || Fullscreen.Active || !o.CanZoom) return false;
+            return Post(() =>
+            {
+                if (o.Pop(picture, at, open, ms, solid, covered, done, from)) return;
+                var d = DockForm.Instance;
+                if (d != null) d.BeginInvoke(new Action(() => { if (covered != null) covered(); done(); }));
+            });
         }
         public static void Install()
         {
@@ -346,7 +359,7 @@ namespace MacDock
             }
             catch (Exception ex) { Program.Log(ex); return false; }
         }
-        static bool IsSettings(IntPtr hwnd) { return hwnd != IntPtr.Zero && hwnd == SettingsForm.Window; }
+        static bool IsSettings(IntPtr hwnd) { return hwnd != IntPtr.Zero && (hwnd == SettingsForm.Window || hwnd == TaskMgr.WindowHandle || MacWindow.IsOne(hwnd)); } // Settings, Activity Monitor and our small apps
 
         static void OnEvent(IntPtr h, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
         {
@@ -1168,14 +1181,67 @@ namespace MacDock
         // ---- maximize / restore of the Settings window (see Genie.Zoom): phases 10 still picture shown, 11 window changing,
         // then removed in one step
         Action zoomChange;
-        Rectangle zoomFrom;
+        Rectangle zoomFrom, glideTo;
+        long glideStart, fadeStart;
         volatile bool zoomChanged;
 
         public bool CanZoom { get { return !running && UseGpu; } }
 
         void SetShown(IntPtr hwnd, bool shown) { int v = shown ? 0 : 1; DwmSetWindowAttribute(hwnd, 13, ref v, 4); }
 
-        public bool Zoom(IntPtr hwnd, Action change)
+        Action popCovered;
+        int popMs;
+        float popSolid;
+        bool popShrink;
+        volatile bool popHidden;
+
+        public bool Pop(Bitmap picture, Rectangle at, bool open, int ms, float solid, Action covered, Action done, Point from)
+        {
+            if (running || !UseGpu || !screen.Contains(at)) return false;
+            DropStand();
+            Cloak(true);
+            DockForm dock = DockForm.Instance;
+            try
+            {
+                var data = picture.LockBits(new Rectangle(0, 0, picture.Width, picture.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try { gpu.Still(data.Scan0, picture, screen, at, dock != null && dock.IsHandleCreated ? dock.Handle : new IntPtr(-1)); gpu.From = from; if (open) gpu.Pop(true, ms, solid); else gpu.Hold(solid); }
+                finally { picture.UnlockBits(data); }
+            }
+            catch (Exception ex) { Program.Log(ex); try { gpu.Hide(); } catch { } return false; }
+            source = IntPtr.Zero; snap = null; keepSnap = false; minimizing = false; onGpu = false;
+            running = true; phase = 20; popCovered = covered; popMs = ms; popSolid = solid; popShrink = !open; popHidden = covered == null; zoomChange = done; zoomChanged = false;
+            clock.Restart();
+            vsync.Wake();
+            watchdog.Stop();
+            watchdog.Start();
+            return true;
+        }
+
+        void PopStep()
+        {
+            DockForm dock = DockForm.Instance;
+            if (!gpu.Committed && clock.ElapsedMilliseconds < 120) return;
+            if (popCovered != null) { Action c = popCovered; popCovered = null; DwmFlush(); dock.BeginInvoke(new Action(() => { try { c(); } finally { popHidden = true; } })); return; }
+            // closing: the picture stays still until the real window is gone, else both show at once as a double image
+            if (popShrink)
+            {
+                if (!popHidden) return;
+                popShrink = false; DwmFlush(); gpu.Pop(false, popMs, popSolid); clock.Restart();
+                return;
+            }
+            if (clock.ElapsedMilliseconds < popMs + 20) return;
+            if (zoomChange != null)
+            {
+                Action done = zoomChange; zoomChange = null;
+                dock.BeginInvoke(new Action(() => { try { done(); } catch (Exception ex) { Program.Log(ex); } finally { zoomChanged = true; } }));
+                return;
+            }
+            if (!zoomChanged) return;
+            DwmFlush(); // the real window is on screen under the picture
+            Cancel();
+        }
+
+        public bool Zoom(IntPtr hwnd, Action change, Rectangle target)
         {
             Rectangle from;
             if (running || !UseGpu || !Genie.VisibleRect(hwnd, out from)) return false;
@@ -1189,7 +1255,8 @@ namespace MacDock
             try { gpu.Still(s.Bits[0], s, screen, from, dock != null && dock.IsHandleCreated ? dock.Handle : new IntPtr(-1)); }
             catch (Exception ex) { Program.Log(ex); s.Dispose(); return false; }
             source = hwnd; snap = s; keepSnap = false; minimizing = false; onGpu = false;
-            running = true; phase = 10; zoomChange = change; zoomFrom = from; zoomChanged = false;
+            running = true; phase = 10; zoomChange = change; zoomFrom = from; zoomChanged = false; glideTo = target;
+            glideStart = -1; fadeStart = -1;
             clock.Restart();
             vsync.Wake();
             watchdog.Stop();
@@ -1199,11 +1266,14 @@ namespace MacDock
 
         void ZoomStep()
         {
+            if (phase == 20) { PopStep(); return; }
             if (phase == 10)
             {
                 if (!gpu.Committed && clock.ElapsedMilliseconds < 120) return;
                 DwmFlush(); // the picture is on screen: the window under it may go
                 SetShown(source, false);
+                // The picture starts gliding at once, while the window changes underneath it.
+                if (!glideTo.IsEmpty && Motion.Scale > 0) { glideStart = clock.ElapsedMilliseconds; gpu.Glide(zoomFrom, glideTo, (int)(280 * Motion.Scale)); }
                 Action change = zoomChange; zoomChange = null;
                 DockForm dock = DockForm.Instance;
                 phase = 11;
@@ -1212,16 +1282,28 @@ namespace MacDock
             else if (phase == 11)
             {
                 Rectangle to;
+                if (fadeStart >= 0)
+                {
+                    if (clock.ElapsedMilliseconds - fadeStart >= (int)(160 * Motion.Scale)) Cancel();
+                    return;
+                }
                 if (!zoomChanged) return;
                 if (!Genie.VisibleRect(source, out to)) { Cancel(); return; }
                 to = Rectangle.Intersect(to, screen);
+                if (glideStart >= 0 && clock.ElapsedMilliseconds - glideStart < (int)(280 * Motion.Scale)) return; // let the glide finish
                 // No animation of the picture: stretching it to the new shape distorts everything in it, and fading it
                 // over the new layout shows two windows at once. It covers the change, then gives way in one step.
                 SetShown(source, true);
                 var form = Control.FromHandle(source) as SettingsForm;
                 if (form != null) form.BeginInvoke(new Action(form.ZoomDone));
+                var amon = Control.FromHandle(source) as TaskMgr;
+                if (amon != null) amon.BeginInvoke(new Action(amon.ZoomDone));
+                var own = Control.FromHandle(source) as MacWindow;
+                if (own != null) own.BeginInvoke(new Action(own.ZoomDone));
                 DwmFlush(); // the real window is on screen under the picture
                 Program.Log(string.Format("GENIE zoom {0}x{1} to {2}x{3}, window ready after {4} ms", zoomFrom.Width, zoomFrom.Height, to.Width, to.Height, clock.ElapsedMilliseconds));
+                // Activity Monitor: the glided picture is not the window's exact shape, so it dissolves into it, never blinks off.
+                if (glideStart >= 0) { fadeStart = clock.ElapsedMilliseconds; gpu.FadeOut((int)(160 * Motion.Scale)); return; }
                 Cancel();
             }
         }

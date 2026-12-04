@@ -396,14 +396,9 @@ namespace MacDock
                 {
                     try
                     {
-                        using (var src = Image.FromFile(path))
-                        {
-                            float k = Math.Min(1f, 900f / Math.Max(src.Width, src.Height));
-                            var small = new Bitmap(Math.Max(1, (int)(src.Width * k)), Math.Max(1, (int)(src.Height * k)));
-                            using (Graphics g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(src, 0, 0, small.Width, small.Height); }
-                            if (id != request) { small.Dispose(); return; }
-                            image = small; shown = path;
-                        }
+                        Bitmap small = Thumbs.Load(path, 900, 900);
+                        if (id != request) { small.Dispose(); return; }
+                        image = small; shown = path;
                     }
                     catch (Exception e) { Program.Log("Island photo: " + e.Message); }
                 });

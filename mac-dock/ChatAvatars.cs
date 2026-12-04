@@ -320,7 +320,7 @@ namespace MacDock
                         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                         using (var font = new Font(face.FontFamily, 46f, face.Style, GraphicsUnit.Pixel))
                         using (var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
-                            g.DrawString(text, font, Brushes.White, new RectangleF(0, 2, circle.Width, circle.Height), mid);
+                            g.DrawStringAA(text, font, Brushes.White, new RectangleF(0, 2, circle.Width, circle.Height), mid);
                     }
                 }
                 if (appIcon != null)

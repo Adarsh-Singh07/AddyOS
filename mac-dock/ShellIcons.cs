@@ -141,9 +141,12 @@ namespace MacDock
 
         // Returns a size x size icon with transparency, or null if the shell can't produce one.
         // Safe to call from a worker thread that has been set to STA.
+        public static Bitmap Thumbnail(string path, int size) { return LoadFlags(path, size, 8) ?? Load(path, size); } // 8: thumbnail only
+
         public static Bitmap Load(string parsingName, int size)
         {
             if (IsWebShortcut(parsingName)) return Globe(size);
+            if (MacWindow.NameOf(parsingName) != null) return MacWindow.IconOf(parsingName);
             // Icon only, then any size, then thumbnails allowed; a fully transparent result counts as a miss.
             return LoadFlags(parsingName, size, 1 | 4) ?? LoadFlags(parsingName, size, 1) ?? LoadFlags(parsingName, size, 0);
         }
@@ -190,7 +193,7 @@ namespace MacDock
                 }
                 var f = Typography.Text(size * 0.46f * 0.75f, Weight.Semibold);
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                    g.DrawString(ini, f, Brushes.White, new RectangleF(0, 0, size, size), sf);
+                    g.DrawStringAA(ini, f, Brushes.White, new RectangleF(0, 0, size, size), sf);
             }
             return bmp;
         }

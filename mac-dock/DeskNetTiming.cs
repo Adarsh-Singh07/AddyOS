@@ -14,9 +14,13 @@ namespace MacDock
         [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
         [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
         static volatile bool locked;
+        // Asked every second per widget, and listing the adapters costs CPU: read once, then follow Windows' change event.
+        static volatile bool Online;
 
         static NetTiming()
         {
+            NetworkChange.NetworkAvailabilityChanged += (s, e) => Online = e.IsAvailable;
+            Online = NetworkInterface.GetIsNetworkAvailable();
             Microsoft.Win32.SystemEvents.SessionSwitch += (s, e) =>
             {
                 if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock) locked = true;
@@ -38,7 +42,7 @@ namespace MacDock
         // "updated": the last good fetch (local time); "tried": the last attempt; "shown": the widget has just appeared.
         public static bool Due(string id, int minutes, DateTime updated, DateTime tried, int fails, bool shown)
         {
-            if (Away || !NetworkInterface.GetIsNetworkAvailable()) return false;
+            if (Away || !Online) return false;
             DateTime now = DateTime.Now;
             if (fails > 0) return (now - tried).TotalMinutes >= Math.Min(60, 1 << Math.Min(6, fails - 1));
             if (updated == default(DateTime)) return true;

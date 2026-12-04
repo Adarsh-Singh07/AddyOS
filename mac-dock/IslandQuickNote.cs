@@ -63,7 +63,7 @@ namespace MacDock
                     bool more = !noteTyping && i == top + rows - 1 && i + 1 < starts.Count;
                     string shown = Typography.Safe(more ? line.TrimEnd() + "…" : line);
                     Font f = Typography.FontFor(bodyFont, shown);
-                    g.DrawString(shown, f, c.White, new RectangleF(box.Left, y, box.Width + 20, lh), sf);
+                    g.DrawStringAA(shown, f, c.White, new RectangleF(box.Left, y, box.Width + 20, lh), sf);
                     if (noteTyping && noteCaretOn && i == caretLine)
                     {
                         string before = Typography.Safe(line.Substring(0, Math.Min(line.Length, caret - from)));

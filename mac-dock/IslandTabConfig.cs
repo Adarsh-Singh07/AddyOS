@@ -149,7 +149,7 @@ namespace MacDock
             {
                 var tile = new RectangleF(left, top, w, h);
                 DrawTile(g, tile, alpha);
-                g.DrawString(says, bodyFont, gray, tile, mid);
+                g.DrawStringAA(says, bodyFont, gray, tile, mid);
                 top += h + gap;
             }
             foreach (IIslandCard card in l)
@@ -178,7 +178,7 @@ namespace MacDock
             using (var fill = new SolidBrush(A(!PressFx.On && on.Contains(cur) ? IslandTheme.PillActive : IslandTheme.PillFill, alpha)))
             using (var hair = new Pen(A(IslandTheme.Rim, alpha), 1f))
             { g.FillPath(fill, path); if (!GlassRim.Around(g, on, on.Height / 2f, alpha / 255f * GlassRim.Soft)) g.DrawPath(hair, path); }
-            g.DrawString(button, nameFont, white, on, mid);
+            g.DrawStringAA(button, nameFont, white, on, mid);
         }
     }
 

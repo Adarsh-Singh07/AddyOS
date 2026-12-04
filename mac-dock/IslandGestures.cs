@@ -26,6 +26,10 @@ namespace MacDock
         float listAt;                       // travel already given to the clipboard or shelf list
         const double CardTail = 0.25;       // after a card swipe, same-way events this close are still that swipe
         double tailT;                       // last event of a swipe that has already moved a card
+        const double TabResume = 0.3;       // same-way events this close to a tab swipe are that swipe after a pause
+        double tabEndT;                     // last event of the released tab swipe, its direction, and the tab it began on
+        int tabEndSign;
+        double tabOrigin;
         int tailSign, lastDeltaSign;
         Spring gestureX = new Spring(0), nudgeX = new Spring(0); // offsets of the tab body / popup, and of the media card
 
@@ -70,7 +74,7 @@ namespace MacDock
                 // A hiccup or the fading inertia of that swipe must not move a second card.
                 if (!horizontal && now - tailT < CardTail && Math.Sign(delta) == tailSign) { tailT = stackScrollT = now; lastHover = DateTime.Now; return true; }
                 gesture = Gesture.Pending;
-                gx = gy = 0; gestureV = 0; listAt = 0;
+                gx = gy = 0; gestureV = 0; listAt = 0; heldBack = false;
                 gestureFlip = GestureFlipped();
                 since = GestureQuiet;
             }
@@ -84,7 +88,14 @@ namespace MacDock
 
             if (gesture == Gesture.Pending)
             {
-                if (Math.Max(Math.Abs(gx), Math.Abs(gy)) >= 6) LockGesture(Math.Abs(gy) > Math.Abs(gx));
+                float far = Math.Max(Math.Abs(gx), Math.Abs(gy));
+                if (far >= 6 && HeldByOpening()) heldBack = true;
+                else if (far >= 6)
+                {
+                    // travel made while held is dropped, so the page starts from where it is, as at any lock
+                    if (heldBack) { gx *= 6 / far; gy *= 6 / far; heldBack = false; }
+                    LockGesture(Math.Abs(gy) > Math.Abs(gx));
+                }
             }
             if (gesture != Gesture.Pending && horizontal != gestureVertical)
             {
@@ -96,6 +107,30 @@ namespace MacDock
             // A card swipe only moves the cached cards; Wake() would force a full repaint on every touchpad event.
             if (gesture == Gesture.Cards || gesture == Gesture.Tabs || gesture == Gesture.Pending) StartFrames(); else Wake();
             return true;
+        }
+
+        bool heldBack; // this swipe is waiting for the panel to open
+
+        // Pages and cards wait for the panel to finish opening: moving them under a resizing panel repaints all of it
+        // every frame and drops frames. Closing it with a swipe is not held.
+        bool HeldByOpening()
+        {
+            if (mode != Mode.Panel || (Math.Abs(springW.Value - targetW) <= 6 && Math.Abs(springH.Value - targetH) <= 6)) return false;
+            return Math.Abs(gx) >= Math.Abs(gy) || (HomeTab && stackRect.Contains(wheelAt));
+        }
+
+        // A swipe that was over before the panel had opened still moves one tab or card.
+        void StepHeldSwipe()
+        {
+            bool across = Math.Abs(gx) >= Math.Abs(gy);
+            float travel = across ? gx : gy;
+            if (mode != Mode.Panel || Math.Abs(travel) < 20) return;
+            if (across) SelectTab(GestureTab() + (travel < 0 ? 1 : -1));
+            else if (HomeTab && stackRect.Contains(wheelAt))
+            {
+                tailT = gestureT; tailSign = lastDeltaSign;
+                OnRow(RowAt(wheelAt), () => { StackGo(travel < 0 ? 1 : -1); return true; });
+            }
         }
 
         void LockGestureRow(bool vertical)
@@ -117,7 +152,7 @@ namespace MacDock
                 gestureW = curW; gestureH = curH;
                 return;
             }
-            if (mode == Mode.Notif || mode == Mode.Toast) { gesture = Gesture.Notif; notifOut = false; return; }
+            if (IsPopup) { gesture = Gesture.Notif; notifOut = false; return; }
             if (mode != Mode.Panel) { gesture = Gesture.None; return; }
 
             if (HomeTab && IslandStack.On && stackRect.Contains(p))
@@ -141,7 +176,9 @@ namespace MacDock
             foreach (RowRect r in rowRects)
                 if (r.Rect.Contains(at)) { gesture = Gesture.Rows; return; } // the row's own swipe-to-dismiss
             gesture = Gesture.Tabs;
+            bool resumed = gestureT - tabEndT < TabResume && lastDeltaSign == tabEndSign; // still one tab per swipe
             BeginTabDrag(); gestureFrom = (float)tabPos.Value + gx / TabPage; // without jumping by the travel used to lock
+            if (!resumed) tabOrigin = Math.Round(gestureFrom);
         }
 
         // Once per frame, after the pill's springs.
@@ -171,9 +208,9 @@ namespace MacDock
                     pos = Math.Max(home - 1, Math.Min(home + 1, pos));
                     stackDragging = true; StackTrack(pos, n); break; // StepStack keeps the frames coming
                 case Gesture.Tabs:
-                    double tabHome = Math.Round(gestureFrom), page = gestureFrom - gx / TabPage; // one tab per swipe
-                    TabTrack(Math.Max(tabHome - 1, Math.Min(tabHome + 1, page))); break; // StepTabs keeps the frames coming
-                case Gesture.Notif: gestureX.Snap(gx); held = true; break;
+                    double page = gestureFrom - gx / TabPage; // one tab per swipe
+                    TabTrack(Math.Max(tabOrigin - 1, Math.Min(tabOrigin + 1, page))); break; // StepTabs keeps the frames coming
+                case Gesture.Notif: gestureX.Snap(PopOffset(gx)); held = true; break;
                 case Gesture.Pill:
                     float pull = mode == Mode.Panel ? (gy > 0 ? Rubber(gy, 40) : gy) : gy < 0 ? gy : Rubber(gy, 120);
                     springH.Value = Math.Max(IdleH, gestureH + pull); springH.Velocity = 0;
@@ -185,10 +222,10 @@ namespace MacDock
                 case Gesture.Rows: held = true; break;
             }
 
-            bool busy = held;
-            if (gesture != Gesture.Tabs && gesture != Gesture.Notif)
+            bool busy = held || popDragging;
+            if (gesture != Gesture.Tabs && gesture != Gesture.Notif && !popDragging)
             {
-                double to = notifOut ? Math.Sign(gestureX.Value) * targetW : 0;
+                double to = notifOut ? -targetW : 0;
                 if (notifOut && Math.Abs(gestureX.Value) >= targetW * 0.9) DismissPopup();
                 else if (!gestureX.IsSettled(to, 0.3)) { gestureX.Step(to, 24, 1.0, dt); busy = true; }
                 else gestureX.Snap(to);
@@ -211,6 +248,7 @@ namespace MacDock
             bool flick = Math.Abs(gestureV) > 500 && Math.Sign(gestureV) == Math.Sign(travel) && Math.Abs(travel) > 16;
             switch (ended)
             {
+                case Gesture.Pending: StepHeldSwipe(); break;
                 case Gesture.Scrub:
                     scrubbing = gestureScrub = false;
                     MediaTimeline t = MediaFeed.Timeline;
@@ -229,10 +267,11 @@ namespace MacDock
                     if (stackAt == started && Math.Abs(gy) >= 8) StackGo(gy < 0 ? 1 : -1);
                     break;
                 case Gesture.Tabs:
-                    TabRelease(gestureFrom, -gestureV / TabPage);
+                    tabEndT = gestureT; tabEndSign = lastDeltaSign;
+                    TabRelease(tabOrigin, -gestureV / TabPage);
                     break;
                 case Gesture.Notif:
-                    notifOut = Math.Abs(travel) > targetW * 0.3 || flick;
+                    PopRelease(travel, gestureV);
                     break;
                 case Gesture.Pill:
                     bool commit = Math.Abs(travel) > 40 || flick;
@@ -249,12 +288,59 @@ namespace MacDock
             if (ended == Gesture.Cards || ended == Gesture.Tabs) StartFrames(); else Wake();
         }
 
+        // Pop-up cards (notification, power, copy, toast) swipe away to the left, as on iOS; rightwards they only give a little.
+        bool IsPopup { get { return mode == Mode.Notif || mode == Mode.Toast || mode == Mode.Power || mode == Mode.Copy; } }
+
+        static float PopOffset(float x) { return x < 0 ? x : Rubber(x, 60); }
+
+        // Fingers or button lifted: leave if dragged far enough or flicked leftwards (the spring keeps the finger's speed).
+        void PopRelease(float travel, double speed)
+        {
+            notifOut = travel < 0 && (-travel > targetW * 0.3 || (speed < -500 && travel < -16));
+            gestureX.Velocity = notifOut && speed < 0 ? Math.Max(-4000, speed) : 0;
+        }
+
+        bool popDown, popDragging;
+        float popStartX, popLastX;
+        double popLastT, popSpeed;
+
+        void PopMouseDown(MouseEventArgs e)
+        {
+            popDown = IsPopup && !notifOut && gesture == Gesture.None;
+            popDragging = false;
+            popStartX = popLastX = e.X; popLastT = IslandTime.Now; popSpeed = 0;
+        }
+
+        bool PopMouseMove(MouseEventArgs e)
+        {
+            if (popDown && (!IsPopup || e.Button != MouseButtons.Left)) popDown = popDragging = false;
+            if (!popDown) return false;
+            float dx = e.X - popStartX;
+            if (!popDragging && Math.Abs(dx) <= 4) return false; // below that it's still a click
+            popDragging = true;
+            double t = IslandTime.Now, secs = t - popLastT;
+            if (secs > 0.0005) { popSpeed = popSpeed * 0.5 + (e.X - popLastX) / secs * 0.5; popLastT = t; popLastX = e.X; }
+            gestureX.Snap(PopOffset(dx));
+            Wake();
+            return true;
+        }
+
+        bool PopMouseUp(MouseEventArgs e)
+        {
+            bool dragged = popDown && popDragging;
+            popDown = popDragging = false;
+            if (!dragged) return false;
+            PopRelease(e.X - popStartX, IslandTime.Now - popLastT > 0.1 ? 0 : popSpeed); // held still: no fling
+            Wake();
+            return true; // a drag is never also a click
+        }
+
         void DismissPopup()
         {
             notifOut = false;
             gestureX.Snap(0);
             if (mode == Mode.Notif && current != null) Feed.Remove(current);
-            if (mode == Mode.Notif || mode == Mode.Toast) { mode = Mode.Idle; gestureShut = true; }
+            if (IsPopup) { mode = Mode.Idle; gestureShut = true; }
             Wake();
         }
 

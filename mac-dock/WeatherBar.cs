@@ -31,7 +31,7 @@ namespace MacDock
             {
                 string temp = w.Temp + "°";
                 right -= Typography.MeasureTabular(g, temp, regular);
-                Typography.DrawTabular(g, temp, regular, white, right, 0, BarHeight - 1);
+                Typography.DrawTabular(g, temp, regular, white, right, 0, BaseHeight - 1);
                 right -= 4;
             }
             right -= 18;

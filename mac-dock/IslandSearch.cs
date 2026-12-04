@@ -111,7 +111,7 @@ namespace MacDock
                     foreach (var f in files.Where(f => f.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).Take(8 - Math.Min(rows.Count, 4)))
                     {
                         string path = f.Path;
-                        rows.Add(new Row { Name = f.Name, Kind = f.Kind, Open = () => S.CloseThen(() => { try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch (Exception ex) { Program.Log(ex); } }) });
+                        rows.Add(new Row { Name = f.Name, Kind = f.Kind, Open = () => S.CloseThen(() => { try { if (!CaptureOpen.FromDock(path)) Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch (Exception ex) { Program.Log(ex); } }) });
                     }
             }
 

@@ -168,7 +168,7 @@ namespace MacDock
             if (p.Length == 0) return;
             string first = p[0];
             if (p.Length > 1 && (p[1].Equals("am", StringComparison.OrdinalIgnoreCase) || p[1].Equals("pm", StringComparison.OrdinalIgnoreCase))) { first += " " + p[1]; next = 2; }
-            if (!DateTime.TryParse(first, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault, out time)) { MessageBox.Show("Enter a time such as 07:30 or 7:30 pm.", "MacDock"); return; }
+            if (!DateTime.TryParse(first, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault, out time)) { MacBox.Show("Enter a time such as 07:30 or 7:30 pm.", "MacDock"); return; }
             if (p.Length > next)
             {
                 int d = ParseDays(p[next]);
@@ -361,7 +361,7 @@ namespace MacDock
             if (t == null) return;
             string[] p = t.Trim().Split(new[] { ' ' }, 2); DateTime d;
             if (p.Length == 0 || !(DateTime.TryParseExact(p[0], "yyyy-M-d", CultureInfo.InvariantCulture, DateTimeStyles.None, out d) || DateTime.TryParse(p[0], CultureInfo.CurrentCulture, DateTimeStyles.None, out d)))
-            { MessageBox.Show("Start with a date such as 2027-01-15, then a name.", "MacDock"); return; }
+            { MacBox.Show("Start with a date such as 2027-01-15, then a name.", "MacDock"); return; }
             All.Add(new Day { Date = d.Date, Text = p.Length > 1 ? p[1].Trim() : "Event" });
             Save();
         }

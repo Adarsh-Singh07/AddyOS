@@ -1,6 +1,6 @@
 // "Edit Controls", as in macOS Tahoe: the Control Center grid in edit mode on the right (remove badges, drag to
 // rearrange, corner resize, empty slots) and the controls sheet on its left. A dragged control rides in its own small
-// window that only moves, so dragging costs no redraw. No hooks: outside clicks and Esc are polled while editing.
+// window that only moves, so dragging costs no redraw. No hooks: Esc is polled while MacDock is in front.
 
 using System;
 using System.Collections.Generic;
@@ -54,7 +54,7 @@ namespace MacDock
             {
                 if (info.Id == "display" || info.Id == "sound")
                 {
-                    g.DrawString(name, title, tb, new RectangleF(r.Left + 18 * s, r.Top + 8 * s, r.Width - 30 * s, 20 * s), left);
+                    g.DrawStringAA(name, title, tb, new RectangleF(r.Left + 18 * s, r.Top + 8 * s, r.Width - 30 * s, 20 * s), left);
                     var track = new RectangleF(r.Left + 36 * s, r.Top + r.Height - 23 * s, r.Width - 74 * s, 6 * s);
                     Fill(g, track, 3 * s, Color.FromArgb(70, 255, 255, 255));
                     Fill(g, new RectangleF(track.X, track.Y, track.Width * 0.38f, track.Height), 3 * s, fg);
@@ -68,7 +68,7 @@ namespace MacDock
                 {
                     Fill(g, new RectangleF(r.Left + 18 * s, r.Top + 16 * s, 40 * s, 40 * s), 9 * s, Color.FromArgb(52, 255, 255, 255));
                     CcGlyphs.Draw(g, "music.note", r.Left + 38 * s, r.Top + 36 * s, s, fg);
-                    g.DrawString(name, title, tb, new RectangleF(r.Left + 18 * s, r.Top + 64 * s, r.Width - 28 * s, 22 * s), left);
+                    g.DrawStringAA(name, title, tb, new RectangleF(r.Left + 18 * s, r.Top + 64 * s, r.Width - 28 * s, 22 * s), left);
                     float cx = r.Left + r.Width / 2f, by = r.Bottom - 30 * s;
                     CcGlyphs.Draw(g, "backward", cx - 40 * s, by, 0.9f * s, fg);
                     CcGlyphs.Draw(g, "play", cx, by, s, fg);
@@ -96,7 +96,7 @@ namespace MacDock
                 RectangleF tr = card ? new RectangleF(r.Left + 16 * s, r.Bottom - 52 * s, r.Width - 28 * s, 38 * s) : new RectangleF(r.Left + 60 * s, r.Top + 8 * s, r.Width - 70 * s, r.Height - 16 * s);
                 if (tr.Width < 8) return;
                 using (var wrap = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord })
-                    g.DrawString(text, title, tb, tr, wrap);
+                    g.DrawStringAA(text, title, tb, tr, wrap);
             }
         }
 
@@ -213,7 +213,7 @@ namespace MacDock
         bool closing;
         Action afterClose;
         int top;                               // y of the first grid row in the grid window
-        bool wasDown, wasEscape, modal, disposed, running;
+        bool wasEscape, modal, disposed, running;
 
         // pointer state
         Tile pressed, resizing, hot;
@@ -272,7 +272,6 @@ namespace MacDock
 
         public void Show()
         {
-            wasDown = true; // the click that opened the editor is still down
             grid.Show();
             ShowSheet();
             poll.Start();
@@ -494,7 +493,7 @@ namespace MacDock
             pressed = resizing = hot = null;
             if (dragging) { ghost.Hide(); dragging = landing = false; dragTile = null; Arrange(true); Save(); }
             grid.Capture = false;
-            SheetBehindGrid();
+            if (sheet != null && !sheet.IsDisposed && sheet.Visible) sheet.Close();
             running = false;
             Wake();
         }
@@ -542,7 +541,7 @@ namespace MacDock
                 {
                     modal = true;
                     sheet.Hide(); // the name box must not open behind the sheet
-                    try { Panels.CcRename(on.Item.Id); } finally { modal = false; wasDown = true; if (!disposed && sheetWanted) { sheet.Show(); sheetDirty = true; } }
+                    try { Panels.CcRename(on.Item.Id); } finally { modal = false; if (!disposed && sheetWanted) { sheet.Show(); sheetDirty = true; } }
                     if (disposed) return;
                     if (on.Sprite != null) { on.Sprite.Dispose(); on.Sprite = null; }
                     Redraw();
@@ -757,7 +756,7 @@ namespace MacDock
             return !ghostScale.IsSettled(overBar ? 0.55 : 1.07);
         }
 
-        // ---------- outside clicks and Esc ----------
+        // ---------- Esc ----------
 
         void Poll()
         {
@@ -765,14 +764,10 @@ namespace MacDock
             bool escape = (Win32.GetAsyncKeyState(0x1B) & 0x8000) != 0;
             bool pressedEscape = escape && !wasEscape;
             wasEscape = escape;
-            if (pressedEscape && !EscapeSearch()) { CcEditor.Dismiss(null); return; }
+            if (pressedEscape && Form.ActiveForm != null && !EscapeSearch()) { CcEditor.Dismiss(null); return; }
             bool down = (Win32.GetAsyncKeyState(0x01) & 0x8000) != 0;
             // A release outside our windows can go unreported: end the drag from here.
             if (!down && (dragging && !landing || resizing != null)) PointerUp();
-            bool clicked = down && !wasDown;
-            wasDown = down;
-            Point p = Cursor.Position;
-            if (clicked && p.Y >= barBottom && !(SheetShown && sheetRect.Contains(p)) && !OverGrid(p)) { CcEditor.Dismiss(null); return; }
             BlinkCaret();
         }
     }

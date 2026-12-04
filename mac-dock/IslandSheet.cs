@@ -58,11 +58,11 @@ namespace MacDock
         {
             if (!Enabled) return;
             int w = (int)springW.Value, h = (int)springH.Value; // the open stack: where the morph starts and Back returns
-            sheetOwner = this;
+            sheetOwner = this; Surface shot = StackShot(w, h);
             ClosePanel();
             IslandSheet.HandBack = TakeBack;
             IslandSheet.BackToStack = () => ReturnToStack(id, w, h);
-            IslandSheet.Open(id, w, h, (int)CompactW, IdleH, Ds);
+            IslandSheet.Open(id, w, h, (int)CompactW, IdleH, Ds).KeepStack(shot);
             Wake();
         }
 
@@ -89,7 +89,7 @@ namespace MacDock
             { "calendar", () => new CalendarView() }, { "month", () => new CalendarView() }, { "worldclock", () => new IslandForm.WorldClockView() },
             { "media", () => new IslandForm.NowPlayingView() }, { "weather", () => new IslandForm.WeatherView() },
             { "reminders", () => new IslandForm.RemindersView() }, { "note", () => new IslandForm.QuickNoteView() },
-            { "system", () => new IslandForm.SystemView() }, { "storage", () => new IslandForm.StorageView() },
+            { "system", () => new IslandForm.SystemView() }, { "storage", () => new IslandForm.StorageView() }, { "pcmanager", () => new IslandForm.PcManagerView() },
             { "battery", () => new IslandForm.BatteriesView() }, { "tools", () => new IslandForm.ToolsView() },
             { "screenshot", () => new IslandForm.ScreenshotView() },
             { "activities", () => new IslandForm.TimersView() }, { "rings", () => new IslandForm.RingsView() },
@@ -250,6 +250,7 @@ namespace MacDock
         readonly double targetW, targetH;
         Spring sw, sh;
         bool closing, toStack, wasMoving;
+        bool gliding; // the compositor is closing the view: its own spring and redraws stay out of the way
         Spring scroll = new Spring(0);
         double scrollTo, scrollMax;
         readonly List<KeyValuePair<Rectangle, Action>> hits = new List<KeyValuePair<Rectangle, Action>>();
@@ -350,8 +351,11 @@ namespace MacDock
 
         void Step()
         {
+            if (gliding) { timer.Stop(); if (frames != null) frames.Sleep(); return; }
             double now = watch.Elapsed.TotalSeconds, dt = Math.Min(0.05, Math.Max(0.001, now - lastT));
             lastT = now;
+            if (morphStart < 0 && IsHandleCreated && Visible) { morphStart = now; if (!closing && StartRun()) return; }
+            if (motion is MorphRun) { timer.Stop(); if (frames != null) frames.Sleep(); return; }
             if (lostAt >= 0 && !closing && now - lostAt >= 0.35)
             {
                 lostAt = -1;
@@ -360,7 +364,14 @@ namespace MacDock
             if (motion != null && !closing) { timer.Stop(); if (frames != null) frames.Sleep(); return; }
             // Siri hangs from the island over the menu bar, which keeps raising itself: stay above it
             if (view.Free && now - raisedAt >= 0.1) { raisedAt = now; DockForm.KeepOnTop(this); }
-            scroll.Step(scrollTo, 20, 1.0, dt);
+            if (wheeling)
+            {
+                wheeling = kin.Step(dt);
+                scroll.Snap(kin.Value);
+                scrollTo = Math.Max(0, Math.Min(scrollMax, kin.Value));
+                if (!wheeling) scroll.Snap(scrollTo);
+            }
+            else scroll.Step(scrollTo, 20, 1.0, dt);
             double tw = !closing ? targetW : toStack ? backW : idleW, th = !closing ? targetH : toStack ? backH : idleH;
             if (closing && Math.Abs(sw.Value - tw) < 3 && Math.Abs(sh.Value - th) < 3)
             {
@@ -373,9 +384,9 @@ namespace MacDock
                 if (run != null) run();
                 return;
             }
-            sw.Step(tw, 19, closing ? 1.0 : 0.75, dt);
-            sh.Step(th, 19, closing ? 1.0 : 0.75, dt);
-            bool settled = !closing && sw.IsSettled(tw, 0.3) && sh.IsSettled(th, 0.3) && scroll.IsSettled(scrollTo, 0.3) && !view.Animating;
+            sw.Step(tw, view.Free ? 30 : 19, 1.0, dt);
+            sh.Step(th, view.Free ? 30 : 19, 1.0, dt);
+            bool settled = !closing && sw.IsSettled(tw, 0.3) && sh.IsSettled(th, 0.3) && !wheeling && scroll.IsSettled(scrollTo, 0.3) && !view.Animating && !morphing;
             if (settled)
             {
                 sw.Snap(tw); sh.Snap(th); scroll.Snap(scrollTo);
@@ -395,6 +406,7 @@ namespace MacDock
 
         public void Changed()
         {
+            if (!closing) morphStale = true;
             Redraw();
             if (closing || motion != null || (frames != null && frames.Active)) return;
             // Motion is paced by the display from its first frame: the 15 ms timer only fires once the message queue is empty.
@@ -415,6 +427,29 @@ namespace MacDock
             surface.BlendScaled(source, Rectangle.Round(RectangleF.FromLTRB(p[0].X, p[0].Y, p[1].X, p[1].Y)), new Rectangle(0, 0, surface.Width, surface.Height), (byte)Math.Max(0, Math.Min(255, alpha)));
         }
 
+        // The same 1:1, for a prebuilt layer placed at "at" and cut to "clip" (drawing units).
+        public void BlitClipped(Graphics g, Surface source, PointF at, RectangleF clip, int alpha)
+        {
+            var p = new[] { at, clip.Location, new PointF(clip.Right, clip.Bottom) };
+            g.TransformPoints(CoordinateSpace.Device, CoordinateSpace.World, p);
+            g.Flush(FlushIntention.Sync);
+            surface.Blend(source, Point.Round(p[0]), Rectangle.Round(RectangleF.FromLTRB(p[1].X, p[1].Y, p[2].X, p[2].Y)), (byte)Math.Max(0, Math.Min(255, alpha)));
+        }
+
+        // Draws a view once into a throwaway picture, never shown, so the first real open does not pay for the cold start.
+        public static void Prewarm(string cardId, int startW, int startH, float scale)
+        {
+            Func<SheetView> make;
+            if (IsOpen || !views.TryGetValue(cardId, out make)) return;
+            using (var sheet = new IslandSheet(make(), startW, startH, startW, startH, scale))
+            {
+                sheet.view.Opened();
+                using (var picture = IslandCfg.NewSurface(sheet.Width, sheet.Height))
+                    for (int i = 0; i < 3; i++)
+                        using (Graphics g = picture.Begin()) sheet.PaintSheet(g);
+            }
+        }
+
         Action then;
         // Collapses into the pill, then runs an action that needs the screen or the keyboard.
         public void CloseThen(Action action) { if (!closing) { then = action; Dismiss(false); } }
@@ -425,14 +460,17 @@ namespace MacDock
             StopMotion();
             if (fx != null) fx.Reset();
             closing = true; toStack = backToStack;
+            morphStale = true; morphStart = watch.Elapsed.TotalSeconds;
             // back into the widget it came from, with the picture taken before the view lets go of its content
             if (DeskMove(true, () => { handedBack = true; Action run = then; Close(); if (run != null) run(); }))
             {
-                timer.Stop(); if (frames != null) frames.Sleep();
+                gliding = true; timer.Stop(); if (frames != null) frames.Sleep();
                 view.Closed();
                 return;
             }
+            if (!desk && !view.Free) Redraw(); // the closing picture, before the view lets go of its content
             view.Closed();
+            if (StartRun()) return;
             timer.Interval = 15; timer.Start();
         }
 
@@ -452,6 +490,7 @@ namespace MacDock
             if (fx != null) fx.Reset();
             view.Closed();
             view = next; next.Attach(this);
+            opened = true; // a sub-page swaps in place
             ScrollTop();
             next.Opened();
             Changed();
@@ -523,13 +562,16 @@ namespace MacDock
                 foreach (var w in wheels)
                     if (w.Item1.Contains(Pointer)) { w.Item4((float)WheelLevels.Next(w.Item2, w.Item3, e.Delta)); Changed(); return; }
             if (view.Wheel(e.Delta, Pointer)){ Changed(); return; }
-            double to = Math.Max(0, Math.Min(scrollMax, scrollTo - e.Delta / 120.0 * 48 * Ds));
-            if (to == scrollTo && scroll.IsSettled(scrollTo, 0.3)) return; // nothing to scroll, or already at the end
-            scrollTo = to; scrolledAt = now;
+            if (scrollMax <= 0 || e.Delta == 0) return; // nothing to scroll
+            if (kin == null) kin = new KineticScroll(() => scrollMax, () => sh.Value);
+            if (!wheeling) kin.Jump(scroll.Value);
+            kin.Wheel(e.Delta, 0.4 * Ds);
+            wheeling = true; scrolledAt = now;
             Glide();
         }
 
         double scrolledAt = -1;
+        KineticScroll kin; bool wheeling; // the wheel is moving the list (it may be stretched past an end)
 
         // Scrolling is drawn once per display refresh, however fast the wheel messages arrive. Redrawing inside each
         // message kept the timer from firing, so the list froze until the wheel stopped.
@@ -545,8 +587,8 @@ namespace MacDock
         // Scrolling for the view's list: draw offset by Scroll, then report how far it can go.
         public float Scroll { get { return (float)(Math.Round(scroll.Value * us) / us); } } // whole screen pixels
         public void ScrollLimit(float max) { scrollMax = Math.Max(0, max); if (scrollTo > scrollMax) scrollTo = scrollMax; }
-        public void ScrollTop() { scrollTo = 0; scroll.Snap(0); }
-        public void ScrollTo(float y) { scrollTo = Math.Max(0, Math.Min(scrollMax, y)); scroll.Snap(scrollTo); }
+        public void ScrollTop() { wheeling = false; scrollTo = 0; scroll.Snap(0); }
+        public void ScrollTo(float y) { wheeling = false; scrollTo = Math.Max(0, Math.Min(scrollMax, y)); scroll.Snap(scrollTo); }
 
         protected override void Dispose(bool disposing)
         {
@@ -560,6 +602,7 @@ namespace MacDock
                 if (frames != null) frames.Dispose();
                 if (surface != null) surface.Dispose();
                 if (still != null) still.Dispose();
+                if (plate != null) plate.Dispose(); if (morph != null) morph.Dispose(); if (stackShot != null) stackShot.Dispose();
             }
             if (open == this) open = null;
             base.Dispose(disposing);
@@ -569,7 +612,7 @@ namespace MacDock
 
         void Redraw()
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (!IsHandleCreated || IsDisposed || gliding) return;
             if (motion != null) { motion.Retarget(); mover.Wake(); return; } // the frame thread owns the surface
             if (!veiled && BeginMotion()) return;
             if (surface == null) surface = IslandCfg.NewSurface(Width, Height);
@@ -592,14 +635,8 @@ namespace MacDock
         void PaintSheet(Graphics g) { PaintSheet(g, false); }
         void PaintSheet(Graphics g, bool stillOnly)
         {
-            hits.Clear();
-            roundHits.Clear();
-            wheels.Clear();
-            sliders.Clear();
-            g.ScaleTransform(us, us);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Typography.Prepare(g);
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            if (morph == null || morphStale) { hits.Clear(); roundHits.Clear(); wheels.Clear(); sliders.Clear(); } // a reused layer keeps its hits
+            Prepare(g);
             if (view.Free) { view.Draw(g, new RectangleF(0, 4, canvasW, canvasH - 4), 255); return; }
             float w = (float)sw.Value, h = (float)sh.Value;
             var pill = new RectangleF((canvasW - w) / 2f, 4, w, h);
@@ -620,11 +657,24 @@ namespace MacDock
                     g.FillPath(fill, path);
                 }
             }
+            if (!stillOnly && PaintMorph(g, pill)) return;
             double openness = closing && !desk ? 0 : Math.Max(0, Math.Min(1, (h - 120 * Ds) / (targetH - 120 * Ds)));
             if (openness <= 0.05) return;
             g.SetClip(RectangleF.Inflate(pill, -1, -1));
-            int a = (int)(255 * openness * openness);
             var full = new RectangleF((float)Math.Round((canvasW - targetW) / 2), 4, (float)targetW, (float)targetH);
+            PaintContent(g, full, pill, radius, (int)(255 * openness * openness), stillOnly);
+        }
+
+        void Prepare(Graphics g)
+        {
+            g.ScaleTransform(us, us);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Typography.Prepare(g);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        }
+
+        void PaintContent(Graphics g, RectangleF full, RectangleF pill, float radius, int a, bool stillOnly)
+        {
             var body = new RectangleF(full.Left, full.Top + 52 * Ds, full.Width, full.Height - 52 * Ds);
             if (!desk) using (var shape = Layered.RoundedRect(pill, radius)) view.Backdrop(g, shape, pill, a);
             Header(g, full, a);
@@ -679,7 +729,7 @@ namespace MacDock
             r.Y += Ds; // optical centre, the same for every alignment so labels, values and buttons share a baseline
             using (var b = new SolidBrush(color))
             using (var sf = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(t, Typography.FontFor(font, t), b, r, sf);
+                g.DrawStringAA(t, Typography.FontFor(font, t), b, r, sf);
         }
 
         public void Dot(Graphics g, Color c, float x, float y, float d) { using (var b = new SolidBrush(c)) g.FillEllipse(b, x - d / 2, y - d / 2, d, d); }

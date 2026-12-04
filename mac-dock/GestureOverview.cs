@@ -281,7 +281,7 @@ namespace MacDock
                     if (i == hover) g.DrawRectangle(rim, Rectangle.Inflate(Rectangle.Round(it.To), 4, 4));
                     string title = Typography.Safe(it.Title ?? "");
                     float w = Math.Max(160, it.To.Width);
-                    g.DrawString(title, Typography.FontFor(font, title), white, new RectangleF(it.To.X + (it.To.Width - w) / 2, it.To.Bottom + 10, w, 28), centred);
+                    g.DrawStringAA(title, Typography.FontFor(font, title), white, new RectangleF(it.To.X + (it.To.Width - w) / 2, it.To.Bottom + 10, w, 28), centred);
                 }
         }
 

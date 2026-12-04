@@ -26,7 +26,7 @@ namespace MacDock
         static int tallCanvas;   // five or six widget rows need the screen's full height (set by Reposition)
         static int CanvasH { get { return Math.Max((int)(720 * Ds) + 30, tallCanvas); } }
         // Idle: a round dot exactly as tall as the status bar.
-        static readonly int IdleW = TopBar.BarHeight - 10, IdleH = TopBar.BarHeight - 10;
+        static readonly int IdleW = TopBar.BaseHeight - 10, IdleH = TopBar.BaseHeight - 10;
         // Layout is in design units (see IslandDpi.cs); the monitor's DPI is part of IslandCfg.Scale.
         const float Ds = IslandCfg.DesignDs;
         static int HeaderH { get { return (int)Math.Max(52 * Ds, 43 + 18 * Ds) + IslandTheme.CardInset - 1; } } // clock or battery label, then one gap
@@ -75,7 +75,7 @@ namespace MacDock
         NotificationInfo current;
         string powerText;
         Color powerColor;
-        bool powerInitialized, lastOnAc, lowShown;
+        bool powerInitialized, lastOnAc, lowShown, veryLowShown;
         string copyText;
         bool clipTab, focusTab;
 
@@ -149,6 +149,7 @@ namespace MacDock
             Bounds = new Rectangle(screen.Left + (screen.Width - WinW) / 2, screen.Top, WinW, WinH);
 
             Feed.Arrived += OnNotification;
+            DriveNotices.Start();
             Feed.Changed += () => { frame = 0; };
 
             timer.Interval = 50;
@@ -235,6 +236,12 @@ namespace MacDock
         void OnNotification(NotificationInfo n)
         {
             IslandRules.Saw(n.App);
+            if (ToastMirror.On) // top-right banner, alone or beside the Island pop
+            {
+                if (IslandRules.Listed(n) && IslandRules.Allows("notif"))
+                    UpdateToast.Mirror(n, IconFor(n), () => { if (ActivateOwner(n)) Feed.Remove(n); });
+                if (ToastMirror.Style != "both") return;
+            }
             if (!Enabled || !NotifsOn || mode == Mode.Panel || !IslandRules.Listed(n) || !IslandRules.Allows("notif")) return;
             current = n;
             mode = Mode.Notif;
@@ -304,6 +311,13 @@ namespace MacDock
                 if (IslandCfg.LowBatteryOn) ShowPower("Battery Low  " + SystemInfo.BatteryPercent + "%", Color.FromArgb(255, 69, 58), 4);
             }
             else if (SystemInfo.OnAc || SystemInfo.BatteryPercent > 25) lowShown = false;
+
+            if (!SystemInfo.OnAc && SystemInfo.BatteryPercent <= 10 && !veryLowShown)
+            {
+                veryLowShown = true;
+                if (PlusCfg.On("battery-10")) ShowPower("Battery Very Low  " + SystemInfo.BatteryPercent + "%", Color.FromArgb(255, 69, 58), 6);
+            }
+            else if (SystemInfo.OnAc || SystemInfo.BatteryPercent > 15) veryLowShown = false;
         }
 
         // ---------- state + spring ----------
@@ -455,7 +469,7 @@ namespace MacDock
                 case Mode.Power:
                 case Mode.Copy:
                 case Mode.Toast:
-                    if (!HoldDisplayPop(hover) && now > until && !hover) mode = Mode.Idle;
+                    if (!HoldDisplayPop(hover) && !BtPairHold() && now > until && !hover && !popDragging && gesture != Gesture.Notif) mode = Mode.Idle;
                     break;
                 case Mode.Timer:
                     TimerViewMode(hover, now);
@@ -487,7 +501,7 @@ namespace MacDock
             switch (mode)
             {
                 case Mode.Idle: targetW = CompactW; targetH = IdleH; break;
-                case Mode.Notif: targetW = 440; targetH = 80; break;
+                case Mode.Notif: targetW = 440; targetH = NotifHeight(current); break;
                 case Mode.Power: targetW = 280; targetH = 48; break;
                 case Mode.Copy: targetW = 340; targetH = 48; break;
                 case Mode.Toast: targetW = ToastWidth; targetH = ToastHeight; break;
@@ -574,7 +588,7 @@ namespace MacDock
             if (!settled || dragging || loopDrawn) // motion, a slider drag or a looping effect keeps vsync frames running
             {
                 if (!animating) StartFrames(); // hover/notification started motion from the slow timer: hand over to vsync
-                if (vd != null) vd.Limit = settled && !dragging ? 72 : 0; // looping effects alone don't need every refresh
+                if (vd != null) vd.Limit = 0; // every refresh of its monitor, looping effects too (owner's choice)
                 return;
             }
             animating = false; if (vd != null) vd.Sleep();
@@ -605,7 +619,7 @@ namespace MacDock
                         swipeX.Snap(0);
                         if (swipeDir > 0 && IslandRules.SnoozeOn && demoRows == null) IslandRules.Snooze(n.App, 60); else NotifRemove(n);
                         shiftFrom = index; // rows that were below it start one row lower and glide up
-                        rowShift.Value = RowH;
+                        rowShift.Value = RowHeight(n);
                         rowShift.Velocity = 0;
                         busy = true;
                     }
@@ -624,7 +638,7 @@ namespace MacDock
         {
             if (editing) return gallery ? GalleryHeight : EditHeight;
             if (tabMoving) return (int)Math.Round(tabHeldH); // the panel keeps its height while the pages move
-            return HeaderH + InsertHeight() + ToggleH + TabH + BodyH + IslandTheme.CardInset - 2 - StackSaved; // one size for every card
+            return HeaderH + InsertHeight() + ToggleH + TabH + BodyH + IslandTheme.CardInset - 2 - StackSaved + RowsExtra(); // one size for every card, plus wrapped messages
         }
 
         // ---------- drawing ----------
@@ -642,7 +656,12 @@ namespace MacDock
             bool wasLanded = landed;
             landed = springW.Value == targetW && springH.Value == targetH;
             if (landed && !wasLanded) prevDirty = Rectangle.Empty; // landing repaints the whole window: nothing stale survives a state change
-            if (cached) CacheContent(us); // fills the hit rects too, only when the content changed
+            if (cached)
+            {
+                double drawing = IslandTime.Now;
+                CacheContent(us); // fills the hit rects too, only when the content changed
+                if (IslandTime.Now - drawing > vsyncDt) clock.Reset(); // drawing it is not motion time: the pill must not leap next frame
+            }
             else { DropContentCache(); ClearHits(); }
             int blend = 0;
             float grow = 1; // how far the pill has opened towards its target, 0-1 (drives the content's fade and scale)
@@ -653,6 +672,7 @@ namespace MacDock
             prevDirty = now;
             Rectangle pixels = Rectangle.Ceiling(new RectangleF(dirty.X * us, dirty.Y * us, dirty.Width * us, dirty.Height * us));
             KeepGhost(us); // before the clear: the surface still holds the last frame
+            bool shrinking = false; // closing a panel: its inner block is filled black after GDI+ ("closing" is the form's disposed flag)
             using (Graphics g = surface.BeginRegion(pixels))
             {
                 g.ScaleTransform(us, us);
@@ -662,6 +682,11 @@ namespace MacDock
 
                 var pill = new RectangleF((CanvasW - (float)curW) / 2f, TopY + IdleYOff(), (float)curW, (float)curH);
                 if (mode == Mode.Idle && curW < IdleW + 1.5 && curH < IdleH + 1.5) pill = new RectangleF((CanvasW - IdleW) / 2, TopY + IdleYOff(), IdleW, IdleH); // exact pixel-aligned circle
+                if (landed) // at rest: snap the edges to whole device pixels so the pill is razor sharp at any DPI
+                {
+                    float l = (float)Math.Round(pill.Left * us), t = (float)Math.Round(pill.Top * us), r = (float)Math.Round(pill.Right * us), b = (float)Math.Round(pill.Bottom * us);
+                    pill = RectangleF.FromLTRB(l / us, t / us, r / us, b / us);
+                }
                 float radius = Math.Min(pill.Height / 2f, corner); // a true capsule while short; continuous through every morph
 
                 if (cached && !IdleGhost)
@@ -669,6 +694,16 @@ namespace MacDock
                     // Well inside the corners and rim: painted after GDI+ in one pass with the content (BlendContent).
                     float corner = radius * 1.3f + 2;
                     solid = Rectangle.FromLTRB((int)Math.Ceiling((pill.Left + 3) * us), (int)Math.Ceiling((pill.Top + corner) * us),
+                        (int)Math.Floor((pill.Right - 3) * us), (int)Math.Floor((pill.Bottom - corner) * us));
+                    solid.Intersect(pixels);
+                    if (solid.Width <= 4 || solid.Height <= 4) solid = Rectangle.Empty;
+                }
+                // Closing: the same for the block under the compact content, so a shrinking panel keeps up with the display.
+                shrinking = !cached && !IdleGhost && mode == Mode.Idle && !timerShape && curH > IdleH + 60;
+                if (shrinking)
+                {
+                    float corner = radius * 1.3f + 2;
+                    solid = Rectangle.FromLTRB((int)Math.Ceiling((pill.Left + 3) * us), (int)Math.Ceiling((pill.Top + Math.Max(corner, (float)IdleH + 4)) * us),
                         (int)Math.Floor((pill.Right - 3) * us), (int)Math.Floor((pill.Bottom - corner) * us));
                     solid.Intersect(pixels);
                     if (solid.Width <= 4 || solid.Height <= 4) solid = Rectangle.Empty;
@@ -740,6 +775,7 @@ namespace MacDock
                     }
                 }
             }
+            if (shrinking && !solid.IsEmpty) surface.OverBlack(null, Point.Empty, solid, 0); // before the ghost fades over it
             if (!cached && !IdleGhost) DrawGhost(new RectangleF((CanvasW - (float)curW) / 2f, TopY + IdleYOff(), (float)curW, (float)curH), Math.Min((float)curH / 2f, corner), us);
             if (cached) BlendContent(reveal, solid, (int)Math.Round(IdleYOff() * us), (byte)blend, grow); // after GDI+ has let go of the surface
             // The closed pill stays solid black; as it opens it turns into dark glass over the live blur.
@@ -761,6 +797,8 @@ namespace MacDock
         {
             if (alpha < 6) return;
             if (mode != Mode.Panel) pill.X += (float)gestureX.Value; // a popup being swiped away
+            if (IsPopup && gestureX.Value < 0) alpha = (int)(alpha * Math.Max(0, 1 + gestureX.Value / Math.Max(1, targetW))); // fading as it leaves
+            if (alpha < 6) return;
             if (fmtLeft == null)
             {
                 fmtLeft = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
@@ -819,14 +857,14 @@ namespace MacDock
         // Date and time on the left, battery ring on the right.
         void DrawHeader(Graphics g, RectangleF pill, Brush white, Brush gray, StringFormat left, int alpha)
         {
-            g.DrawString(DateTime.Now.ToString("h:mm"), bigFont, white, new RectangleF(pill.Left + 22, pill.Top + 6 * Ds, 90 * Ds, 30 * Ds), left);
-            g.DrawString(DateTime.Now.ToString("ddd, d MMM"), nameFont, gray, new RectangleF(pill.Left + 24, pill.Top + 6 * Ds + 30 * Ds, 170 * Ds, 16 * Ds), left);
+            g.DrawStringAA(DateTime.Now.ToString("h:mm"), bigFont, white, new RectangleF(pill.Left + 22, pill.Top + 6 * Ds, 90 * Ds, 30 * Ds), left);
+            g.DrawStringAA(DateTime.Now.ToString("ddd, d MMM"), nameFont, gray, new RectangleF(pill.Left + 24, pill.Top + 6 * Ds + 30 * Ds, 170 * Ds, 16 * Ds), left);
 
             if (SystemInfo.HasBattery)
                 DrawHeaderBattery(g, pill.Right - 18, pill.Top, SystemInfo.BatteryPercent, SystemInfo.OnAc || SystemInfo.Charging, SystemInfo.Saver, alpha);
             else
                 using (var sf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
-                    g.DrawString("AC", nameFont, gray, new RectangleF(pill.Right - 70, pill.Top, 48, HeaderH), sf);
+                    g.DrawStringAA("AC", nameFont, gray, new RectangleF(pill.Right - 70, pill.Top, 48, HeaderH), sf);
         }
 
         void DrawMediaPeek(Graphics g, RectangleF pill, float y, Brush white, Brush gray, StringFormat left, int alpha)
@@ -850,12 +888,14 @@ namespace MacDock
                 {
                     using (var fb = new SolidBrush(A(Color.FromArgb(46, 255, 255, 255), alpha))) g.FillPath(fb, path);
                     var cen = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    g.DrawString("\u266B", bodyFont, white, new RectangleF(ar.X, ar.Y, ar.Width, ar.Height + 1), cen);
+                    g.DrawStringAA("\u266B", bodyFont, white, new RectangleF(ar.X, ar.Y, ar.Width, ar.Height + 1), cen);
                 }
             }
             float tx = ax + art + 10 * Ds, bw = 3 * 30 * Ds - 6, tw = pill.Right - tx - bw - 18;
-            g.DrawString(m.Title ?? "", bodyFont, white, new RectangleF(tx, pill.Top + y + h / 2f - 17 * Ds, tw, 17 * Ds), left);
-            g.DrawString(m.Artist ?? "", nameFont, gray, new RectangleF(tx, pill.Top + y + h / 2f, tw, 16 * Ds), left);
+            g.DrawStringAA(m.Title ?? "", bodyFont, white, new RectangleF(tx, pill.Top + y + h / 2f - 17 * Ds, tw, 17 * Ds), left);
+            g.DrawStringAA(m.Artist ?? "", nameFont, gray, new RectangleF(tx, pill.Top + y + h / 2f, tw, 16 * Ds), left);
+
+            hits.Add(new Hit { Rect = Rectangle.Round(new RectangleF(ax, ay, tx + tw - ax, art)), Click = () => ExpandCard("media"), Expands = "media" }); // the full view's cover opens the app
 
             float bx = pill.Right - 14 - bw, by = pill.Top + y + h / 2f;
             DrawMediaButton(g, bx, by, 0, alpha, MediaFeed.Previous);
@@ -931,7 +971,7 @@ namespace MacDock
             if (string.IsNullOrEmpty(text)) return;
             bool any = false;
             for (int i = 0; i < text.Length; i++) if (IsEmojiAt(text, i)) { any = true; break; }
-            if (!any) { g.DrawString(text, font, brush, r, fmt); return; }
+            if (!any) { g.DrawStringAA(text, font, brush, r, fmt); return; }
             Font ef;
             if (!emojiFonts.TryGetValue(font.Size, out ef)) { ef = Typography.SystemFont("Segoe UI Emoji", font.Size, FontStyle.Regular, font.Unit); emojiFonts[font.Size] = ef; }
             float x = r.Left;
@@ -944,7 +984,7 @@ namespace MacDock
                 string run = text.Substring(pos, end - pos);
                 Font f = em ? ef : font;
                 float w = g.MeasureString(run, f, PointF.Empty, StringFormat.GenericTypographic).Width + (em ? 2 : 0);
-                g.DrawString(run, f, brush, new RectangleF(x, r.Top, r.Right - x, r.Height), fmt);
+                g.DrawStringAA(run, f, brush, new RectangleF(x, r.Top, r.Right - x, r.Height), fmt);
                 x += w;
                 pos = end;
             }
@@ -968,7 +1008,7 @@ namespace MacDock
                     g.FillEllipse(badge, cx, cy, d, d);
                 string initial = string.IsNullOrEmpty(n.App) ? "!" : n.App.Substring(0, 1).ToUpperInvariant();
                 var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(initial, boldFont, white, new RectangleF(cx, cy, d, d + 1), center);
+                g.DrawStringAA(initial, boldFont, white, new RectangleF(cx, cy, d, d + 1), center);
             }
 
             float tx = cx + d + 12, tw = pill.Right - tx - 16;
@@ -1016,7 +1056,7 @@ namespace MacDock
                 DrawTile(g, new RectangleF(pill.Left + IslandTheme.CardInset - (float)gestureX.Value, pill.Top + y, pill.Width - 2 * IslandTheme.CardInset, Math.Max(28, BodyH - 2 - HubHomeHeight())), alpha);
                 y += Math.Max(0, (BodyH - HubHomeHeight() - 28) / 2);
                 var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(NotifsOn ? "No notifications" : "Notifications are off", bodyFont, gray, new RectangleF(pill.Left, pill.Top + y, pill.Width, 28), center);
+                g.DrawStringAA(NotifsOn ? "No notifications" : "Notifications are off", bodyFont, gray, new RectangleF(pill.Left, pill.Top + y, pill.Width, 28), center);
                 return;
             }
 
@@ -1025,42 +1065,53 @@ namespace MacDock
             {
                 NotificationInfo n = list[i];
                 float shift = i >= shiftFrom ? (float)rowShift.Value : 0;
-                float ry = y + i * RowH + shift;
-                rowRects.Add(new RowRect { Rect = new Rectangle((int)pill.Left, (int)(pill.Top + ry), (int)pill.Width, RowH), N = n, Index = i });
+                float ry = y + shift;
+                int rh = RowHeight(n);
+                y += rh;
+                rowRects.Add(new RowRect { Rect = new Rectangle((int)pill.Left, (int)(pill.Top + ry), (int)pill.Width, rh), N = n, Index = i });
 
                 // Each row is one unit (background, icon, text, time); a swiped one slides and uncovers "Clear".
                 float ox = n == swipeN ? (float)swipeX.Value : 0;
-                var tile = new RectangleF(pill.Left + IslandTheme.CardInset - (float)gestureX.Value, pill.Top + ry, pill.Width - 2 * IslandTheme.CardInset, RowH - IslandTheme.CardInset);
+                var tile = new RectangleF(pill.Left + IslandTheme.CardInset - (float)gestureX.Value, pill.Top + ry, pill.Width - 2 * IslandTheme.CardInset, rh - IslandTheme.CardInset);
                 if (ox != 0) DrawClearAction(g, tile, ox, alpha);
                 tile.X += ox;
-                DrawRowTile(g, tile, alpha);
+                // A row on its way out fades as it slides.
+                int ra = n == swipeN && swipeOut ? (int)(alpha * Math.Max(0, 1 - Math.Abs(ox) / Math.Max(1f, swipeRowW))) : alpha;
+                DrawRowTile(g, tile, ra);
                 RectangleF moved = pill;
                 moved.X += ox;
-                DrawPlainRow(g, moved, n, white, gray, left, right, ry);
-                DrawGroupBadge(g, moved.Left + IslandTheme.CardInset + 10 + 30 * Ds, pill.Top + ry + (RowH - IslandTheme.CardInset - 30 * Ds) / 2f, GroupCount(n), alpha);
+                using (var rw = new SolidBrush(A(Color.White, ra)))
+                using (var rg = new SolidBrush(A(Color.FromArgb(150, 255, 255, 255), ra)))
+                    DrawPlainRow(g, moved, n, ra == alpha ? white : rw, ra == alpha ? gray : rg, left, right, ry);
+                DrawGroupBadge(g, moved.Left + IslandTheme.CardInset + 10 + 30 * Ds, pill.Top + ry + (rh - IslandTheme.CardInset - 30 * Ds) / 2f, GroupCount(n), ra);
             }
-            y += rows * RowH + (shiftFrom <= rows ? (float)rowShift.Value : 0);
+            y += shiftFrom <= rows ? (float)rowShift.Value : 0;
 
             // Quiet text button
             var clear = new Rectangle((int)(pill.Left + pill.Width / 2 - 45 * Ds), (int)(pill.Top + y), (int)(90 * Ds), (int)(24 * Ds));
             bool less = openGroup != null;
             hits.Add(new Hit { Rect = clear, Click = less ? (Action)(() => openGroup = null) : Feed.ClearAll });
             var mid = new StringFormat(left) { Alignment = StringAlignment.Center };
-            g.DrawString(less ? "Show less" : "Clear", nameFont, gray, new RectangleF(clear.Left, clear.Top, clear.Width, clear.Height), mid);
+            g.DrawStringAA(less ? "Show less" : "Clear", nameFont, gray, new RectangleF(clear.Left, clear.Top, clear.Width, clear.Height), mid);
         }
 
         // One plain line: title on the left, time on the right.
         void DrawPlainRow(Graphics g, RectangleF pill, NotificationInfo n, Brush white, Brush gray, StringFormat left, StringFormat right, float ry)
         {
             // App icon, then the title with "App: preview" under it, and the time on the right.
-            float top = pill.Top + ry, h = RowH - IslandTheme.CardInset, d = 30 * Ds, ix = pill.Left + IslandTheme.CardInset + 10, iy = top + (h - d) / 2f;
+            float top = pill.Top + ry, h = RowHeight(n) - IslandTheme.CardInset, d = 30 * Ds, ix = pill.Left + IslandTheme.CardInset + 10, iy = top + (h - d) / 2f;
             Bitmap icon = IconFor(n);
-            if (icon != null) g.DrawImage(icon, new RectangleF(ix, iy, d, d));
+            if (icon != null)
+                using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = ((SolidBrush)white).Color.A / 255f });
+                    g.DrawImage(icon, Rectangle.Round(new RectangleF(ix, iy, d, d)), 0, 0, icon.Width, icon.Height, GraphicsUnit.Pixel, ia);
+                }
             else
             {
                 using (var badge = new SolidBrush(AppColor(n.App))) g.FillEllipse(badge, ix, iy, d, d);
                 var c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(string.IsNullOrEmpty(n.App) ? "!" : n.App.Substring(0, 1).ToUpperInvariant(), boldFont, white, new RectangleF(ix, iy, d, d + 1), c);
+                g.DrawStringAA(string.IsNullOrEmpty(n.App) ? "!" : n.App.Substring(0, 1).ToUpperInvariant(), boldFont, white, new RectangleF(ix, iy, d, d + 1), c);
             }
             // A picture sits at the far right, and the time moves in to make room for it.
             Bitmap shot = NotifPhotos.Get(n.Image, PhotoReady);
@@ -1070,13 +1121,25 @@ namespace MacDock
             bool photo = NotifPhotos.IsPhotoOnly(n);
             string sub = photo ? "Photo" : OneLine(string.IsNullOrEmpty(n.Body) ? n.App : n.App + ": " + n.Body);
             // Line boxes come from the fonts themselves, so neither line is ever clipped at any DPI.
-            float th = (float)Math.Ceiling(bodyFont.GetHeight(g)) + 2, sh = (float)Math.Ceiling(nameFont.GetHeight(g)) + 2, ly = top + (h - th - sh) / 2f;
+            float th = (float)Math.Ceiling(bodyFont.GetHeight(g)) + 2, sh = (float)Math.Ceiling(nameFont.GetHeight(g)) + 2, ly = top + (RowH - IslandTheme.CardInset - th - sh) / 2f;
+            RowText wrapped = RowWrap(n);
             DrawRich(g, OneLine(n.Title), bodyFont, white, new RectangleF(tx, ly, tw, th), left);
             float mark = photo ? 18 * Ds : 0;
             if (photo) IslandSharp.Stack(g, "photo", tx + 7 * Ds, ly + th + sh / 2f, 0.6f * Ds, ((SolidBrush)gray).Color);
-            DrawRich(g, sub, nameFont, gray, new RectangleF(tx + mark, ly + th, tw - mark, sh), left);
-            g.DrawString(n.Time.ToString("h:mm tt"), nameFont, gray, new RectangleF(end - 70 * Ds, top, 70 * Ds, h), right);
+            if (wrapped.Lines < 2) DrawRich(g, sub, nameFont, gray, new RectangleF(tx + mark, ly + th, tw - mark, sh), left);
+            else
+                using (var wrap = new StringFormat(StringFormat.GenericTypographic))
+                {
+                    wrap.Trimming = StringTrimming.EllipsisWord;
+                    wrap.FormatFlags = StringFormatFlags.LineLimit;
+                    g.DrawStringAA(wrapped.Sub, wrapped.Font, gray, new RectangleF(tx, ly + th, end - tx, wrapped.Lines * wrapped.Line + 2), wrap);
+                }
+            g.DrawStringAA(n.Time.ToString("h:mm tt"), nameFont, gray, new RectangleF(end - 70 * Ds, wrapped.Lines < 2 ? top : ly, 70 * Ds, wrapped.Lines < 2 ? h : th), right); // beside the title once the message wraps
         }
+        float swipeRaw; // wheel travel before the rubber band
+        // Rightwards means snooze; with snooze off there is nothing that way, so the row only gives a little.
+        static float RowOffset(float x) { return x > 0 && !IslandRules.SnoozeOn ? Rubber(x, 60) : x; }
+
         // The red action behind a swiped row: it fills what the row has uncovered.
         void DrawClearAction(Graphics g, RectangleF tile, float ox, int alpha)
         {
@@ -1090,7 +1153,7 @@ namespace MacDock
             if (w < (snooze ? 62 : 46) * Ds) return;
             using (var wb = new SolidBrush(A(Color.White, (int)(alpha * Math.Min(1, (w - 46 * Ds) / (20 * Ds))))))
             using (var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(snooze ? "Snooze" : "Clear", boldFont, wb, r, mid);
+                g.DrawStringAA(snooze ? "Snooze" : "Clear", boldFont, wb, r, mid);
         }
 
         // A message with line breaks would otherwise draw as several lines inside a one-line box.
@@ -1103,7 +1166,7 @@ namespace MacDock
             swipeDown = swipeDragging = swipeWheel = false;
             float dx = (float)swipeX.Value;
             bool flick = Math.Abs(swipeFlick) > 900 && Math.Sign(swipeFlick) == Math.Sign(dx) && Math.Abs(dx) > 12;
-            swipeOut = Math.Abs(dx) > swipeRowW * 0.35f || flick;
+            swipeOut = (dx < 0 || IslandRules.SnoozeOn) && (Math.Abs(dx) > swipeRowW * 0.35f || flick);
             swipeDir = dx < 0 ? -1 : 1;
             // Leaving: the spring takes over the finger's speed. Returning: it starts from rest, so there is no bounce.
             swipeX.Velocity = swipeOut && swipeFlick * swipeDir > 0 ? Math.Max(-4000, Math.Min(4000, swipeFlick)) : 0;
@@ -1127,6 +1190,7 @@ namespace MacDock
                     swipeDown = swipeDragging = swipeWheel = true;
                     swipeOut = false;
                     swipeFlick = 0;
+                    swipeRaw = 0;
                     swipeX.Snap(0);
                     lastWheelT = t;
                     break;
@@ -1139,7 +1203,8 @@ namespace MacDock
             double secs = Math.Max(0.004, (t - lastWheelT) / (double)System.Diagnostics.Stopwatch.Frequency);
             swipeFlick = swipeFlick * 0.5 + px / secs * 0.5;
             lastWheelT = t;
-            swipeX.Value += px;
+            swipeRaw += px;
+            swipeX.Value = RowOffset(swipeRaw);
             swipeX.Velocity = 0;
             Wake();
         }
@@ -1208,6 +1273,8 @@ namespace MacDock
             base.OnMouseDown(e);
             if (e.Button == MouseButtons.Left && DisplayPopMouseDown(e)) return;
             if (e.Button == MouseButtons.Left && TimerViewMouseDown(e)) return;
+            if (e.Button == MouseButtons.Left) PopMouseDown(e);
+            if (e.Button == MouseButtons.Left && mode == Mode.Panel && swipeN == null && QuickPressDown(e.Location)) return;
             if (e.Button == MouseButtons.Left && mode != Mode.Panel) Fx.Down(e.Location);
             if (e.Button != MouseButtons.Left || mode != Mode.Panel || swipeN != null) return;
             if (editing) { EditMouseDown(e); return; }
@@ -1246,6 +1313,7 @@ namespace MacDock
             ToolsPointer(e.Location, false);
             TabHover(e.Location);
             if (DisplayPopMouseMove(e)) return;
+            if (PopMouseMove(e)) return;
             if (PinOutMouseMove(e) || ControlsMouseMove(e) || ScrubMouseMove(e) || StripMouseMove(e)) return;
             if (ToggleMouseMove(e) || ClipMouseMove(e) || ShelfMouseMove(e) || StackMouseMove(e)) return;
             if (!swipeDown || swipeWheel) return;
@@ -1256,7 +1324,7 @@ namespace MacDock
             long t = System.Diagnostics.Stopwatch.GetTimestamp();
             double secs = (t - swipeLastT) / (double)System.Diagnostics.Stopwatch.Frequency;
             if (secs > 0.0005) { swipeFlick = swipeFlick * 0.5 + (e.X - swipeLastX) / secs * 0.5; swipeLastT = t; swipeLastX = e.X; }
-            swipeX.Value = dx;
+            swipeX.Value = RowOffset(dx);
             swipeX.Velocity = 0;
             Wake();
         }
@@ -1269,6 +1337,7 @@ namespace MacDock
             if (fx != null) fx.Up();
             shelfPressed = false;
             if (DisplayPopMouseUp()) return; // a slider drag is never also a click
+            if (PopMouseUp(e)) return;
             if (TimerViewMouseUp(e)) return;
             if (editing || editPressDone) { editPressDone = false; EditDrop(); return; } // the long press and edit taps are not clicks
             if (PinOutMouseUp() || ControlsMouseUp() || ScrubMouseUp(e)) return;
@@ -1320,6 +1389,7 @@ namespace MacDock
                     mode = Mode.Idle;
                     break;
                 case Mode.Toast:
+                    if (toastKind == ToastBtPair && btAsk != null) break; // the pairing card waits for an answer
                     { Action tc = toastClick; toastClick = null; if (tc != null) tc(); }
                     mode = Mode.Idle;
                     break;

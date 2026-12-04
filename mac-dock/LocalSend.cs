@@ -707,7 +707,7 @@ namespace MacDock
                         }
                         if (n == null) throw last ?? new Exception("no free port");
                         n.Confirm = (who, count, summary) =>
-                            AutoAccept ? true : MessageBox.Show(who + " wants to send you " + count + (count == 1 ? " file" : " files") + ":\r\n\r\n" + summary + "\r\n\r\nAccept?\r\nSaved to: " + n.SaveDir,
+                            AutoAccept ? true : MacBox.Show(who + " wants to send you " + count + (count == 1 ? " file" : " files") + ":\r\n\r\n" + summary + "\r\n\r\nAccept?\r\nSaved to: " + n.SaveDir,
                                 "LocalSend", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1, (MessageBoxOptions)0x40000) == DialogResult.Yes;
                         n.Received = (who, paths) =>
                         {
@@ -739,7 +739,7 @@ namespace MacDock
             var t = new Thread(() =>
             {
                 LocalSendNode n = Node; if (n == null) return;
-                using (var dlg = new FolderBrowserDialog { Description = "Choose where LocalSend saves received files", SelectedPath = n.SaveDir, ShowNewFolderButton = true })
+                using (var dlg = new MacFolderDialog { Description = "Choose where LocalSend saves received files", SelectedPath = n.SaveDir, ShowNewFolderButton = true })
                 {
                     var owner = new Form { TopMost = true, ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-2000, -2000), Size = new System.Drawing.Size(1, 1) };
                     owner.Show();
@@ -883,7 +883,7 @@ namespace MacDock
             {
                 string result = Node.SendFiles(peer, files, s => Status = s);
                 Status = result;
-                MessageBox.Show(result, "LocalSend", MessageBoxButtons.OK, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, (MessageBoxOptions)0x40000);
+                MacBox.Show(result, "LocalSend", MessageBoxButtons.OK, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, (MessageBoxOptions)0x40000);
             });
         }
 
@@ -925,7 +925,7 @@ namespace MacDock
             var t = new Thread(() =>
             {
                 string[] files;
-                using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Send to " + peer.Alias, CheckFileExists = true })
+                using (var dlg = new MacOpenDialog { Multiselect = true, Title = "Send to " + peer.Alias, CheckFileExists = true })
                 {
                     var owner = new Form { TopMost = true, ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-2000, -2000), Size = new System.Drawing.Size(1, 1) };
                     owner.Show();
@@ -936,7 +936,7 @@ namespace MacDock
                 }
                 string result = Node.SendFiles(peer, files, s => Status = s);
                 Status = result;
-                MessageBox.Show(result, "LocalSend", MessageBoxButtons.OK, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, (MessageBoxOptions)0x40000);
+                MacBox.Show(result, "LocalSend", MessageBoxButtons.OK, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, (MessageBoxOptions)0x40000);
             });
             t.SetApartmentState(ApartmentState.STA);
             t.IsBackground = true;

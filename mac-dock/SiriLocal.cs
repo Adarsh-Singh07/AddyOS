@@ -496,7 +496,7 @@ namespace MacDock
             Info(place, "Space", !there ? "Not reachable" : WpPlace.FreeSpace(SiriModels.Dir) ?? "Unknown");
             Drill(place, RowSymbol.Folder, "Choose folder...", null, () =>
             {
-                using (var d = new FolderBrowserDialog { Description = "Where should downloaded Siri models go?", SelectedPath = SiriModels.Dir })
+                using (var d = new MacFolderDialog { Description = "Where should downloaded Siri models go?", SelectedPath = SiriModels.Dir })
                     if (d.ShowDialog(this) == DialogResult.OK) ChangeSiriFolder(d.SelectedPath);
             });
             if (chosen.Length > 0) Drill(place, RowSymbol.Folder, "Use the default folder", null, () => ChangeSiriFolder(""));
@@ -521,7 +521,7 @@ namespace MacDock
                     else Link(card, "Use this model", "Installed", () => { SiriEngine.Stop(); SetCfg.Set("siri-model", m.Id, false); BuildPage("island-siri"); });
                     Link(card, "Delete from this PC", null, () =>
                     {
-                        if (MessageBox.Show(this, "Delete " + m.Name + " (" + SiriModels.Gb(m.Size) + ") from this PC?\n\nGetting it back means downloading it again.", "MacDock", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                        if (MacBox.Show(this, "Delete " + m.Name + " (" + SiriModels.Gb(m.Size) + ") from this PC?\n\nGetting it back means downloading it again.", "MacDock", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
                         SiriModels.Delete(m); BuildPage("island-siri");
                     });
                 }

@@ -225,6 +225,7 @@ namespace MacDock
         }
 
         public override string Sig() { return current + "|" + (thumb != null); }
+        public override bool KeepLook { get { return thumb != null; } } // the desktop picture
 
         public override void DrawTile(Graphics g, int s)
         {
@@ -254,7 +255,7 @@ namespace MacDock
         void Choose()
         {
             using (var owner = new Form { TopMost = true, ShowInTaskbar = false })
-            using (var d = new FolderBrowserDialog { Description = "Wallpaper folder", SelectedPath = Folder, ShowNewFolderButton = false })
+            using (var d = new MacFolderDialog { Description = "Wallpaper folder", SelectedPath = Folder, ShowNewFolderButton = false })
                 if (d.ShowDialog(owner) == DialogResult.OK) { SetCfg.Set("widget-wall-dir", d.SelectedPath, true); status = ""; }
         }
     }

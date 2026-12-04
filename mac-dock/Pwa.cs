@@ -157,6 +157,7 @@ namespace MacDock
         public static bool Launch(string target)
         {
             string id = IdOfTarget(target);
+            if (id != null && id.StartsWith("macdock:")) return MacWindow.Open(id);
             if (IsWebAppId(id))
             {
                 IntPtr w = FindWindow(id);

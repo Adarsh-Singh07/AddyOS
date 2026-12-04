@@ -55,7 +55,7 @@ namespace MacDock
 
         bool BeginMotion()
         {
-            if (closing || surface == null || Math.Abs(sw.Value - targetW) >= 0.5 || Math.Abs(sh.Value - targetH) >= 0.5) return false;
+            if (closing || morphing || surface == null || Math.Abs(sw.Value - targetW) >= 0.5 || Math.Abs(sh.Value - targetH) >= 0.5) return false;
             var full = new RectangleF((float)Math.Round((canvasW - targetW) / 2), 4, (float)targetW, (float)targetH);
             var body = new RectangleF(full.Left, full.Top + 52 * Ds, full.Width, full.Height - 52 * Ds);
             SheetMotion m;

@@ -63,7 +63,7 @@ namespace MacDock
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref FileOp op);
 
         // Silent move to the Recycle Bin. If Windows could only delete for good, it asks instead (FOF_WANTNUKEWARNING).
-        static bool Recycle(string path)
+        internal static bool Recycle(string path)
         {
             // delete; ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING
             var op = new FileOp { Func = 3, From = path + "\0\0", Flags = 0x40 | 0x10 | 0x4 | 0x400 | 0x4000 };

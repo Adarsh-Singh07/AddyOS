@@ -1,7 +1,8 @@
 // What each touchpad gesture does. Events come from the touchpad thread and run on the UI thread here.
 // Settings (dock.txt): mac-gestures (off by default), gesture-up/-down/-apps/-sides/-pinch/-spread/-edge, gesture-natural,
 // gesture-apps-natural, gesture-apps-wrap, gesture-apps-fingers (three/four/both),
-// gesture-sensitivity (low/medium/high), gesture-edge-opens (notifications/control).
+// gesture-sensitivity (low/medium/high), gesture-edge-opens (notifications/control),
+// gesture-zoom/-edge-left/-five-pinch/-five-spread/-five-up/-rotate/-lookup (all on by default).
 
 using System;
 using System.Drawing;
@@ -11,8 +12,12 @@ using System.Windows.Forms;
 
 namespace MacDock
 {
+    // A window that answers smart zoom (two-finger double-tap) and two-finger rotate.
+    interface ITouchGestures { void SmartZoom(); void Spin(double degrees); void SpinEnd(); }
+
     static class GestureActions
     {
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
         enum Mode { None, Overview, CloseOverview, Launchpad, CloseLaunchpad, Apps, OnLift }
 
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -25,7 +30,9 @@ namespace MacDock
         static Mode mode;
         static Action onLift;
         static bool desktopShown, testing;
-        static double latest;
+        static double latest, angle;
+        static int anglePosted;
+        static ITouchGestures turned;
         static int posted;
 
         public static bool Enabled { get { return SetCfg.GetBool("mac-gestures", false); } }
@@ -89,6 +96,14 @@ namespace MacDock
             };
             r.Ended += (commit, p) => Post(() => End(commit, p));
             r.Missed += (fingers, travel) => ThreadPool.QueueUserWorkItem(_ => { if (Enabled) Program.Log("GESTURE missed: " + fingers + " fingers moved " + travel.ToString("0.00") + " but matched nothing"); });
+            r.Tapped += fingers => Post(() => Tap(fingers));
+            // Only the newest angle matters: at most one update waits for the UI thread.
+            r.Turned += degrees =>
+            {
+                Interlocked.Exchange(ref angle, degrees);
+                if (Interlocked.Exchange(ref anglePosted, 1) == 0) Post(() => { Interlocked.Exchange(ref anglePosted, 0); Turn(Interlocked.CompareExchange(ref angle, 0, 0)); });
+            };
+            r.TurnEnded += () => Post(TurnEnd);
             var glide = new PointerGlide(MovePointer);
             var drag = new ThreeFingerDrag(press =>
             {
@@ -123,9 +138,20 @@ namespace MacDock
         public static void Trigger(string name)
         {
             GestureKind kind;
+            // "SmartZoom", "LookUp", "RotateRight", "RotateLeft" act on what is under the pointer; "Five:<kind>" plays it with five fingers.
+            testing = true;
+            try
+            {
+                if (name == "SmartZoom") { Tap(2); return; }
+                if (name == "LookUp") { Tap(3); return; }
+                if (name == "RotateRight" || name == "RotateLeft") { Turn(name == "RotateRight" ? 60 : -60); TurnEnd(); return; }
+            }
+            finally { testing = false; }
+            int count = 4;
+            if (name.StartsWith("Five:")) { count = 5; name = name.Substring(5); }
             if (!Enum.TryParse(name, true, out kind)) { Program.Log("Unknown gesture " + name); return; }
             testing = true;
-            try { Begin(kind, 4); } finally { testing = false; }
+            try { Begin(kind, count); } finally { testing = false; }
             int step = 0;
             var t = new System.Windows.Forms.Timer { Interval = 15 };
             t.Tick += (s, e) =>
@@ -134,6 +160,72 @@ namespace MacDock
                 t.Stop(); t.Dispose(); End(true, 1);
             };
             t.Start();
+        }
+
+        static ITouchGestures Under()
+        {
+            Control c = Control.FromChildHandle(WindowFromPoint(Cursor.Position));
+            return c == null ? null : c.FindForm() as ITouchGestures;
+        }
+
+        static void Turn(double degrees)
+        {
+            if (!(Enabled || testing) || !On("rotate")) return;
+            if (turned == null)
+            {
+                turned = Under();
+                if (turned == null) return;
+                Program.Log("GESTURE rotate");
+            }
+            turned.Spin(degrees);
+        }
+
+        static void TurnEnd()
+        {
+            ITouchGestures w = turned;
+            turned = null;
+            if (w != null) w.SpinEnd();
+        }
+
+        static void Tap(int fingers)
+        {
+            if (!(Enabled || testing)) return;
+            if (fingers == 2)
+            {
+                ITouchGestures w = On("zoom") ? Under() : null;
+                if (w != null) { Program.Log("GESTURE smart zoom"); w.SmartZoom(); }
+            }
+            else if (On("lookup") && !Fullscreen.Active && !ScreenCapture.Selecting) LookUp(Cursor.Position);
+        }
+
+        // The word under the pointer, read through UI Automation (the clipboard is not used), then searched in Spotlight.
+        static void LookUp(Point at)
+        {
+            Program.Log("GESTURE look up");
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string word = WordAt(at);
+                Post(() => MissionControl.Search(word));
+            });
+        }
+
+        static string WordAt(Point at)
+        {
+            try
+            {
+                var p = new System.Windows.Point(at.X, at.Y);
+                var e = System.Windows.Automation.AutomationElement.FromPoint(p);
+                for (int up = 0; e != null && up < 4; up++, e = System.Windows.Automation.TreeWalker.ControlViewWalker.GetParent(e))
+                {
+                    object pattern;
+                    if (!e.TryGetCurrentPattern(System.Windows.Automation.TextPattern.Pattern, out pattern)) continue;
+                    var range = ((System.Windows.Automation.TextPattern)pattern).RangeFromPoint(p);
+                    range.ExpandToEnclosingUnit(System.Windows.Automation.Text.TextUnit.Word);
+                    return range.GetText(80).Trim(' ', '\t', '\r', '\n', '.', ',', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']', '{', '}');
+                }
+            }
+            catch (Exception ex) { Program.Log(ex.Message); }
+            return "";
         }
 
         static void Begin(GestureKind kind, int fingers)
@@ -147,6 +239,13 @@ namespace MacDock
             }
             Program.Log("GESTURE " + kind + ", " + fingers + " fingers");
             bool free = !Fullscreen.Active && !ScreenCapture.Selecting;
+            // Five fingers have their own switches.
+            if (fingers >= 5)
+            {
+                if (kind == GestureKind.SwipeUp && On("five-up")) { if (free) { mode = Mode.OnLift; onLift = () => { GestureOverview.Dismiss(); MissionControl.Dismiss(); StageManager.Set(!StageManager.On); }; } return; }
+                if (kind == GestureKind.Pinch && !On("five-pinch") || kind == GestureKind.Spread && !On("five-spread")) return;
+            }
+            bool five = fingers >= 5;
             switch (kind)
             {
                 case GestureKind.SwipeUp:
@@ -184,13 +283,18 @@ namespace MacDock
                     onLift = () => { GestureOverview.Dismiss(); MissionControl.Dismiss(); Desktop(toRight); };
                     break;
                 case GestureKind.Pinch:
-                    if (!On("pinch")) return;
+                    if (!five && !On("pinch")) return;
                     if (desktopShown && DesktopInFront()) { mode = Mode.OnLift; onLift = ToggleDesktop; }
                     else if (free && !GestureOverview.IsOpen && !MissionControl.IsOpen) { MissionControl.GestureBegin(true); mode = Mode.Launchpad; }
                     break;
                 case GestureKind.Spread:
-                    if (MissionControl.IsOpen) { if (On("pinch")) { MissionControl.GestureBegin(false); mode = Mode.CloseLaunchpad; } }
-                    else if (On("spread") && free && !GestureOverview.IsOpen && !DesktopInFront()) { mode = Mode.OnLift; onLift = ToggleDesktop; }
+                    if (MissionControl.IsOpen) { if (five || On("pinch")) { MissionControl.GestureBegin(false); mode = Mode.CloseLaunchpad; } }
+                    else if ((five || On("spread")) && free && !GestureOverview.IsOpen && !DesktopInFront()) { mode = Mode.OnLift; onLift = ToggleDesktop; }
+                    break;
+                case GestureKind.EdgeFromLeft:
+                    if (!On("edge-left") || !free) return;
+                    mode = Mode.OnLift;
+                    onLift = DeskWidgets.OpenGallery;
                     break;
                 case GestureKind.EdgeLeft:
                     if (!On("edge") || !free) return;

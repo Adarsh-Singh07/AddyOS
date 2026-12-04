@@ -397,7 +397,7 @@ namespace MacDock
                         float side = (top ? 38 : 28) * s;
                         var tile = new RectangleF(r.Left + 8 * s, r.Top + (r.Height - side) / 2, side, side);
                         Bitmap icon = x.Icon ?? (x.IconPath != null ? Icon(x.IconPath) : null);
-                        if (icon != null) g.DrawImage(icon, tile);
+                        if (icon != null) g.DrawImage(x.Icon != null ? icon : IconGlass.Of(icon), tile); // clipboard pictures stay as they are
                         else
                         {
                             S.Round(g, tile, side * 0.26f, IslandSheet.A(x.Tint, a));

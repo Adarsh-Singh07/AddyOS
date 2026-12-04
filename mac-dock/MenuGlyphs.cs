@@ -31,6 +31,14 @@ namespace MacDock
             g.DrawLines(p, pts);
         }
 
+        static void HideWidgets(Graphics g, Pen p)
+        {
+            Box(g, p, -8f, -7.5f, 6.6f, 6.6f, 2f);
+            Box(g, p, 1.4f, -7.5f, 6.6f, 6.6f, 2f);
+            Box(g, p, -8f, 2f, 16f, 5.8f, 2f);
+            Line(g, p, -8.5f, -9f, 8.5f, 9f);
+        }
+
         static void Folder(Graphics g, Pen p)
         {
             using (var f = new GraphicsPath())
@@ -55,6 +63,13 @@ namespace MacDock
                     Line(g, p, -1.8f, -3.2f, 3.2f, -3.2f, 3.2f, 1.8f);
                     break;
                 case "folder": Folder(g, p); break;
+                case "hidewidgets": HideWidgets(g, p); break;
+                case "doc": Line(g, p, 2, -8.5f, -6, -8.5f, -6, 8.5f, 6, 8.5f, 6, -4.5f, 2, -8.5f, 2, -4.5f, 6, -4.5f); break;
+                case "doc.on.doc": Box(g, p, -7, -4, 10, 12.5f, 2); Line(g, p, -3, -7, -3, -8.5f, 7, -8.5f, 7, 4, 5.5f, 4); break;
+                case "link": Box(g, p, -9, -3.5f, 11, 7, 3.5f); Box(g, p, -2, -3.5f, 11, 7, 3.5f); break;
+                case "envelope": Box(g, p, -8.5f, -6, 17, 12, 2.5f); Line(g, p, -7.5f, -4.5f, 0, 1.5f, 7.5f, -4.5f); break;
+                case "printer": Box(g, p, -8.5f, -3, 17, 8, 2); Line(g, p, -5, -3, -5, -8.5f, 5, -8.5f, 5, -3); Box(g, p, -5, 2, 10, 6.5f, 1); break;
+                case "square.and.arrow.up": Line(g, p, -3.5f, -2.5f, -6.5f, -2.5f, -6.5f, 8.5f, 6.5f, 8.5f, 6.5f, -2.5f, 3.5f, -2.5f); Line(g, p, 0, -9, 0, 2.5f); Line(g, p, -3.2f, -5.8f, 0, -9, 3.2f, -5.8f); break;
                 case "folder.open": Folder(g, p); Line(g, p, -8.5f, -1.5f, 8.5f, -1.5f); break;
                 case "folder.minus": Folder(g, p); Line(g, p, -3, 1.2f, 3, 1.2f); break;
                 case "folder.plus": Folder(g, p); Line(g, p, -3, 1.2f, 3, 1.2f); Line(g, p, 0, -1.8f, 0, 4.2f); break;
@@ -75,6 +90,12 @@ namespace MacDock
                     Line(g, p, -2.5f, -8, -2.8f, -2.5f, -5.2f, 1.5f, 5.2f, 1.5f, 2.8f, -2.5f, 2.5f, -8);
                     Line(g, p, 0, 1.5f, 0, 8.5f);
                     if (name == "pin.slash") Line(g, p, -8, -7, 8, 7);
+                    break;
+                case "lock":
+                case "lock.open":
+                    Box(g, p, -6.5f, -1, 13, 9.5f, 2.5f);
+                    if (name == "lock") { g.DrawArc(p, -4, -8.5f, 8, 8, 180, 180); Line(g, p, -4, -4.5f, -4, -1); Line(g, p, 4, -4.5f, 4, -1); }
+                    else { g.DrawArc(p, -4, -9, 8, 8, 180, 180); Line(g, p, -4, -5, -4, -1); Line(g, p, 4, -5, 4, -3.5f); }
                     break;
                 case "dock": // dock.rectangle
                     Box(g, p, -8.5f, -7, 17, 14, 3.5f);

@@ -132,7 +132,7 @@ namespace MacDock
         static void Pick(string target, string label)
         {
             using (var owner = new Form { TopMost = true, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), Size = new Size(1, 1), FormBorderStyle = FormBorderStyle.None })
-            using (var dlg = new OpenFileDialog { Title = "Choose icon", Filter = "Icons and images|*.ico;*.png;*.jpg;*.jpeg;*.bmp|All files|*.*" })
+            using (var dlg = new MacOpenDialog { Title = "Choose icon", Filter = "Icons and images|*.ico;*.png;*.jpg;*.jpeg;*.bmp|All files|*.*" })
             {
                 owner.Show();
                 if (dlg.ShowDialog(owner) == DialogResult.OK) Put(target, label, "custom", dlg.FileName);

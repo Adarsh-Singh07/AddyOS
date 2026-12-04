@@ -19,8 +19,8 @@ namespace MacDock
             float th = 18 * Ds, sh = 16 * Ds, y = cy - (th + sh) / 2f;
             using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             {
-                g.DrawString(title, boldFont, white, new RectangleF(x, y, w, th), fmt);
-                g.DrawString(sub, nameFont, gray, new RectangleF(x, y + th, w, sh), fmt);
+                g.DrawStringAA(title, boldFont, white, new RectangleF(x, y, w, th), fmt);
+                g.DrawStringAA(sub, nameFont, gray, new RectangleF(x, y + th, w, sh), fmt);
             }
         }
     }

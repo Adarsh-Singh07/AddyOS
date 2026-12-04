@@ -227,6 +227,7 @@ namespace MacDock
             Blur(); surface.Present(Handle, Left, Top);
             clock.Reset(); frames.Start();
             Program.Log("Stack editor " + host.Item.Id + " at " + Bounds);
+            DeckBuild();
             if (!Glide(false)) { Arrive(); return; }
             FanGpu first = gpu;
             Later(DeskGlide.Lead, () => { if (!closing && gpu == first) DeskGlide.Swap(first, true, host); });
@@ -292,7 +293,8 @@ namespace MacDock
             if (!dragging) pos.Step(target, IslandTheme.PageSpring, 0.86, dt);
             grow.Step(1, 14, 0.72, dt);
             page.Step(galleryTo, IslandTheme.PageSpring, 0.9, dt);
-            scroll += (scrollTo - scroll) * (float)Math.Min(1, dt * 16);
+            if (wheeling && galleryTo > 0 && !down) { wheeling = galleryKin.Step(dt); scroll = scrollTo = (float)galleryKin.Value; }
+            else { wheeling = false; scroll += (scrollTo - scroll) * (float)Math.Min(1, dt * 16); }
             if (closing)
             {
                 if (!leaving) Leave();
@@ -302,7 +304,7 @@ namespace MacDock
             if (dim.Shade < 1) dim.Fade(dim.Shade = Math.Min(1, dim.Shade + dt / 0.16));
             if (!landed) return;
             bool moving = down || Math.Abs(pos.Value - target) >= 0.002 || Math.Abs(pos.Velocity) >= 0.02 || Math.Abs(grow.Value - 1) >= 0.002
-                || Math.Abs(page.Value - galleryTo) >= 0.002 || Math.Abs(scroll - scrollTo) >= 0.3;
+                || Math.Abs(page.Value - galleryTo) >= 0.002 || Math.Abs(scroll - scrollTo) >= 0.3 || wheeling;
             bool fading = chips < 1;
             chips = Math.Min(1, chips + dt / 0.14);
             if (deckOn && moving && !dirty && Math.Abs(page.Value - galleryTo) < 0.002 && galleryTo <= 0) { PlaceDeck(); settleOwed = true; }
@@ -404,7 +406,7 @@ namespace MacDock
                 if (galleryTo > 0) g.DrawLines(p, new[] { new PointF(40, 28), new PointF(33, 36), new PointF(40, 44) }); // chevron.left
                 else { g.DrawLine(p, 30, 36, 46, 36); g.DrawLine(p, 38, 28, 38, 44); }
             }
-            Hit(plus, () => { galleryTo = galleryTo > 0 ? 0 : 1; scroll = scrollTo = 0; });
+            Hit(plus, () => { galleryTo = galleryTo > 0 ? 0 : 1; scroll = scrollTo = 0; wheeling = false; });
             var done = new RectangleF(W - 110, 18, 90, 36);
             Round(g, done, 18, quiet);
             WxArt.Text(g, "Done", 14, true, Color.White, done.X + 17, done.Y, 46, done.Height);
@@ -462,8 +464,8 @@ namespace MacDock
         static readonly string[][] groups =
         {
             new[] { "Time", "clock", "digital", "worldclock", "timer", "calendar", "agenda" },
-            new[] { "Productivity", "reminders", "notes", "stickies", "journal", "tips", "actions", "shortcuts", "browser", "calculator", "mail", "contacts" },
-            new[] { "This PC", "screentime", "activity", "battery", "system", "netdisk", "switches", "findmy", "home", "phone" },
+            new[] { "Productivity", "reminders", "notes", "stickies", "journal", "tips", "actions", "shortcuts", "browser", "calculator", "quicklook", "mail", "contacts" },
+            new[] { "This PC", "screentime", "activity", "battery", "system", "netdisk", "pcmanager", "activitymon", "switches", "findmy", "home", "phone" },
             new[] { "Media", "photos", "music", "applemusic", "podcasts", "books", "tv", "games" },
             new[] { "Information", "weather", "news", "stocks", "gold", "cricket", "funds", "maps", "islandcard" },
         };
@@ -615,10 +617,16 @@ namespace MacDock
         }
 
         int swipe, turned;
+        KineticScroll galleryKin; bool wheeling;
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            if (galleryTo > 0) scrollTo = Math.Max(0, Math.Min(scrollMax, scrollTo - e.Delta * 0.8f));
+            if (galleryTo > 0)
+            {
+                if (galleryKin == null) galleryKin = new KineticScroll(() => scrollMax, () => Panel);
+                if (!wheeling) galleryKin.Jump(scroll);
+                if (scrollMax > 0 && e.Delta != 0) { galleryKin.Wheel(e.Delta, 0.8); wheeling = true; }
+            }
             else
             {
                 if (unchecked(Environment.TickCount - turned) > 220) { swipe += e.Delta; if (Math.Abs(swipe) >= 60) { double to = target - Math.Sign(swipe); if (to != Clamped(to)) pos.Velocity -= Math.Sign(swipe) * 3.5; target = Clamped(to); swipe = 0; turned = Environment.TickCount; } }

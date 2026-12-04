@@ -39,6 +39,10 @@ namespace MacDock
             More("note", 79, () => true, DrawNoteCard);
             More("worldclock", 21, () => true, DrawClockCard);
             More("photo", 80, () => true, DrawPhotoCard);
+            More("pcmanager", 81, () => PCManagerApp.Enabled, DrawPcCard);
+            More("activitymon", 84, () => true, DrawActivityCard);
+            More("calculator", 82, () => CalculatorApp.Enabled, DrawCalculatorCard);
+            More("quicklook", 83, () => global::MacDock.QuickLook.Enabled, DrawQuickLookCard);
             screenTimer = new System.Windows.Forms.Timer { Interval = 2000 };
             screenTimer.Tick += (s, e) => CheckEventAlerts();
             screenTimer.Start();
@@ -56,7 +60,7 @@ namespace MacDock
         {
             using (var b = new SolidBrush(c.Fade(color)))
             using (var sf = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                c.G.DrawString(text, font, b, new RectangleF(x, y, w, h), sf);
+                c.G.DrawStringAA(text, font, b, new RectangleF(x, y, w, h), sf);
         }
 
         static Color Secondary { get { return Color.FromArgb(160, 255, 255, 255); } }
@@ -263,7 +267,7 @@ namespace MacDock
             string letter = Typography.Safe(app.Name.Length > 0 ? app.Name.Substring(0, 1).ToUpper() : "?");
             using (var b = new SolidBrush(Color.FromArgb(alpha, Color.White)))
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(letter, Typography.FontFor(tinyFont, letter), b, RectangleF.Inflate(r, 3, 3), sf);
+                g.DrawStringAA(letter, Typography.FontFor(tinyFont, letter), b, RectangleF.Inflate(r, 3, 3), sf);
         }
 
         void DrawPhotoCard(IslandCardContext c, RectangleF r)
@@ -420,13 +424,7 @@ namespace MacDock
                     if (path.Length == 0 || !File.Exists(path)) { Image = null; loaded = null; return; }
                     string key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
                     if (key == loaded) return;
-                    using (var src = System.Drawing.Image.FromFile(path))
-                    {
-                        int w = Math.Min(900, src.Width), h = Math.Max(1, (int)((long)src.Height * w / src.Width));
-                        var small = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                        using (Graphics g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(src, 0, 0, w, h); }
-                        Image = small; // the old one is left to the collector: the UI thread may be drawing it
-                    }
+                    Image = Thumbs.Load(path, 900, int.MaxValue); // the old one is left to the collector: the UI thread may be drawing it
                     loaded = key;
                 }
                 catch (Exception ex) { Program.Log("Island wallpaper card: " + ex.Message); }

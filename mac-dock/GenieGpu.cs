@@ -407,12 +407,77 @@ namespace MacDock
             s.Visual.Size = new Vector2(at.Width, at.Height);
             s.Visual.Offset = new Vector3(at.Left - screen.Left, at.Top - screen.Top, 0);
             s.Visual.Scale = Vector3.One;
+            s.Visual.CenterPoint = Vector3.Zero;
             s.Visual.Opacity = 1;
             root.IsVisible = true;
             SetWindowPos(window.Handle, under, 0, 0, 0, 0, 0x0010 | 0x0002 | 0x0001);
             Cloak(false);
             int mine = flight;
             compositor.RequestCommitAsync().Completed = (a, status) => committed = mine;
+        }
+
+        // The still picture grows or shrinks to 'to' (screen coordinates), like macOS zooming a window. Hide() stops it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Glide(Rectangle from, Rectangle to, int ms)
+        {
+            Strip s = strips[0];
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0f), new Vector2(0.2f, 1f));
+            var move = compositor.CreateVector3KeyFrameAnimation();
+            // one scale for both directions, centred in the new frame: stretching it would distort the text
+            float k = Math.Min(to.Width / (float)from.Width, to.Height / (float)from.Height);
+            move.InsertKeyFrame(1f, new Vector3(to.Left - screen.Left + (to.Width - from.Width * k) / 2, to.Top - screen.Top + (to.Height - from.Height * k) / 2, 0), ease);
+            move.Duration = TimeSpan.FromMilliseconds(ms);
+            var size = compositor.CreateVector3KeyFrameAnimation();
+            size.InsertKeyFrame(1f, new Vector3(k, k, 1), ease);
+            size.Duration = move.Duration;
+            s.Visual.StartAnimation("Offset", move);
+            s.Visual.StartAnimation("Scale", size);
+        }
+
+        // A window opening or closing like on macOS: the still picture grows or shrinks slightly about its middle and fades.
+        // Called right after Still(), so the first frame shown is already the animation's first.
+        public System.Drawing.Point From;      // Pop grows out of (and returns to) this screen point; empty: from its centre
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Pop(bool open, int ms, float solid)
+        {
+            Strip s = strips[0];
+            s.Visual.CenterPoint = new Vector3(s.Visual.Size.X / 2, s.Visual.Size.Y / 2, 0);
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f)); // = Tokens.EaseOut, as the Launchpad: one smooth curve, no overshoot
+            float from = Tokens.PopFrom;
+            if (!From.IsEmpty)
+            {
+                // the centre of scaling that puts the small picture's middle on the point; the middle then travels straight
+                from = 0.3f;
+                float qx = From.X - screen.Left - s.Visual.Offset.X, qy = From.Y - screen.Top - s.Visual.Offset.Y;
+                s.Visual.CenterPoint = new Vector3((qx - from * s.Visual.Size.X / 2) / (1 - from), (qy - from * s.Visual.Size.Y / 2) / (1 - from), 0);
+            }
+            Vector3 small = new Vector3(from, from, 1);
+            var size = compositor.CreateVector3KeyFrameAnimation();
+            size.InsertKeyFrame(0f, open ? small : Vector3.One);
+            size.InsertKeyFrame(1f, open ? Vector3.One : small, ease);
+            size.Duration = TimeSpan.FromMilliseconds(ms);
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, open ? 0f : solid);
+            fade.InsertKeyFrame(1f, open ? solid : 0f, ease);
+            fade.Duration = size.Duration;
+            s.Visual.Opacity = open ? 0 : solid;
+            s.Visual.StartAnimation("Scale", size);
+            s.Visual.StartAnimation("Opacity", fade);
+        }
+
+        // The still picture as opaque as the window it stands in for.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Hold(float solid) { strips[0].Visual.Opacity = solid; compositor.RequestCommitAsync(); }
+
+        // The picture dissolves into the real window under it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void FadeOut(int ms)
+        {
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(1f, 0f);
+            fade.Duration = TimeSpan.FromMilliseconds(ms);
+            strips[0].Visual.StartAnimation("Opacity", fade);
         }
 
         // Takes the picture off the screen and lets the copy go.

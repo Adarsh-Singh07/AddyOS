@@ -107,7 +107,7 @@ namespace MacDock
         {
             After(() =>
             {
-                using (var d = new OpenFileDialog { Title = "Import contacts", Filter = "vCard files|*.vcf", Multiselect = true })
+                using (var d = new MacOpenDialog { Title = "Import contacts", Filter = "vCard files|*.vcf", Multiselect = true })
                 {
                     if (d.ShowDialog() != DialogResult.OK) return;
                     List<string> l = Saved("contacts");
@@ -240,7 +240,7 @@ namespace MacDock
             BookRows(g, 32, 60, 456, 9, 48, hits);
             Pill(g, hits, new RectangleF(180, 508, 160, 34), "Choose folder", true, () => After(() =>
             {
-                using (var d = new FolderBrowserDialog { Description = "Folder with your books", SelectedPath = BookFolder })
+                using (var d = new MacFolderDialog { Description = "Folder with your books", SelectedPath = BookFolder })
                     if (d.ShowDialog() == DialogResult.OK) { List<string> l = Saved("bookfolder"); l.Clear(); l.Add(d.SelectedPath); Store(); booksRead = DateTime.MinValue; books = null; }
             }), 12);
         }

@@ -155,7 +155,7 @@ namespace MacDock
                 c.G.FillRectangle(g, shade);
             c.G.Restore(state);
             string path = shot.Path;
-            c.AddHit(Rectangle.Round(box), () => { try { Process.Start(path); ClosePanel(); } catch (Exception ex) { Program.Log("Island memory: " + ex.Message); } });
+            c.AddHit(Rectangle.Round(box), () => { try { ClosePanel(); if (!CaptureOpen.FromDock(path)) Process.Start(path); } catch (Exception ex) { Program.Log("Island memory: " + ex.Message); } });
             IslandSharp.Stack(c.G, "photo", box.Left + 16 * s, box.Bottom - 14 * s, 0.62f * s, c.Fade(Color.White));
             CardText(c, "Memory from " + shot.Taken.ToString("d MMMM yyyy"), boldFont, Color.White, box.Left + 28 * s, box.Bottom - 24 * s, box.Width - 36 * s, 20 * s);
         }
@@ -167,7 +167,7 @@ namespace MacDock
             CardHeader(c, r, "quote", "Daily quote", SysIndigo);
             using (var b = new SolidBrush(c.Fade(Color.White)))
             using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                c.G.DrawString(q[0], boldFont, b, new RectangleF(r.Left + 18, r.Top + 26 * s, r.Width - 36, 45 * s), sf);
+                c.G.DrawStringAA(q[0], boldFont, b, new RectangleF(r.Left + 18, r.Top + 26 * s, r.Width - 36, 45 * s), sf);
             CardText(c, q[1], nameFont, Secondary, r.Left + 18, r.Top + 73 * s, r.Width - 36, 17 * s);
         }
 
@@ -207,7 +207,7 @@ namespace MacDock
             CardText(c, t[0], boldFont, Color.White, r.Left + 18, r.Top + 29 * s, r.Width - 36, 20 * s);
             using (var b = new SolidBrush(c.Fade(Color.White)))
             using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisWord })
-                c.G.DrawString(t[1], bodyFont, b, new RectangleF(r.Left + 18, r.Top + 50 * s, r.Width - 36, r.Height - 50 * s), sf);
+                c.G.DrawStringAA(t[1], bodyFont, b, new RectangleF(r.Left + 18, r.Top + 50 * s, r.Width - 36, r.Height - 50 * s), sf);
         }
 
         // ---------- Smart Rotate ----------
@@ -396,14 +396,9 @@ namespace MacDock
                     var found = List();
                     if (found.Count == 0) { Current = null; return; }
                     FileInfo f = found[new Random().Next(found.Count)];
-                    using (var src = Image.FromFile(f.FullName))
-                    {
-                        int w = Math.Min(900, src.Width), h = Math.Max(1, (int)((long)src.Height * w / src.Width));
-                        var small = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-                        using (Graphics g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(src, 0, 0, w, h); }
-                        // The old bitmap is left to the collector: the UI thread may be drawing it.
-                        Current = new Shot { Image = small, Path = f.FullName, Taken = f.LastWriteTime };
-                    }
+                    Bitmap small = Thumbs.Load(f.FullName, 900, int.MaxValue);
+                    // The old bitmap is left to the collector: the UI thread may be drawing it.
+                    Current = new Shot { Image = small, Path = f.FullName, Taken = f.LastWriteTime };
                 }
                 catch (Exception ex) { Program.Log("Island memory: " + ex.Message); }
                 finally { Interlocked.Exchange(ref next, DateTime.UtcNow.AddHours(Current == null ? 0.1 : 1).Ticks); Interlocked.Exchange(ref busy, 0); }

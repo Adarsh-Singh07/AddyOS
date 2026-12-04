@@ -495,7 +495,7 @@ namespace MacDock
                 { g.FillPath(b, gp); if (!GlassRim.Around(g, lr, LabelH / 2f)) g.DrawPath(rim, gp); }
                 using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252)))
                 using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center, Trimming = StringTrimming.None, FormatFlags = StringFormatFlags.NoWrap })
-                    g.DrawString(dn, Typography.FontFor(font, dn), tb, lr, fmt);
+                    g.DrawStringAA(dn, Typography.FontFor(font, dn), tb, lr, fmt);
             }
             if (hot) it.LabelHot = s; else it.LabelNormal = s;
             return s;
@@ -560,6 +560,7 @@ namespace MacDock
                 MenuEntry.Item(it.Name.Length > 28 ? it.Name.Substring(0, 25) + "..." : it.Name, null, null), // header
                 MenuEntry.Sep(),
                 MenuEntry.Item("Open", null, () => Open(path)),
+                MenuEntry.Item("Quick Look", null, () => QuickLook.Show(path)),
                 MenuEntry.Item("Show in Folder", null, () => { ThreadPool.QueueUserWorkItem(_ => { try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { } }); }),
                 MenuEntry.Item("Copy Path", null, () => { try { Clipboard.SetText(path); } catch { } }),
                 MenuEntry.Sep(),
@@ -590,6 +591,7 @@ namespace MacDock
 
         static void Open(string path)
         {
+            if (CaptureOpen.FromDock(path)) return;
             // ShellExecute can block for ~1s (Explorer handshake); never run it on the UI thread or the fan's close animation and the dock freeze.
             var t = new Thread(() => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); } catch { } }) { IsBackground = true };
             t.SetApartmentState(ApartmentState.STA);
@@ -646,7 +648,7 @@ namespace MacDock
                     Rectangle r = Rectangle.Round(rf);
                     int alpha = (int)(255 * Math.Min(1, pr * 1.6));
 
-                    Bitmap img = it.Thumb ?? it.Icon;
+                    Bitmap img = it.Thumb ?? IconGlass.Of(it.Icon);
                     if (img != null)
                     {
                         RectangleF dst = rf;
@@ -688,7 +690,7 @@ namespace MacDock
                                 using (GraphicsPath gp = Layered.RoundedRect(lr, 6))
                                 using (var hb = new SolidBrush(Color.FromArgb(la * 150 / 255, 10, 110, 230))) g.FillPath(hb, gp);
                             using (var tb = new SolidBrush(Color.FromArgb(la, 250, 250, 252)))
-                                g.DrawString(it.Name, font, tb, lr, gf);
+                                g.DrawStringAA(it.Name, font, tb, lr, gf);
                         }
                     }
                     else if (pr > 0.55)
@@ -740,7 +742,7 @@ namespace MacDock
                         g.TranslateTransform(mpx, mpy); g.RotateTransform((float)ma); g.TranslateTransform(-mpx, -mpy);
                         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
                         using (GraphicsPath gp = Layered.RoundedRect(lr, LabelH / 2f)) using (var b = new SolidBrush(Color.FromArgb(235, 60, 60, 66))) g.FillPath(b, gp);
-                        using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252))) g.DrawString("Open in Explorer", font, tb, lr, fmt);
+                        using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252))) g.DrawStringAA("Open in Explorer", font, tb, lr, fmt);
                         g.Restore(ms);
                     }
                 }
@@ -750,7 +752,7 @@ namespace MacDock
                     using (GraphicsPath gp = Layered.RoundedRect(new RectangleF(origin.X - 80, Height - 70, 160, 28), 8))
                         g.FillPath(b, gp);
                     using (var tb = new SolidBrush(Color.White))
-                        g.DrawString("Folder is empty", font, tb, new RectangleF(origin.X - 80, Height - 70, 160, 28), fmt);
+                        g.DrawStringAA("Folder is empty", font, tb, new RectangleF(origin.X - 80, Height - 70, 160, 28), fmt);
                 }
             }
             Program.Mark = "fan-present"; long te = clk.ElapsedTicks; surface.Present(Handle, Left, Top, 255); Program.Mark = "fan-idle";

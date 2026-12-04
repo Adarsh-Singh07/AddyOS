@@ -40,7 +40,7 @@ namespace MacDock
             sc = Dpi.Of(Screen.FromPoint(Cursor.Position));
             Text = "Trim " + Typography.Safe(Path.GetFileName(path));
             AutoScaleMode = AutoScaleMode.None; DoubleBuffered = true; MaximizeBox = false;
-            FormBorderStyle = FormBorderStyle.FixedSingle; StartPosition = FormStartPosition.CenterScreen;
+            MacLook.Sheet(this, false); StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(P(720), P(180));
             BackColor = Color.FromArgb(30, 30, 34); ForeColor = Color.White;
             Font = Typography.Text(9f);
@@ -58,7 +58,7 @@ namespace MacDock
         void Style(Button b, string text, int x, int w)
         {
             b.Text = text; b.Bounds = new Rectangle(x, P(134), w, P(30));
-            b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.BackColor = Color.FromArgb(62, 62, 68); b.ForeColor = Color.White;
+            SetUi.Apply(SetUi.WantDark()); MacLook.Pill(b, b == save);
             Controls.Add(b);
         }
 
@@ -117,7 +117,7 @@ namespace MacDock
                 g.FillRectangle(b, X(to) - P(1), t.Top - P(2), P(10), t.Height + P(4));
             }
             string text = status ?? Time(from * length) + " – " + Time(to * length) + "   (" + Time((to - from) * length) + ")";
-            using (var b = new SolidBrush(Color.FromArgb(220, 255, 255, 255))) g.DrawString(text, Font, b, P(20), P(112));
+            using (var b = new SolidBrush(Color.FromArgb(220, 255, 255, 255))) g.DrawStringAA(text, Font, b, P(20), P(112));
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -154,7 +154,7 @@ namespace MacDock
                     TranscodeFailureReason result = WinRt.Wait(c.RenderToFileAsync(output, MediaTrimmingPreference.Precise), 600000);
                     if (result != TranscodeFailureReason.None) throw new InvalidOperationException(result.ToString());
                     string saved = output.Path;
-                    Ui(() => { Close(); CaptureCard.Show(saved, false, true); });
+                    Ui(() => { Close(); CaptureAfter.File(saved); });
                 }
                 catch (Exception ex) { Program.Log("Trim save: " + ex.Message); Ui(() => { status = "Couldn't save the trimmed video"; save.Enabled = true; Invalidate(); }); }
             });

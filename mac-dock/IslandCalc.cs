@@ -27,7 +27,7 @@ namespace MacDock
             string s = (input ?? "").Trim().TrimEnd('=', ' ', '?');
             if (s.Length == 0 || s.Length > 200) return null;
             if (TranslateRx.IsMatch(s)) { note = NetCfg.Calc ? "Press Return to translate (sent to MyMemory)" : NetCfg.Blocked; return null; }
-            string r = Convert(s, out note);
+            string r = ZoneAnswers.Answer(s, out note) ?? Convert(s, out note);
             if (r != null || note.Length > 0) return r;
             double v;
             if (!Math_(s, out v)) return null;
@@ -139,6 +139,17 @@ namespace MacDock
                         case "tan": return Math.Tan(x * Math.PI / 180);
                         case "log": return Math.Log10(x);
                         case "ln": return Math.Log(x);
+                        case "rsin": return Math.Sin(x);
+                        case "rcos": return Math.Cos(x);
+                        case "rtan": return Math.Tan(x);
+                        case "sinh": return Math.Sinh(x);
+                        case "cosh": return Math.Cosh(x);
+                        case "tanh": return Math.Tanh(x);
+                        case "fact":
+                            if (x < 0 || x > 170 || x != Math.Floor(x)) return double.NaN;
+                            double f = 1; for (int k = 2; k <= x; k++) f *= k;
+                            return f;
+
                     }
                     throw new FormatException();
                 }

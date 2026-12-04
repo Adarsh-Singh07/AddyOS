@@ -126,7 +126,7 @@ namespace MacDock
             if (WpAuto.Source == WpAuto.Sources.Length - 1)
                 Drill(c, RowSymbol.Folder, "Folder", WpAuto.Folder.Length == 0 ? "Choose..." : Path.GetFileName(WpAuto.Folder.TrimEnd('\\')), () =>
                 {
-                    using (var d = new FolderBrowserDialog { Description = "Choose a folder of pictures", SelectedPath = WpAuto.Folder })
+                    using (var d = new MacFolderDialog { Description = "Choose a folder of pictures", SelectedPath = WpAuto.Folder })
                         if (d.ShowDialog(this) == DialogResult.OK) { SetCfg.Set("wallpaper-auto-folder", d.SelectedPath, true); RebuildWallpaper(); }
                 });
             PickerRow(c, "Order", WpAuto.Orders, WpAuto.InOrder ? 1 : 0, i => { SetCfg.Set("wallpaper-auto-order", i == 1 ? "order" : "random", false); return true; }, "");

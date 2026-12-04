@@ -319,6 +319,7 @@ namespace MacDock
             Bitmap img = it.Thumb ?? it.Icon;
             n.Shown = img; n.IsThumb = it.Thumb != null;
             if (img == null) return;
+            if (!n.IsThumb) img = IconGlass.Of(img);
             float w = IconSize, h = IconSize;
             if (n.IsThumb)
             {
@@ -399,7 +400,7 @@ namespace MacDock
                 var lr = new Rectangle(0, 0, 96, 20);
                 if (hot) using (GraphicsPath gp = Layered.RoundedRect(lr, 6)) using (var hb = new SolidBrush(Color.FromArgb(150, 10, 110, 230))) g.FillPath(hb, gp);
                 using (var gf = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252))) g.DrawString(it.Name, font, tb, lr, gf);
+                using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252))) g.DrawStringAA(it.Name, font, tb, lr, gf);
             }), 96, 20);
         }
 
@@ -471,7 +472,7 @@ namespace MacDock
                     var box = new RectangleF(0, 0, 160, 28);
                     using (var b = new SolidBrush(Color.FromArgb(220, 38, 38, 42))) using (GraphicsPath gp = Layered.RoundedRect(box, 8)) g.FillPath(b, gp);
                     using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center })
-                    using (var tb = new SolidBrush(Color.White)) g.DrawString("Folder is empty", font, tb, box, fmt);
+                    using (var tb = new SolidBrush(Color.White)) g.DrawStringAA("Folder is empty", font, tb, box, fmt);
                 }), 160, 28);
                 emptyNode.Offset = new Vector3(origin.X - 80, Height - 70, 0); emptyNode.Opacity = 1;
             }
@@ -605,7 +606,7 @@ namespace MacDock
                 g.TranslateTransform(mpx, mpy); g.RotateTransform((float)ma); g.TranslateTransform(-mpx, -mpy);
                 using (GraphicsPath gp = Layered.RoundedRect(lr, LabelH / 2f)) using (var b = new SolidBrush(Color.FromArgb(235, 60, 60, 66))) g.FillPath(b, gp);
                 using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252))) g.DrawString("Open in Explorer", font, tb, lr, fmt);
+                using (var tb = new SolidBrush(Color.FromArgb(250, 250, 252))) g.DrawStringAA("Open in Explorer", font, tb, lr, fmt);
             }), w, h);
             moreTip.Offset = new Vector3(x, y, 0); moreTip.Opacity = 1;
         }

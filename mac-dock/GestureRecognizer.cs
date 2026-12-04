@@ -8,7 +8,7 @@ using System.Collections.Generic;
 
 namespace MacDock
 {
-    enum GestureKind { SwipeUp, SwipeDown, SwipeLeft, SwipeRight, Pinch, Spread, EdgeLeft }
+    enum GestureKind { SwipeUp, SwipeDown, SwipeLeft, SwipeRight, Pinch, Spread, EdgeLeft, EdgeFromLeft } // EdgeLeft: in from the right edge, moving left
 
     struct Finger
     {
@@ -23,7 +23,70 @@ namespace MacDock
         public event Action<bool, double> Ended;          // commit, final progress
         public event Action<int, double> Missed;          // a touch with enough fingers that moved but made no gesture
 
-        public double Sensitivity = 1;                    // above 1: shorter movements are enough
+        public event Action<int> Tapped;                  // 2: two-finger double-tap, 3: three-finger tap
+        public event Action<double> Turned;               // two fingers turning: degrees so far, clockwise positive
+        public event Action TurnEnded;
+
+        const double TapSeconds = 0.3, TapMove = 0.03, DoubleTap = 0.45, RotateStart = 12;
+        readonly Dictionary<int, Finger> landed = new Dictionary<int, Finger>();
+        double tapAt, tapMove, twoTapAt = -9;
+        int tapMost;
+        bool tapping, turning;
+        double turnBase;
+
+        void EndTurn()
+        {
+            if (!turning) return;
+            turning = false;
+            if (TurnEnded != null) TurnEnded();
+        }
+
+        // A physical click is never a tap.
+        public void Spoil() { tapMove = 1; }
+
+        void TrackTap(IList<Finger> f, double now)
+        {
+            if (f.Count > 0)
+            {
+                if (!tapping) { tapping = true; tapAt = now; tapMost = 0; tapMove = 0; landed.Clear(); }
+                tapMost = Math.Max(tapMost, f.Count);
+                foreach (Finger p in f)
+                {
+                    Finger s;
+                    if (!landed.TryGetValue(p.Id, out s)) landed[p.Id] = p;
+                    else tapMove = Math.Max(tapMove, Math.Sqrt((p.X - s.X) * (p.X - s.X) + (p.Y - s.Y) * (p.Y - s.Y)));
+                }
+                return;
+            }
+            if (!tapping) return;
+            tapping = false;
+            bool tap = state != State.Active && state != State.Spent && now - tapAt <= TapSeconds && tapMove < TapMove;
+            if (tap && tapMost == 2)
+            {
+                if (now - twoTapAt > DoubleTap) { twoTapAt = now; return; }
+                if (Tapped != null) Tapped(2);
+            }
+            else if (tap && tapMost == 3 && Tapped != null) Tapped(3);
+            twoTapAt = -9;
+        }
+
+        // Two fingers turning about their own middle, without travelling or pinching.
+        void TrackRotate(IList<Finger> f, double travelled)
+        {
+            if (startSpread < 0.05 || (!turning && (travelled > 0.08 || Math.Abs(Spread(f) / startSpread - 1) > 0.18))) return;
+            Finger a = f[0].Id < f[1].Id ? f[0] : f[1], b = f[0].Id < f[1].Id ? f[1] : f[0];
+            Finger sa = start[a.Id], sb = start[b.Id];
+            double turn = (Math.Atan2(b.Y - a.Y, b.X - a.X) - Math.Atan2(sb.Y - sa.Y, sb.X - sa.X)) * 180 / Math.PI;
+            if (turn > 180) turn -= 360; else if (turn < -180) turn += 360;
+            if (!turning)
+            {
+                if (Math.Abs(turn) < RotateStart / Sensitivity) return;
+                turning = true; turnBase = turn; // starts from zero: no jump
+            }
+            if (Turned != null) Turned(turn - turnBase);
+        }
+
+        public double Sensitivity = 1;                   // above 1: shorter movements are enough
         public int SwipeFingers = 3;                      // 4 while three-finger drag has the three-finger movements
 
         const double SwipeStart = 0.05, SwipeFull = 0.32; // pad heights
@@ -39,14 +102,17 @@ namespace MacDock
         double startCx, startCy, startSpread, downAt, lastAt, wholeAt;
         double progress, velocity, aspect = 1.5, travel;
         int most;                                         // the most fingers seen in this touch, and how far they moved
-        bool edge;
+        bool edge, leftEdge;
 
         public bool IsActive { get { return state == State.Active; } }
 
         public void Frame(IList<Finger> f, double padAspect, double now)
         {
             if (state != State.Idle && now - lastAt > Quiet) Reset();
+            if (now - lastAt > Quiet) tapping = false;
             lastAt = now;
+            TrackTap(f, now);
+            if (f.Count != 2 || !SameIds(f)) EndTurn();
             aspect = padAspect;
             int n = f.Count;
 
@@ -86,8 +152,9 @@ namespace MacDock
                 {
                     double right = Math.Max(f[0].X, f[1].X), left = Math.Min(f[0].X, f[1].X);
                     edge = fresh && right >= aspect * (1 - EdgeZone) && left >= aspect * (1 - EdgeReach);
+                    leftEdge = fresh && left <= aspect * EdgeZone && right <= aspect * EdgeReach;
                 }
-                else edge = false;
+                else edge = leftEdge = false;
                 state = State.Watching;
                 return;
             }
@@ -102,6 +169,11 @@ namespace MacDock
                 {
                     wholeAt = now; Start(GestureKind.EdgeLeft, n, 1);
                 }
+                else if (leftEdge && now - downAt <= EdgeSeconds && dx >= EdgeStart / Sensitivity && dx > 2 * Math.Abs(dy) && Together(f, dx / d, dy / d, d))
+                {
+                    wholeAt = now; Start(GestureKind.EdgeFromLeft, n, 1);
+                }
+                else if (!edge && !leftEdge) TrackRotate(f, d);
                 return;
             }
 
@@ -135,6 +207,8 @@ namespace MacDock
         {
             Finish(false);
             state = State.Idle;
+            tapping = false;
+            EndTurn();
             start.Clear();
             most = 0; travel = 0;
         }
@@ -152,7 +226,7 @@ namespace MacDock
             state = State.Spent;
             // Moving between apps takes only a short swipe.
             bool sideways = kind == GestureKind.SwipeLeft || kind == GestureKind.SwipeRight;
-            bool commit = lifted && (kind == GestureKind.EdgeLeft
+            bool commit = lifted && (kind == GestureKind.EdgeLeft || kind == GestureKind.EdgeFromLeft
                 || (velocity > -0.8 && (progress >= (sideways ? 0.25 : 0.45) || (velocity > (sideways ? 0.6 : 1.2) && progress > (sideways ? 0.04 : 0.08)))));
             if (Ended != null) Ended(commit, progress);
         }
@@ -209,6 +283,7 @@ namespace MacDock
                 case GestureKind.SwipeRight: v = (cx - startCx) / SwipeFull; break;
                 case GestureKind.Pinch: v = (1 - Spread(f) / startSpread) / PinchFull; break;
                 case GestureKind.Spread: v = (Spread(f) / startSpread - 1) / PinchFull; break;
+                case GestureKind.EdgeFromLeft: v = (cx - startCx) / SwipeFull; break;
                 default: v = (startCx - cx) / SwipeFull; break;
             }
             return Math.Max(-0.2, Math.Min(1, v * Sensitivity));

@@ -67,7 +67,8 @@ namespace MacDock
             if (!TryParse(SetCfg.Get("hotkey-launchpad") ?? DefaultLaunchpad, out launchMods, out launchVk)) TryParse(DefaultLaunchpad, out launchMods, out launchVk);
         }
 
-        public static bool TryParse(string text, out int mods, out int vk)
+        // bare: capture shortcuts may also be a single special key, which is what many Fn combinations send.
+        public static bool TryParse(string text, out int mods, out int vk, bool bare = false)
         {
             mods = 0; vk = 0;
             if (string.IsNullOrWhiteSpace(text)) return false;
@@ -88,7 +89,9 @@ namespace MacDock
                 }
             }
             // A bare letter would hijack typing; only function keys may go without a modifier.
-            return vk != 0 && (mods != 0 || (vk >= 0x70 && vk <= 0x87));
+            // PrintScreen, Pause, Insert, Menu, and the browser, volume, media and launch keys.
+            bool special = bare && (vk == 0x2C || vk == 0x13 || vk == 0x2D || vk == 0x5D || (vk >= 0xA6 && vk <= 0xB7));
+            return vk != 0 && (mods != 0 || special || (vk >= 0x70 && vk <= 0x87));
         }
 
         public static string Format(int mods, int vk)

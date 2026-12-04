@@ -58,6 +58,8 @@ namespace MacDock
             return m == null ? "" : m.Title + "|" + m.Playing + "|" + (m.Art == null ? 0 : m.Art.GetHashCode());
         }
 
+        public override bool KeepLook { get { MediaInfo i = Feed.Media; return i != null && i.Art != null; } } // album art
+
         public override void DrawTile(Graphics g, int s)
         {
             MediaInfo m = Feed.Media;
@@ -82,7 +84,7 @@ namespace MacDock
             MediaInfo m = Feed.Media;
             var l = new List<WidgetRow> { WidgetRow.Title("Now Playing") };
             if (m == null) { l.Add(WidgetRow.Line("Nothing is playing", "")); return l; }
-            l.Add(WidgetRow.Entry(m.Art, Clean(m.Title), "", null));
+            l.Add(WidgetRow.Entry(m.Art, Clean(m.Title), "", MediaFeed.OpenPlaying));
             if (!string.IsNullOrEmpty(m.Artist)) l.Add(WidgetRow.Line(Clean(m.Artist), ""));
             l.Add(WidgetRow.Buttons(B("Previous", MediaFeed.Previous), B(m.Playing ? "Pause" : "Play", MediaFeed.TogglePlayPause), B("Next", MediaFeed.Next)));
             return l;

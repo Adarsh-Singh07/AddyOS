@@ -10,6 +10,12 @@ namespace MacDock
         List<MenuEntry> BuildTileMenu(Tile t)
         {
             var list = new List<MenuEntry>();
+            if (t.IsFile) // a search result: nothing to arrange
+            {
+                list.Add(WithIcon("open", MenuEntry.Item("Open", null, () => LaunchTile(t))));
+                list.Add(WithIcon("eye", MenuEntry.Item("Quick Look", "Ctrl+Y", () => LookAt(t))));
+                return list;
+            }
             bool topRow = LaunchpadPins.Contains(PinKey(t));
             MenuEntry pinRow = WithIcon(topRow ? "pin.slash" : "pin", MenuEntry.Item(topRow ? "Unpin from Top Row" : "Pin to Top Row", null, () => TogglePinRow(t)));
             if (t.Folder != null)

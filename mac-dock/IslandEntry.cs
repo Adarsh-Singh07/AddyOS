@@ -152,8 +152,8 @@ namespace MacDock
             double now = watch.Elapsed.TotalSeconds, dt = Math.Min(0.05, Math.Max(0.001, now - lastT));
             lastT = now;
             CheckFocus();
-            sw.Step(targetW, 19, closing ? 1.0 : 0.7, dt);
-            sh.Step(targetH, 19, closing ? 1.0 : 0.7, dt);
+            sw.Step(targetW, 19, 1.0, dt);
+            sh.Step(targetH, 19, 1.0, dt);
             if (closing && sw.Value < idleW + 3 && sh.Value < idleH + 3)
             {
                 if (frames != null) frames.Sleep();
@@ -399,7 +399,7 @@ namespace MacDock
                     bool isCalc = name == "Calculate";
                     var r = new RectangleF(tx, y, tw, th);
                     if (isCalc == calc) Fill(g, r, th / 2f, A(Color.FromArgb(56, 255, 255, 255), a));
-                    g.DrawString(name, small, isCalc == calc ? white : gray, r, mid);
+                    g.DrawStringAA(name, small, isCalc == calc ? white : gray, r, mid);
                     hits.Add(new KeyValuePair<Rectangle, Action>(Rectangle.Round(r), () => SetTab(isCalc)));
                     tx += tw;
                 }
@@ -413,7 +413,7 @@ namespace MacDock
                 {
                     // iOS-style Done: saves what is typed and closes (Esc closes without saving)
                     var done = new RectangleF(field.Right - 56 * Ds, field.Top, 52 * Ds, field.Height);
-                    g.DrawString("Done", small, accent, done, mid);
+                    g.DrawStringAA("Done", small, accent, done, mid);
                     hits.Add(new KeyValuePair<Rectangle, Action>(Rectangle.Round(done), () => { Submit(); Dismiss(); }));
                     inner.Width -= 52 * Ds;
                 }
@@ -421,7 +421,7 @@ namespace MacDock
                 Font f = Typography.FontFor(input, shown);
                 if (shown.Length != text.Length) shown = text; // keep the caret in step
                 if (text.Length == 0)
-                    g.DrawString(calc ? "12% of 80,  10 km to mi,  $20 to inr" : "Note, or “call Sam in 20 min”", input, dim, inner, left);
+                    g.DrawStringAA(calc ? "12% of 80,  10 km to mi,  $20 to inr" : "Note, or “call Sam in 20 min”", input, dim, inner, left);
                 var st = g.Save();
                 g.SetClip(RectangleF.Inflate(inner, 2, 0), CombineMode.Intersect);
                 using (var typo = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
@@ -431,7 +431,7 @@ namespace MacDock
                     float all = text.Length == 0 ? 0 : g.MeasureString(shown, f, 100000, typo).Width;
                     float scroll = Math.Max(0, cx - inner.Width + 4);
                     if (allSelected) Fill(g, new RectangleF(inner.Left - scroll - 2, field.Top + 7 * Ds, all + 4, field.Height - 14 * Ds), 4, A(Color.FromArgb(150, 10, 132, 255), a));
-                    g.DrawString(shown, f, white, new RectangleF(inner.Left - scroll, inner.Top, all + 20, inner.Height), typo);
+                    g.DrawStringAA(shown, f, white, new RectangleF(inner.Left - scroll, inner.Top, all + 20, inner.Height), typo);
                     if (blink % 10 < 5) g.FillRectangle(accent, inner.Left - scroll + cx, field.Top + 9 * Ds, 2, field.Height - 18 * Ds);
                 }
                 g.Restore(st);
@@ -442,14 +442,14 @@ namespace MacDock
                     var r = new RectangleF(p.Left + 22, y, p.Width - 44, 38 * Ds);
                     string t = Typography.Safe(result ?? "");
                     Font rf = g.MeasureString(t, big).Width > r.Width ? input : big;
-                    g.DrawString(t, Typography.FontFor(rf, t), accent, r, right);
+                    g.DrawStringAA(t, Typography.FontFor(rf, t), accent, r, right);
                     string value = result;
                     if (value != null) hits.Add(new KeyValuePair<Rectangle, Action>(Rectangle.Round(r), () => Copy(value)));
                     y += 40 * Ds;
                 }
 
                 string hint = message.Length > 0 ? message : resultNote.Length > 0 ? resultNote : calc ? "Return copies the answer" : "Return saves  ·  add “at 5pm” for a reminder";
-                g.DrawString(Typography.Safe(hint), small, gray, new RectangleF(p.Left + 22, y, p.Width - 44, 20 * Ds), left);
+                g.DrawStringAA(Typography.Safe(hint), small, gray, new RectangleF(p.Left + 22, y, p.Width - 44, 20 * Ds), left);
                 y += 24 * Ds;
 
                 float row = 28 * Ds;
@@ -462,8 +462,8 @@ namespace MacDock
                     if (calc)
                     {
                         string q = Typography.Safe(history[i][0]), ans = Typography.Safe(history[i][1]), raw = history[i][1];
-                        g.DrawString(q, Typography.FontFor(body, q), gray, new RectangleF(r.Left + 10, r.Top, r.Width * 0.5f, r.Height), left);
-                        g.DrawString(ans, Typography.FontFor(body, ans), white, new RectangleF(r.Left + 10 + r.Width * 0.5f, r.Top, r.Width * 0.5f - 20, r.Height), right);
+                        g.DrawStringAA(q, Typography.FontFor(body, q), gray, new RectangleF(r.Left + 10, r.Top, r.Width * 0.5f, r.Height), left);
+                        g.DrawStringAA(ans, Typography.FontFor(body, ans), white, new RectangleF(r.Left + 10 + r.Width * 0.5f, r.Top, r.Width * 0.5f - 20, r.Height), right);
                         hits.Add(new KeyValuePair<Rectangle, Action>(Rectangle.Round(r), () => Copy(raw)));
                     }
                     else
@@ -471,8 +471,8 @@ namespace MacDock
                         IslandNote n = IslandNotes.Items[i];
                         string t = Typography.Safe(n.Text);
                         float ww = n.When.Length > 0 ? 120 * Ds : 0;
-                        g.DrawString(t, Typography.FontFor(body, t), white, new RectangleF(r.Left + 10, r.Top, r.Width - 40 - ww, r.Height), left);
-                        if (ww > 0) g.DrawString(n.When, small, n.Due > DateTime.Now ? (Brush)accent : gray, new RectangleF(r.Right - 30 - ww, r.Top, ww, r.Height), right);
+                        g.DrawStringAA(t, Typography.FontFor(body, t), white, new RectangleF(r.Left + 10, r.Top, r.Width - 40 - ww, r.Height), left);
+                        if (ww > 0) g.DrawStringAA(n.When, small, n.Due > DateTime.Now ? (Brush)accent : gray, new RectangleF(r.Right - 30 - ww, r.Top, ww, r.Height), right);
                         string whole = n.Text;
                         hits.Add(new KeyValuePair<Rectangle, Action>(Rectangle.Round(r), () => Copy(whole)));
                         var x = new RectangleF(r.Right - 24, r.Top + (r.Height - 16) / 2f, 16, 16);

@@ -70,9 +70,40 @@ namespace MacDock
             add("accessibility", "Accessibility", Go("accessibility"));
             add("hearing", "Hearing", Go("hearing"));
             add("timer", "Timer", IslandForm.OpenTimerFromTile);
-            add("calculator", "Calculator", Open("calc.exe"));
+            add("dictation", "Dictation", Dictation.FromTile);
+            add("calculator", "Calculator", () => { if (CalculatorApp.Enabled) CalculatorApp.OpenWindow(); else Open("calc.exe")(); });
+            add("reminders", "Reminders", RemindersApp.OpenWindow);
+            add("calendar", "Calendar", CalendarApp.OpenWindow);
+            add("activity", "Activity Monitor", () => TaskMgr.Open(0));
+            add("quicklook", "Quick Look", () => { if (QuickLook.Enabled) AppSurfaces.PreviewLatest(); });
             add("quicknote", "Quick Note", IslandForm.OpenQuickNoteFromTile);
-            l.Add(new CcTile { Id = "settings", Build = s => new[] { PanelRow.Tile("System Settings", "", "gear", false, false, Open("ms-settings:")) } });
+            add("pcmanager", "PC Manager", PCManagerApp.OpenWindow);
+            l.Add(new CcTile { Id = "gameboost", Build = s => new[] { GameTile() } });
+            l.Add(new CcTile { Id = "hidewidgets", Build = s => new[] { HideWidgetsTile() } });
+            l.Add(new CcTile { Id = "settings", Build = s => new[] { PanelRow.Tile("System", "Settings", "gear", false, false, Open("ms-settings:")) } });
+        }
+
+        static PanelRow HideWidgetsTile()
+        {
+            bool on = DeskWidgets.Hidden;
+            PanelRow tile = PanelRow.Tile("Hide Widgets", on ? "On" : "Off", "hidewidgets", on, true, null);
+            tile.KeepOpen = true;
+            tile.Click = () => { DeskWidgets.SetHidden(!DeskWidgets.Hidden); tile.Active = DeskWidgets.Hidden; tile.Sub = tile.Active ? "On" : "Off"; };
+            return tile;
+        }
+
+        static PanelRow GameTile()
+        {
+            bool on = PcGame.On;
+            PanelRow tile = PanelRow.Tile("Game Boost", on ? "On" : "Off", "gameboost", on, true, null);
+            tile.KeepOpen = true;
+            tile.Click = () =>
+            {
+                bool start = !tile.Active;
+                tile.Active = start; tile.Sub = start ? "On" : "Off";
+                System.Threading.ThreadPool.QueueUserWorkItem(_ => { try { if (start) PcGame.Start(); else PcGame.Stop(); } catch (Exception ex) { Program.Log(ex); } });
+            };
+            return tile;
         }
 
         static string AirDropSub()
@@ -140,7 +171,7 @@ namespace MacDock
 
         static void AirDropPick(string peer)
         {
-            using (var d = new OpenFileDialog { Multiselect = true, Title = "Send with AirDrop" })
+            using (var d = new MacOpenDialog { Multiselect = true, Title = "Send with AirDrop" })
                 if (d.ShowDialog() == DialogResult.OK) NekoDrop.Instance.SendFiles(peer, d.FileNames);
         }
 
@@ -280,6 +311,46 @@ namespace MacDock
                     }
                     g.DrawPolygon(p, teeth);
                     g.DrawEllipse(p, -3.3f, -3.3f, 6.6f, 6.6f);
+                    return true;
+                case "gameboost": // gamecontroller
+                    p.Width = 1.8f;
+                    g.DrawArc(p, -10f, -5.5f, 11f, 11f, 90, 180); g.DrawArc(p, -1f, -5.5f, 11f, 11f, 270, 180);
+                    g.DrawLine(p, -4.5f, -5.5f, 4.5f, -5.5f); g.DrawLine(p, -4.5f, 5.5f, 4.5f, 5.5f);
+                    g.DrawLine(p, -7f, 0f, -2.6f, 0f); g.DrawLine(p, -4.8f, -2.2f, -4.8f, 2.2f);
+                    g.FillEllipse(b, 3f, -1.6f, 3.2f, 3.2f);
+                    return true;
+                case "hidewidgets": // widgets with a slash
+                    p.Width = 1.8f;
+                    using (GraphicsPath one = Round(-9f, -8f, 7.6f, 7.6f, 2.2f)) g.DrawPath(p, one);
+                    using (GraphicsPath two = Round(1.4f, -8f, 7.6f, 7.6f, 2.2f)) g.DrawPath(p, two);
+                    using (GraphicsPath low = Round(-9f, 2.4f, 18f, 6.6f, 2.2f)) g.DrawPath(p, low);
+                    g.DrawLine(p, -9.5f, -10f, 9.5f, 10f);
+                    return true;
+                case "pcmanager": // gauge
+                    p.Width = 2f;
+                    Arc(g, p, 0, 1f, 9.5f, 140, 260);
+                    g.DrawLine(p, 0f, 1f, 4.4f, -3.4f);
+                    return true;
+                case "reminders": // list.bullet
+                    p.Width = 1.8f;
+                    for (int i = 0; i < 3; i++) { g.FillEllipse(b, -9.6f, -8f + i * 6.4f, 3.2f, 3.2f); g.DrawLine(p, -3.2f, -6.4f + i * 6.4f, 9f, -6.4f + i * 6.4f); }
+                    return true;
+                case "calendar": // calendar
+                    p.Width = 1.7f;
+                    using (GraphicsPath box = Round(-9.5f, -9f, 19f, 18.5f, 4f)) g.DrawPath(p, box);
+                    g.DrawLine(p, -9.5f, -3.4f, 9.5f, -3.4f);
+                    for (int row = 0; row < 2; row++)
+                        for (int i = 0; i < 3; i++) g.FillEllipse(b, -6.2f + i * 5.1f, -0.4f + row * 4.2f, 2.2f, 2.2f);
+                    return true;
+                case "activity": // waveform.path.ecg
+                    p.Width = 1.8f;
+                    g.DrawLines(p, Pts(-10.5f, 1f, -5.5f, 1f, -2.8f, -8f, 1.6f, 8f, 4.4f, -2f, 5.8f, 1f, 10.5f, 1f));
+                    return true;
+                case "quicklook": // eye
+                    p.Width = 1.7f;
+                    g.DrawBezier(p, -10.5f, 0f, -5f, -8.6f, 5f, -8.6f, 10.5f, 0f);
+                    g.DrawBezier(p, -10.5f, 0f, -5f, 8.6f, 5f, 8.6f, 10.5f, 0f);
+                    g.FillEllipse(b, -3.2f, -3.2f, 6.4f, 6.4f);
                     return true;
                 case "quicknote": // note.text
                     p.Width = 1.8f;

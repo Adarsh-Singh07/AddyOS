@@ -101,7 +101,7 @@ namespace MacDock
                 try
                 {
                     using (var owner = new Form { TopMost = true, ShowInTaskbar = false, Opacity = 0, StartPosition = FormStartPosition.Manual, Location = new Point(-2000, -2000), Size = new Size(1, 1) })
-                    using (var dlg = new OpenFileDialog { Multiselect = true, Title = "Send files", CheckFileExists = true })
+                    using (var dlg = new MacOpenDialog { Multiselect = true, Title = "Send files", CheckFileExists = true })
                     {
                         owner.Show();
                         if (dlg.ShowDialog(owner) == DialogResult.OK) picked = dlg.FileNames;

@@ -133,7 +133,7 @@ namespace MacDock
                 var plate = new RectangleF(10, b.Height - size.Height - 16, size.Width + 14, size.Height + 6);
                 using (var path = SetUi.Round(plate, plate.Height / 2))
                 using (var shade = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillPath(shade, path);
-                g.DrawString(a.Source, font, Brushes.White, plate.X + 7, plate.Y + 3);
+                g.DrawStringAA(a.Source, font, Brushes.White, plate.X + 7, plate.Y + 3);
             }
             if (drawn || picture == null) lock (thumbs) thumbs[key] = b; // a picture deleted or half written is tried again
             return b;

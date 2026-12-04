@@ -25,32 +25,57 @@ namespace MacDock
 
         void DesktopWidgetSettings()
         {
-            Head("Region");
-            RegionRow(NewCard());
-            Head("Desktop widgets");
+            Head("General");
             SetCard c = NewCard();
-            Toggle(c, "Press and hover animations (widgets and Dynamic Island)", SetCfg.GetBool("widget-press-motion", true), v => SetCfg.SetBool("widget-press-motion", v));
+            Toggle(c, "Hide all widgets", DeskWidgets.Hidden, v => DeskWidgets.SetHidden(v));
+            Link(c, "Edit desktop widgets", null, () => DeskWidgets.OpenGallery());
+            Head("Style and motion");
+            c = NewCard();
             Toggle(c, "Dynamic Island look for expanded widgets", DeskArt.IslandLook, v => SetCfg.SetBool("desktop-widget-island-look", v));
+            Toggle(c, "Press and hover animations (widgets and Dynamic Island)", SetCfg.GetBool("widget-press-motion", true), v => SetCfg.SetBool("widget-press-motion", v));
+            Head("Expanding and stacks");
+            c = NewCard();
             Toggle(c, "Click a widget to expand it", DeskExpand.Enabled, v => { SetCfg.SetBool("desktop-widget-expand", v); if (!v) DeskExpand.Shut(); });
             Toggle(c, "Drag one widget onto another to stack them", DeskWidgets.StacksOn, v => SetCfg.SetBool("desktop-widget-stacks", v));
             Toggle(c, "Smart Stack: change by time of day", DeskWidgets.SmartOn, v => SetCfg.SetBool("desktop-widget-smartstack", v));
-            Link(c, "Edit desktop widgets", null, () => DeskWidgets.OpenGallery());
-            Head("Online desktop widgets");
+        }
+
+        void WidgetDataSettings()
+        {
+            Head("Region");
+            RegionRow(NewCard());
+            Head("Internet widgets");
             SetCard net = NewCard();
             foreach (NetFeed item in DeskNet.All)
             {
                 NetFeed f = item;
                 Toggle(net, f.Name + " (from " + f.Source + ")", f.On, v => { f.On = v; f.Want(true); });
-                Func<int, string> span = m => m < 60 ? m + " min" : m / 60 + " h";
-                SetRow row = null;
-                row = Link(net, f.Name + ": refresh every", span(f.Minutes), () => { f.Minutes = f.Choices[(Array.IndexOf(f.Choices, f.Minutes) + 1) % f.Choices.Length]; row.Value = span(f.Minutes); row.Invalidate(); });
             }
             Note("Off by default; each also needs \"Allow internet features\".");
+            Head("Data refresh");
+            SetCard every = NewCard();
+            foreach (NetFeed item in DeskNet.All)
+            {
+                NetFeed f = item;
+                Func<int, string> span = m => m < 60 ? m + " min" : m / 60 + " h";
+                SetRow row = null;
+                row = Link(every, f.Name + ": refresh every", span(f.Minutes), () => { f.Minutes = f.Choices[(Array.IndexOf(f.Choices, f.Minutes) + 1) % f.Choices.Length]; row.Value = span(f.Minutes); row.Invalidate(); });
+            }
         }
 
         void WidgetsPage()
         {
             DesktopWidgetSettings();
+            Head("Widgets and data");
+            SubPageCard("widgets-gallery", "widgets-data");
+            CaptureLink();
+            Head("AI assistants");
+            SetCard ai = NewCard();
+            Link(ai, "Choose AI assistants", "Island Widgets", () => BeginInvoke((Action)(() => GoTo("island-widgets", true))));
+        }
+
+        void WidgetGalleryPage()
+        {
             var cats = new List<string> { "Productivity", "System", "Media and fun", "Utilities", "Information" };
             cats.AddRange(Widgets.All.Select(x => x.Category).Distinct().Where(x => !cats.Contains(x)).ToList());
             foreach (string cat in cats)
@@ -89,10 +114,6 @@ namespace MacDock
                 place();
             }
             Note("Click a widget to open it; right-click for options.");
-            CaptureLink();
-            Head("AI assistants");
-            SetCard ai = NewCard();
-            Link(ai, "Choose AI assistants", "Island Widgets", () => BeginInvoke((Action)(() => GoTo("island-widgets", true))));
         }
     }
 }

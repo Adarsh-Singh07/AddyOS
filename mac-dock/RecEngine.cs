@@ -166,6 +166,62 @@ namespace MacDock
             }
         }
 
+        // One picture of a window through the same capture path as window recording; null if there is none.
+        public static Bitmap Still(IntPtr window) { return Still(new RecOptions { Window = window, Cursor = false }); }
+        // The same for the monitor with these bounds.
+        public static Bitmap Still(Rectangle monitor) { return Still(new RecOptions { Monitor = monitor, Cursor = false }); }
+
+        static Bitmap Still(RecOptions options)
+        {
+            Bitmap result = null;
+            var t = new Thread(() =>
+            {
+                var e = new RecEngine(options);
+                try
+                {
+                    e.StartCapture();
+                    if (e.arrived.WaitOne(1500)) result = e.Grab();
+                }
+                catch (Exception ex) { Program.Log("Still capture: " + ex.Message); }
+                finally { e.stopping = true; try { e.Release(); } catch (Exception ex) { Program.Log("Window screenshot cleanup: " + ex.Message); } }
+            }) { IsBackground = true, Name = "window shot" };
+            t.SetApartmentState(ApartmentState.MTA);
+            t.Start();
+            return t.Join(4000) ? result : null;
+        }
+
+        Bitmap Grab()
+        {
+            IDirect3DSurface surface;
+            lock (gpu)
+            {
+                Guid surfaceIid = new Guid("cafcb56c-6ac3-4889-bf47-9e23bbd260ec"); // IDXGISurface
+                IntPtr dxgi, inspectable;
+                Check(Marshal.QueryInterface(latest, ref surfaceIid, out dxgi), "Surface");
+                int hr = CreateDirect3D11SurfaceFromDXGISurface(dxgi, out inspectable);
+                Marshal.Release(dxgi);
+                Check(hr, "Surface");
+                surface = (IDirect3DSurface)Wrap(inspectable);
+            }
+            using (surface)
+            using (var soft = WinRt.Wait(Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromSurfaceAsync(surface), 2000))
+            {
+                var buffer = new Windows.Storage.Streams.Buffer((uint)(soft.PixelWidth * soft.PixelHeight * 4));
+                soft.CopyToBuffer(buffer);
+                var bytes = new byte[buffer.Length];
+                using (var reader = DataReader.FromBuffer(buffer)) reader.ReadBytes(bytes);
+                bool blank = true;
+                for (int i = 0; i < bytes.Length; i += 4) if ((bytes[i] | bytes[i + 1] | bytes[i + 2]) != 0) { blank = false; break; }
+                if (blank) return null;
+                for (int i = 3; i < bytes.Length; i += 4) bytes[i] = 255; // the window body is solid; corners are rounded by the caller
+                var bmp = new Bitmap(soft.PixelWidth, soft.PixelHeight, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, bmp.PixelFormat);
+                for (int y = 0; y < bmp.Height; y++) Marshal.Copy(bytes, y * bmp.Width * 4, data.Scan0 + y * data.Stride, bmp.Width * 4);
+                bmp.UnlockBits(data);
+                return bmp;
+            }
+        }
+
         void StartCapture()
         {
             int level;
@@ -249,6 +305,7 @@ namespace MacDock
                     {
                         if (frame == null) return;
                         size = frame.ContentSize;
+                        if (size.Width > 0 && size.Height > 0 && (size.Width != poolSize.Width || size.Height != poolSize.Height)) Blank(latest); // clear before the copy, so this frame survives
                         Guid texIid = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c"); // ID3D11Texture2D
                         IntPtr src;
                         Check(((IDxgiAccess)(object)frame.Surface).GetInterface(ref texIid, out src), "Frame");
@@ -259,11 +316,10 @@ namespace MacDock
                         }
                         finally { Marshal.Release(src); }
                     }
-                    if (o.Window != IntPtr.Zero && size.Width > 0 && size.Height > 0 && (size.Width != poolSize.Width || size.Height != poolSize.Height))
+                    if (size.Width > 0 && size.Height > 0 && (size.Width != poolSize.Width || size.Height != poolSize.Height))
                     {
-                        poolSize = size; // the window was resized: the video keeps its size, the rest stays black
+                        poolSize = size; // window resized or display mode changed (games): the video keeps its size, the rest stays black
                         sender.Recreate(winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
-                        Blank(latest);
                     }
                 }
                 arrived.Set();

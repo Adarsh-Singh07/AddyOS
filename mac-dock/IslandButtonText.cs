@@ -19,7 +19,7 @@ namespace MacDock
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip })
                 {
                 var state = FitText(g, text, font, RectangleF.Inflate(r, -4, 0));
-                g.DrawString(text, font, brush, new RectangleF(r.Left - 4, baseline - ascent, r.Width + 8, font.GetHeight(g) + 4), sf);
+                g.DrawStringAA(text, font, brush, new RectangleF(r.Left - 4, baseline - ascent, r.Width + 8, font.GetHeight(g) + 4), sf);
                 g.Restore(state);
             }
         }

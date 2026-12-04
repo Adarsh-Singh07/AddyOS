@@ -135,12 +135,12 @@ namespace MacDock
                 }
                 if (text.Length == 0 && hint != null)
                     using (var b = new SolidBrush(hintInk))
-                        g.DrawString(hint, font, b, new RectangleF(box.Left + (focused ? 4 : 0), top, box.Width, line), sf);
+                        g.DrawStringAA(hint, font, b, new RectangleF(box.Left + (focused ? 4 : 0), top, box.Width, line), sf);
                 else
                 {
                     string safe = Typography.Safe(text);
                     using (var b = new SolidBrush(ink))
-                        g.DrawString(safe, Typography.FontFor(font, safe), b, new RectangleF(box.Left - scroll, top, 100000, line), sf);
+                        g.DrawStringAA(safe, Typography.FontFor(font, safe), b, new RectangleF(box.Left - scroll, top, 100000, line), sf);
                 }
                 if (focused && BlinkOn)
                     using (var p = new Pen(accent, 1.8f)) g.DrawLine(p, box.Left - scroll + cx + 0.5f, top + 1, box.Left - scroll + cx + 0.5f, top + line - 1);

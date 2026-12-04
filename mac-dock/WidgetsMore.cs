@@ -31,7 +31,7 @@ namespace MacDock
             using (var sf = new StringFormat { Alignment = h, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
             {
                 if (!wrap) sf.FormatFlags = StringFormatFlags.NoWrap;
-                g.DrawString(t ?? "", f, b, r, sf);
+                g.DrawStringAA(t ?? "", f, b, r, sf);
             }
         }
 
@@ -534,6 +534,7 @@ namespace MacDock
         }
 
         public override string Sig() { return shown; }
+        public override bool KeepLook { get { return current != null; } } // a photo stays a photo
 
         public override void DrawTile(Graphics g, int s)
         {
@@ -580,7 +581,7 @@ namespace MacDock
         static void Choose()
         {
             using (var owner = new Form { TopMost = true, ShowInTaskbar = false })
-            using (var d = new FolderBrowserDialog { Description = "Photo Frame folder", SelectedPath = Folder, ShowNewFolderButton = false })
+            using (var d = new MacFolderDialog { Description = "Photo Frame folder", SelectedPath = Folder, ShowNewFolderButton = false })
                 if (d.ShowDialog(owner) == DialogResult.OK) SetCfg.Set("widget-photo-dir", d.SelectedPath, true);
         }
     }

@@ -11,7 +11,7 @@ namespace MacDock
 {
     sealed partial class MissionControl
     {
-        public static bool PanelStyle { get { return SetCfg.Get("launchpad-style") != "classic"; } }
+        public static bool PanelStyle { get { return StyleName == "panel"; } }
         static bool ListSetting { get { return SetCfg.Get("launchpad-view") == "list"; } }
 
         readonly bool panelStyle = PanelStyle; // fixed for this window; a changed setting rebuilds the hidden spare
@@ -132,17 +132,17 @@ namespace MacDock
             if (!ListView)
             {
                 format.Alignment = StringAlignment.Center; format.LineAlignment = StringAlignment.Near;
-                g.DrawString(shown, font, white, new Rectangle(cell.Left + Px(4), icon.Bottom + Px(6), cell.Width - Px(8), Px(22)), format);
+                g.DrawStringAA(shown, font, white, new Rectangle(cell.Left + Px(4), icon.Bottom + Px(6), cell.Width - Px(8), Px(22)), format);
                 return;
             }
             format.Alignment = StringAlignment.Near; format.LineAlignment = StringAlignment.Center;
             int x = icon.Right + Px(18), side = Px(230);
-            g.DrawString(shown, font, white, new Rectangle(x, cell.Top, cell.Right - x - side, cell.Height), format);
+            g.DrawStringAA(shown, font, white, new Rectangle(x, cell.Top, cell.Right - x - side, cell.Height), format);
             string kind = t.Folder != null ? "Folder" : t.IsFile ? "File" : AppCategories.Of(t.Target, t.Name);
             using (var dim = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
             {
                 format.Alignment = StringAlignment.Far;
-                g.DrawString(kind, Typography.FontFor(NameFont, kind), dim, new Rectangle(cell.Right - side, cell.Top, side - Px(48), cell.Height), format);
+                g.DrawStringAA(kind, Typography.FontFor(NameFont, kind), dim, new Rectangle(cell.Right - side, cell.Top, side - Px(48), cell.Height), format);
             }
         }
 
@@ -179,18 +179,6 @@ namespace MacDock
             }
         }
 
-        void DrawScrollThumb(Graphics g, int offset)
-        {
-            if (!panelStyle || maxScroll <= 1) return;
-            Rectangle clip = PanelClip;
-            int track = clip.Height - Px(28), thumb = Math.Max(Px(36), (int)(track * clip.Height / (clip.Height + maxScroll)));
-            int top = clip.Top + Px(6) + (int)((track - thumb) * Math.Max(0, Math.Min(1, offset / maxScroll)));
-            int w = Math.Max(4, Px(7));
-            using (GraphicsPath p = Layered.RoundedRect(new Rectangle(clip.Right - w - Px(5), top, w, thumb), w / 2f))
-            using (var b = new SolidBrush(Color.FromArgb(105, 0, 0, 0)))
-                g.FillPath(b, p);
-        }
-
         // Title row: Applications glyph and name, or the magnifier, the typed text and its completion while searching.
         void DrawPanelHeader(Graphics g)
         {
@@ -223,7 +211,7 @@ namespace MacDock
             using (var ink = new SolidBrush(empty ? Color.FromArgb(135, 255, 255, 255) : Color.White))
             {
                 fmt.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
-                g.DrawString(shown, font, ink, line, fmt);
+                g.DrawStringAA(shown, font, ink, line, fmt);
                 float typed = empty ? 0 : Math.Min(line.Width, g.MeasureString(shown, font, 2000, fmt).Width);
                 caretBox = h; caretCx = tx + typed + (empty ? 0 : 1);
                 caretRect = Rectangle.Intersect(new Rectangle((int)caretCx - 6, h.Top + Px(14), 12, h.Height - Px(28)), new Rectangle(0, 0, surface.Width, surface.Height));
@@ -242,10 +230,10 @@ namespace MacDock
                             g.FillPath(plate, p);
                         fmt.Trimming = StringTrimming.EllipsisCharacter;
                         using (var dim = new SolidBrush(Color.FromArgb(185, 255, 255, 255)))
-                            g.DrawString(rest, rf, dim, new RectangleF(x + 4 * s, h.Top, w + 2, h.Height), fmt);
+                            g.DrawStringAA(rest, rf, dim, new RectangleF(x + 4 * s, h.Top, w + 2, h.Height), fmt);
                     }
                     if (top.Icon == null) CachedIcon(top);
-                    if (top.Icon != null) g.DrawImage(top.Icon, h.Right - Px(54), (int)(cy - 16 * s), Px(32), Px(32));
+                    if (top.Icon != null) g.DrawImage(IconGlass.Of(top.Icon), h.Right - Px(54), (int)(cy - 16 * s), Px(32), Px(32));
                 }
                 else
                 {
@@ -318,13 +306,12 @@ namespace MacDock
             Kick();
         }
 
-        // Open: a short rise that settles like a spring (a hair of overshoot). Close: drops away a few pixels.
+        // Open: a short rise on the ease-out curve, no overshoot. Close: drops away a few pixels.
         int SpringRise()
         {
             if (!panelStyle || prog >= 1 || Motion.Reduced) return 0;
             if (closing) return (int)Math.Round((1 - prog) * Px(8));
-            double t = prog;
-            double left = Math.Exp(-7 * t) * (Math.Cos(5 * t) + 1.4 * Math.Sin(5 * t)) * (1 - t * t * t);
+            double left = (1 - prog) * (1 - prog) * (1 - prog);
             return (int)Math.Round(left * Px(18));
         }
     }

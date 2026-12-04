@@ -40,16 +40,18 @@ namespace MacDock
             if (shotsHooked) return;
             shotsHooked = true;
             ScreenCapture.Taken += OnShot;
+            CaptureAfter.IslandShot = PopShot;
+            CaptureAfter.IslandFile = PopRecording;
         }
 
         void OnShot(Shot s)
         {
             if (IsDisposed || InvokeRequired) { s.Image.Dispose(); return; }
-            if (!Enabled || !ShotsOn)
-            {
-                CaptureCard.Show(s); // takes over s.Image
-                return;
-            }
+            CaptureAfter.Shot(s); // Settings > After capture
+        }
+
+        void KeepShot(Shot s)
+        {
             if (lastShot != null) lastShot.Image.Dispose();
             if (shotThumb != null) shotThumb.Dispose();
             lastShot = s;
@@ -63,13 +65,6 @@ namespace MacDock
             }
             shotAt = DateTime.Now;
             thumbIn.Snap(0);
-            // Open the island on the preview.
-            SelectKey("alerts");
-            stackId = "screenshot";
-            if (IslandStack.On) { var l = IslandStack.Shown(); int i = l.FindIndex(c => c.Id == stackId); if (i >= 0) stackPos.Snap(i); }
-            mode = Mode.Panel;
-            lastHover = DateTime.Now.AddSeconds(4);
-            Wake();
         }
 
         void ShootNow(ShotKind kind)
@@ -124,7 +119,7 @@ namespace MacDock
                     using (var b = new SolidBrush(c.Fade(Color.FromArgb((int)(40 + 50 * Math.Max(0, Math.Min(1, hov))), 255, 255, 255))))
                         g.FillEllipse(b, cx - dd / 2f, cy - dd / 2f, dd, dd);
                     DrawToolGlyph(g, ShotGlyphs[i], cx, cy, 0.9f * c.Scale * dd / d, c.Fade(Color.White));
-                    g.DrawString(ShotNames[i], nameFont, c.Gray, new RectangleF(hit.Left - 4, y + d + 10 * c.Scale, w + 8, 18 * c.Scale), sf);
+                    g.DrawStringAA(ShotNames[i], nameFont, c.Gray, new RectangleF(hit.Left - 4, y + d + 10 * c.Scale, w + 8, 18 * c.Scale), sf);
                 }
                 // delay, destination and the last area again
                 float cw = Math.Min(112 * c.Scale, (r.Width - 40) / 3f), ch = 22 * c.Scale, top = y + 63 * c.Scale, first = r.Left + (r.Width - 3 * cw - 16) / 2f;
@@ -168,7 +163,7 @@ namespace MacDock
             thumbRect = Rectangle.Round(new RectangleF(box.Left, box.Top, maxW + 12, box.Height));
 
             using (var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(shotSaved ? "Saved and copied" : "Copied to clipboard", bodyFont, c.White, new RectangleF(tx, box.Top + 5 * c.Scale, box.Right - 32 - tx, 22 * c.Scale), sf);
+                g.DrawStringAA(shotSaved ? "Saved and copied" : "Copied to clipboard", bodyFont, c.White, new RectangleF(tx, box.Top + 5 * c.Scale, box.Right - 32 - tx, 22 * c.Scale), sf);
             // Open, Folder, Share, Copy, Delete (CaptureActions.cs); a clipboard-only shot has no file to show or delete.
             CaptureAction[] row = shotSaved ? CaptureActions.Saved : CaptureActions.Unsaved;
             string file = lastShot.Path;
@@ -256,8 +251,8 @@ namespace MacDock
             try
             {
                 string f = ShotFile();
-                if (f != null) Process.Start(new ProcessStartInfo(f) { UseShellExecute = true });
                 ClosePanel();
+                if (f != null) { ScreenCapture.WaitSaved(f); CaptureOpen.Open(f); }
             }
             catch (Exception ex) { Program.Log("Island screenshot open: " + ex.Message); }
             return true;

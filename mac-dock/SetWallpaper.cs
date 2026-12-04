@@ -27,11 +27,11 @@ namespace MacDock
         static void DrawScene(Graphics g, int i, RectangleF r)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = SetUi.Round(r, 6.5f)) using (var b = new SolidBrush(Color.FromArgb(255, Color.FromArgb(SceneColours[i])))) g.FillPath(b, path);
+            SideIcons.Tile(g, r, Color.FromArgb(255, Color.FromArgb(SceneColours[i])));
             var state = g.Save();
             g.TranslateTransform(r.X + r.Width / 2, r.Y + r.Height / 2);
             g.ScaleTransform(r.Width / 24f, r.Height / 24f);
-            using (var p = new Pen(Color.White, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var p = new Pen(Color.White, 1.45f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             using (var w = new SolidBrush(Color.White))
                 switch (Scenes[i])
                 {
@@ -71,9 +71,11 @@ namespace MacDock
             if (kind >= FirstScene) { DrawScene(g, kind - FirstScene, r); return; }
             Color[] plate = { Color.Gray, Color.FromArgb(255, 95, 150), Color.FromArgb(10, 132, 255), Color.FromArgb(94, 92, 230), Color.FromArgb(255, 159, 10), Color.FromArgb(48, 176, 100), Color.FromArgb(255, 69, 58), Color.FromArgb(10, 132, 255), Color.FromArgb(142, 142, 147) };
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = SetUi.Round(r, 6.5f)) using (var b = new SolidBrush(plate[kind])) g.FillPath(b, path);
+            SideIcons.Tile(g, r, plate[kind]);
             float x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
-            using (var p = new Pen(Color.White, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            var state = g.Save(); // the symbol scales with its tile, like the sidebar icons
+            g.TranslateTransform(x, y); g.ScaleTransform(r.Width / 24f, r.Height / 24f); g.TranslateTransform(-x, -y);
+            using (var p = new Pen(Color.White, 1.45f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             using (var w = new SolidBrush(Color.White))
             {
                 if (kind == Pictures)
@@ -90,6 +92,7 @@ namespace MacDock
                 else if (kind == Cloud) WallBadge.Cloud(g, p, x, y, 1);
                 else if (kind == Trash) { g.DrawLine(p, x - 6, y - 4, x + 6, y - 4); g.DrawLine(p, x - 2, y - 6.5f, x + 2, y - 6.5f); g.DrawLines(p, new[] { new PointF(x - 4.5f, y - 4), new PointF(x - 3.5f, y + 6.5f), new PointF(x + 3.5f, y + 6.5f), new PointF(x + 4.5f, y - 4) }); }
             }
+            g.Restore(state);
         }
     }
 
@@ -257,7 +260,7 @@ namespace MacDock
             Drill(c, RowSymbol.Clock, "Auto change", WpAuto.On ? "Every " + WpAuto.Intervals[WpAuto.Interval].ToLowerInvariant() : "Off", () => GoTo("wallpaper-auto", true));
             Drill(c, RowSymbol.Folder, "Choose from file...", null, () =>
             {
-                using (var d = new OpenFileDialog())
+                using (var d = new MacOpenDialog())
                 {
                     d.Title = "Choose a wallpaper";
                     d.Filter = "Images (*.jpg;*.jpeg;*.png;*.bmp;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.gif|All files (*.*)|*.*";
@@ -527,26 +530,40 @@ namespace MacDock
             row.Sub = by;
         }
 
+        // One credit group is open at a time. All of them open at once made a page over 40,000 px tall, which Windows
+        // cannot lay out (the bottom turned black) and which is far too long to snapshot for smooth scrolling.
+        string openCredits = "";
+
+        void CreditGroup(string title, int count, Action<SetCard> fill)
+        {
+            if (count == 0) return;
+            bool open = openCredits == title;
+            SetRow row = Drill(NewCard(), RowSymbol.People, title, count + (count == 1 ? " credit" : " credits"), () => { openCredits = openCredits == title ? "" : title; RebuildWallpaper(); });
+            row.Down = open;
+            if (open) fill(NewCard());
+        }
+
         void WallpaperCreditsPage()
         {
-            foreach (var group in WpStore.All.GroupBy(p => p.Group == "day" ? "Time of day: " + p.Set : "Photo Stills").OrderByDescending(g => g.Key))
+            Head("Photographers and licences");
+            var daySets = WpStore.All.Where(p => p.Group == "day").Select(p => p.Set).Distinct().OrderBy(s => s).ToList(); // three groups: one list of all of them is too tall to scroll smoothly
+            foreach (var group in WpStore.All.GroupBy(p => p.Group == "day" ? "Time of day " + (daySets.IndexOf(p.Set) * 3 / daySets.Count + 1) + " of 3" : "Stills: " + (string.IsNullOrEmpty(p.Set) ? "Featured" : p.Set)).OrderByDescending(g => g.Key))
             {
-                Head(group.Key);
-                SetCard card = NewCard();
-                foreach (var p in group)
+                var photos = group.ToList();
+                CreditGroup(group.Key, photos.Count, card =>
                 {
-                    int m = Array.IndexOf(new[] { "dawn", "noon", "afternoon", "night" }, p.Moment);
-                    string name = m >= 0 ? Wallpapers.DayNames[m] : p.File.EndsWith("-dark.jpg") ? p.Title + " (dark)" : p.Title;
-                    CreditRow(card, name, p.By + "  ·  " + p.Licence, p.Page);
-                }
+                    foreach (var p in photos)
+                    {
+                        int m = Array.IndexOf(new[] { "dawn", "noon", "afternoon", "night" }, p.Moment);
+                        string name = m >= 0 ? p.Set + " " + Wallpapers.DayNames[m].ToLowerInvariant() : p.File.EndsWith("-dark.jpg") ? p.Title + " (dark)" : p.Title;
+                        CreditRow(card, name, p.By + "  ·  " + p.Licence, p.Page);
+                    }
+                });
             }
 
-            Head("Online gallery");
             string[] saved = WpPlace.OnlineFiles().Select(f => Path.ChangeExtension(f, ".txt")).Where(File.Exists).ToArray();
-            if (saved.Length == 0) Note("Nothing downloaded yet.");
-            else
+            CreditGroup("Online gallery", saved.Length, card =>
             {
-                SetCard card = NewCard();
                 foreach (string file in saved)
                 {
                     // title, "Photographer: x", "Licence: name address", "Source: address" (written by WpOnline.Download)
@@ -558,15 +575,11 @@ namespace MacDock
                     string page = l[3].Replace("Source: ", "");
                     CreditRow(card, l[0], l[1].Replace("Photographer: ", "") + "  ·  " + licence, page.StartsWith("https://") ? page : null);
                 }
-            }
+            });
+            if (saved.Length == 0) Note("Nothing downloaded from the online gallery yet.");
 
-            Head("Aerial videos");
             var clips = Aerial.All.FindAll(a => a.Now == Aerial.State.Ready);
-            if (clips.Count > 0)
-            {
-                SetCard card = NewCard();
-                foreach (var a in clips) CreditRow(card, a.Name, a.Source + "  ·  aerial video", null);
-            }
+            CreditGroup("Aerial videos", clips.Count, card => { foreach (var a in clips) CreditRow(card, a.Name, a.Source + "  ·  aerial video", null); });
             Note("Aerial videos belong to Apple, Amazon, Jetson Creative and Robin Fourcade.");
             Note("Preview pictures come from aerial-videos.netlify.app.");
 

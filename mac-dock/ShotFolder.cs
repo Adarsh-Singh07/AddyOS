@@ -69,7 +69,7 @@ namespace MacDock
                 try
                 {
                     using (var owner = new Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, Opacity = 0, Size = new Size(1, 1), StartPosition = FormStartPosition.CenterScreen })
-                    using (var d = new FolderBrowserDialog { Description = "Choose where MacDock saves screenshots (any drive)", ShowNewFolderButton = true })
+                    using (var d = new MacFolderDialog { Description = "Choose where MacDock saves screenshots (any drive)", ShowNewFolderButton = true })
                     {
                         if (Directory.Exists(Current)) d.SelectedPath = Current;
                         owner.Show(); owner.Activate();

@@ -221,7 +221,7 @@ namespace MacDock
             {
                 string names = string.Join("\r\n", o.Files.Take(6).Select(f => Clean(f)).ToArray()) + (o.Files.Count > 6 ? "\r\n+" + (o.Files.Count - 6) + " more" : "");
                 string size = o.Total == null ? "" : "\r\nSize: " + (o.Total.Value / 1048576.0).ToString("0.0") + " MB";
-                bool yes = MessageBox.Show("\"" + Clean(o.Sender) + "\" (unverified name) wants to send you " + o.Files.Count + (o.Files.Count == 1 ? " file" : " files") + ":\r\n\r\n" + names + size + "\r\n\r\nAccept?\r\nSaved to: " + Folder,
+                bool yes = MacBox.Show("\"" + Clean(o.Sender) + "\" (unverified name) wants to send you " + o.Files.Count + (o.Files.Count == 1 ? " file" : " files") + ":\r\n\r\n" + names + size + "\r\n\r\nAccept?\r\nSaved to: " + Folder,
                     "AirDrop", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, (MessageBoxOptions)0x40000) == DialogResult.Yes;
                 Queue(() => Send(Command("answer", "id", o.Id, "accept", yes)));
             }) { IsBackground = true };

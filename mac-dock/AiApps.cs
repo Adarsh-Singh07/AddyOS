@@ -212,6 +212,25 @@ namespace MacDock
             g.Restore(state);
         }
 
+        // The same tile in the chosen App icon style, for the dock widgets and their panel.
+        static readonly Dictionary<string, Bitmap> plain = new Dictionary<string, Bitmap>();
+        public static void StyledTile(Graphics g, AiEntry e, RectangleF r)
+        {
+            if (!IconGlass.Styled) { Tile(g, e, r); return; }
+            string key = e.Id + "|" + e.Name + "|" + e.Back.ToArgb();
+            Bitmap source;
+            if (!plain.TryGetValue(key, out source))
+            {
+                plain[key] = source = new Bitmap(128, 128, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using (Graphics sg = Graphics.FromImage(source)) Tile(sg, e, new RectangleF(0, 0, 128, 128));
+            }
+            GraphicsState state = g.Save();
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(IconGlass.Of(source), r);
+            g.Restore(state);
+        }
+
         static Color A(Color c, int alpha) { return Color.FromArgb(c.A * alpha / 255, c); }
 
         static Pen Round(Color c, float width) { return new Pen(c, width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }; }
@@ -325,7 +344,7 @@ namespace MacDock
                         using (var f = Typography.Pixel(px, FontStyle.Bold, t))
                         using (var b = new SolidBrush(white))
                         using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                            g.DrawString(t, f, b, new RectangleF(-20, 2, 140, 100), sf);
+                            g.DrawStringAA(t, f, b, new RectangleF(-20, 2, 140, 100), sf);
                         break;
                     }
             }
