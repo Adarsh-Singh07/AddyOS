@@ -2,11 +2,414 @@
 
 A macOS-style desktop shell for Windows 11, written in C# (WinForms). It builds with the compiler that ships with Windows, so no SDK is needed.
 
-![MacDock on a MacBook Pro mockup](screenshots/v3.2/mockups/desktop.png)
-
 By [@gadgetcue](https://github.com/gadgetcue) · [YouTube](https://www.youtube.com/@gadgetcue) · [Instagram](https://www.instagram.com/gadgetcue) · Telegram
 
 See the [changelog](CHANGELOG.md) for what's new in v3.4.0.
+
+![MacDock desktop: menu bar, Dynamic Island, widgets and Dock](docs/v3.4/mockups/desktop.png)
+
+![Dock magnification](docs/v3.4/mockups/clip-magnify.gif)
+
+All pictures and clips are real captures of v3.4 on Windows 11, shown in a MacBook mockup. Private details are blurred.
+
+## What's new in 3.4
+- **Island timer**: a ruler to set the time, a running view and a compact dial in the pill. One timer and stopwatch shared with the desktop widgets; alert tones are off by default.
+- **Hover and press animation** on desktop widgets and the Dynamic Island.
+- **Launchpad**: All Apps and Hidden categories, and single apps can be hidden.
+- **Now Playing**: choose your music app; Play with nothing playing opens it.
+- **StandBy and screensaver**: a Wallpaper style, with a home-to-lock transition.
+- **Wallpapers**: time-of-day sets, aerial clips, your own download location and an optional Memory saver.
+- **File Share** is faster, with list, grid and stack views and a choice of save folder.
+- Fixes for uninstall prompts, Island swipes and more: see the [changelog](CHANGELOG.md).
+
+![Hover and press animation on widgets](docs/v3.4/mockups/clip-press.gif)
+
+## Feature tour
+
+### Dock
+Magnification, running indicators, drag to reorder, drop files on apps, folders as Fan, Grid or List, minimized-window thumbnails, position lock and a working Recycle Bin.
+
+![Magnified Dock](docs/v3.4/mockups/dock-magnify.png)
+
+### Genie minimize and maximize
+Windows are drawn into their Dock thumbnail and flow back out.
+
+![Genie minimize and restore](docs/v3.4/mockups/clip-genie.gif)
+
+![Maximize animation](docs/v3.4/mockups/clip-maximize.gif)
+
+### Mission Control, window previews and Stage Manager
+Mission Control lays out the open windows. Hovering or clicking a Dock icon can preview its windows. Stage Manager keeps the front app centred with recent apps on the left.
+
+![Mission Control](docs/v3.4/mockups/clip-mission.gif)
+
+![Mission Control, still](docs/v3.4/mockups/mission-control.png)
+
+<img src="docs/v3.4/mockups/settings-windows-stage.png" width="49%" alt="Stage Manager settings"> <img src="docs/v3.4/mockups/settings-windows-previews.png" width="49%" alt="Window preview settings">
+
+### Launchpad and Spotlight
+Categories, folders, renaming, hiding and uninstall, in three styles (Settings > Launchpad > Launchpad style): **Applications panel** (default), **Classic** and **Full screen**. Spotlight (Win+Space by default) searches from the keyboard.
+
+**Applications panel**
+
+![Launchpad](docs/v3.4/mockups/launchpad.png)
+
+![Launchpad opening and closing](docs/v3.4/mockups/clip-launchpad.gif)
+
+**Classic** (rendered off screen, without the live blur)
+
+![Classic Launchpad style](docs/v3.4/mockups/launchpad-classic.png)
+
+**Full screen** (rendered off screen, without the live blur)
+
+![Full screen Launchpad style](docs/v3.4/mockups/launchpad-fullscreen.png)
+
+<img src="docs/v3.4/mockups/settings-launchpad.png" width="49%" alt="Launchpad settings">
+
+### Dynamic Island
+A pill at the top for media, notifications, power events, timers, clipboard history and files, with a sliding tab bar and Smart Stack cards.
+
+![Island expanding into Now Playing and lyrics](docs/v3.4/mockups/clip-island.gif)
+
+![Island with music player and calendar](docs/v3.4/mockups/island.png)
+
+![Island clipboard tab](docs/v3.4/mockups/island-clipboard.png)
+
+#### Music player (Now Playing)
+Cover art, scrubber, favourite, volume, output picker, and optional lyrics from LRCLIB.
+
+![Now Playing in the Island](docs/v3.4/mockups/island-nowplaying.png)
+
+![Media card in Control Center](docs/v3.4/mockups/control-center-media.png)
+
+#### Siri-style assistant
+Type, or speak after clicking the microphone. It runs on your PC; an optional on-device model is downloaded only when you ask.
+
+![Assistant answering a sum](docs/v3.4/mockups/island-siri.png)
+
+### Notification banners and phone notifications
+Windows notifications appear as macOS-style banners. Android (KDE Connect, or Bluetooth for calls and SMS) and iPhone (Bluetooth) notifications can show in the Island.
+
+![A demo notification banner](docs/v3.4/mockups/notification-banner.png)
+
+<img src="docs/v3.4/mockups/settings-phone.png" width="49%" alt="Phone notification settings">
+
+### Control Center
+Wi-Fi, Bluetooth, File Share, Focus, Night Light, mirroring, screen recording, media, display and sound.
+
+![Control Center](docs/v3.4/mockups/control-center.png)
+
+![Opening Control Center and Edit Controls](docs/v3.4/mockups/clip-control-center.gif)
+
+#### Edit Controls (customisation)
+Add, remove, resize and rearrange tiles: pick from the gallery, drag them into place, or drag a corner to resize.
+
+![Edit Controls window](docs/v3.4/mockups/control-center-edit.png)
+
+### Menu bar
+Per-app menus, readouts, draggable status items, and panels for weather, world clock, calendar, sound, battery, Wi-Fi and Bluetooth.
+
+<img src="docs/v3.4/mockups/menu-weather.png" width="32%" alt="Weather"> <img src="docs/v3.4/mockups/menu-worldclock.png" width="32%" alt="World Clock"> <img src="docs/v3.4/mockups/menu-calendar.png" width="32%" alt="Calendar">
+
+<img src="docs/v3.4/mockups/menu-sound.png" width="32%" alt="Sound"> <img src="docs/v3.4/mockups/menu-wifi.png" width="32%" alt="Wi-Fi"> <img src="docs/v3.4/mockups/menu-bluetooth.png" width="32%" alt="Bluetooth">
+
+<img src="docs/v3.4/mockups/menu-battery.png" width="32%" alt="Battery">
+
+### Desktop widgets
+Over 40 kinds in three sizes. Online widgets are off until you turn them on.
+
+#### Customising widgets
+Open the **Edit Widgets** gallery to add a widget in a chosen size, drag to move and snap, right-click to resize or remove, and drop one widget onto another to stack them.
+
+![Edit Widgets gallery](docs/v3.4/mockups/widget-gallery.png)
+
+![Widget edit mode](docs/v3.4/mockups/widget-edit.png)
+
+#### Calendar widget
+Click it to expand the month with your events and holidays.
+
+![Expanded Calendar widget](docs/v3.4/mockups/widget-calendar-expanded.png)
+
+### Apps
+#### Activity Monitor (task manager)
+CPU, memory, disk, network and GPU by process.
+
+![Activity Monitor](docs/v3.4/mockups/app-activity-monitor.png)
+
+#### Calendar
+Day, week, month and year views.
+
+![Calendar app](docs/v3.4/mockups/app-calendar.png)
+
+#### Notes and Reminders
+Notes with formatting, folders and sharing (note text blurred here); Reminders with lists and dates.
+
+<img src="docs/v3.4/mockups/app-notes.png" width="49%" alt="Notes"> <img src="docs/v3.4/mockups/app-reminders.png" width="49%" alt="Reminders">
+
+#### Calculator, Quick Look and PC Manager
+<img src="docs/v3.4/mockups/app-calculator.png" width="30%" alt="Calculator">
+
+![Quick Look](docs/v3.4/mockups/app-quick-look.png)
+
+![PC Manager](docs/v3.4/mockups/app-pc-manager.png)
+
+#### Everything included
+Activity Monitor, Quick Look, Notes, Calculator, Reminders, Calendar, PC Manager, Control Center editor, Settings, Launchpad, Stage Manager, StandBy screensaver, dictation, emoji, avatar and GIF picker, screenshots and screen recording, phone notifications, AI app shortcuts (opens an installed assistant or its web page), File Share (any browser on the same Wi-Fi), LocalSend, and image and PDF tools (Reduce File Size, Convert File).
+
+### Screenshots and screen recording
+Select an area, window or preset size; the picture appears as a floating thumbnail. The recording toolbar captures a display, window or area.
+
+![Selecting and capturing an area](docs/v3.4/mockups/clip-screenshot.gif)
+
+![Selection tool](docs/v3.4/mockups/screenshot-select.png)
+
+![Screenshot pop-up](docs/v3.4/mockups/screenshot-popup.png)
+
+![Recording toolbar](docs/v3.4/mockups/record-toolbar.png)
+
+### Dictation and emoji
+Voice typing recognised on your PC (Settings > Dictation), and an emoji picker with GIFs and emoji suggestions.
+
+![Dictation bubble](docs/v3.4/mockups/dictation.png)
+
+<img src="docs/v3.4/mockups/emoji.png" width="360" alt="Emoji picker">
+
+### Wallpaper
+Time-of-day sets, aerial videos, real photo categories and an online gallery. Downloads happen only when you ask.
+
+![Wallpaper settings with Featured photos](docs/v3.4/mockups/settings-wallpaper-featured.png)
+
+### StandBy screensaver
+Two widgets side by side, full-screen clock faces, calendar, now playing, weather and photos.
+
+![StandBy: music and calendar](docs/v3.4/mockups/standby-music-calendar.png)
+
+![StandBy: date and calendar](docs/v3.4/mockups/standby-clock-calendar.png)
+
+![StandBy: now playing](docs/v3.4/mockups/standby-now-playing.png)
+
+## Settings
+The sidebar has these pages. Open a group to see them.
+
+Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Alerts, Pop-ups, Gestures, Internet and Advanced; Menu Bar Clock and Account, System Status, Tools, Apps, System Readouts, Item Order and Tray Icons; Dictation Speech Engine and Advanced; Widgets Region and Internet Data; Screensaver Photos and Video; Wallpaper Aerial Videos, Credits, Auto Change and Download Location; Wi-Fi Networks, Bluetooth Devices, Hotspot, VPN and IP, Sound Devices, App Notifications, App Permissions, Start with Windows and Installed Apps.
+
+<details>
+<summary><b>MacDock</b>: General, Appearance, Icons, Profile, Advanced, About MacDock</summary>
+
+**General**
+
+<img src="docs/v3.4/mockups/settings-general.png" width="560" alt="General settings">
+
+**Appearance**
+
+<img src="docs/v3.4/mockups/settings-appearance.png" width="560" alt="Appearance settings">
+
+**Icons**
+
+<img src="docs/v3.4/mockups/settings-icons.png" width="560" alt="Icons settings">
+
+**Profile**
+
+<img src="docs/v3.4/mockups/settings-profile.png" width="560" alt="Profile settings">
+
+**Advanced**
+
+<img src="docs/v3.4/mockups/settings-advanced.png" width="560" alt="Advanced settings">
+
+**About MacDock**
+
+<img src="docs/v3.4/mockups/settings-about.png" width="560" alt="About MacDock settings">
+
+</details>
+
+<details>
+<summary><b>Desktop & Dock</b>: Dock, Windows & Previews, MacDock Apps, Stage Manager, Minimizing, Window Previews, Launchpad, Widgets, Choose Widgets</summary>
+
+**Dock**
+
+<img src="docs/v3.4/mockups/settings-dock.png" width="560" alt="Dock settings">
+
+**Windows & Previews**
+
+<img src="docs/v3.4/mockups/settings-windows.png" width="560" alt="Windows & Previews settings">
+
+**MacDock Apps**
+
+<img src="docs/v3.4/mockups/settings-windows-apps.png" width="560" alt="MacDock Apps settings">
+
+**Stage Manager**
+
+<img src="docs/v3.4/mockups/settings-windows-stage.png" width="560" alt="Stage Manager settings">
+
+**Minimizing**
+
+<img src="docs/v3.4/mockups/settings-windows-minimize.png" width="560" alt="Minimizing settings">
+
+**Window Previews**
+
+<img src="docs/v3.4/mockups/settings-windows-previews.png" width="560" alt="Window Previews settings">
+
+**Launchpad**
+
+<img src="docs/v3.4/mockups/settings-launchpad.png" width="560" alt="Launchpad settings">
+
+**Widgets**
+
+<img src="docs/v3.4/mockups/settings-widgets.png" width="560" alt="Widgets settings">
+
+**Choose Widgets**
+
+<img src="docs/v3.4/mockups/settings-widgets-gallery.png" width="560" alt="Choose Widgets settings">
+
+</details>
+
+<details>
+<summary><b>Wallpaper & Screensaver</b>: Wallpaper, Online Gallery, Screensaver, StandBy</summary>
+
+**Wallpaper**
+
+<img src="docs/v3.4/mockups/settings-wallpaper.png" width="560" alt="Wallpaper settings">
+
+**Online Gallery**
+
+<img src="docs/v3.4/mockups/settings-wallpaper-online.png" width="560" alt="Online Gallery settings">
+
+**Screensaver**
+
+<img src="docs/v3.4/mockups/settings-screensaver.png" width="560" alt="Screensaver settings">
+
+**StandBy**
+
+<img src="docs/v3.4/mockups/settings-screensaver-standby.png" width="560" alt="StandBy settings">
+
+</details>
+
+<details>
+<summary><b>Menu Bar & Island</b>: Menu Bar, Controls, Control Center, Dynamic Island, Now Playing, Siri, Phone notifications</summary>
+
+**Menu Bar**
+
+<img src="docs/v3.4/mockups/settings-menubar.png" width="560" alt="Menu Bar settings">
+
+**Controls**
+
+<img src="docs/v3.4/mockups/settings-menubar-controls.png" width="560" alt="Controls settings">
+
+**Control Center**
+
+<img src="docs/v3.4/mockups/settings-controlcenter.png" width="560" alt="Control Center settings">
+
+**Dynamic Island**
+
+<img src="docs/v3.4/mockups/settings-island.png" width="560" alt="Dynamic Island settings">
+
+**Now Playing**
+
+<img src="docs/v3.4/mockups/settings-island-nowplaying.png" width="560" alt="Now Playing settings">
+
+**Siri**
+
+<img src="docs/v3.4/mockups/settings-island-siri.png" width="560" alt="Siri settings">
+
+**Phone notifications**
+
+<img src="docs/v3.4/mockups/settings-phone.png" width="560" alt="Phone notifications settings">
+
+</details>
+
+<details>
+<summary><b>Tools</b>: Screenshots & Recording, Screen Recording, Dictation, Shortcuts & Gestures, Touchpad Gestures</summary>
+
+**Screenshots & Recording**
+
+<img src="docs/v3.4/mockups/settings-capture.png" width="560" alt="Screenshots & Recording settings">
+
+**Screen Recording**
+
+<img src="docs/v3.4/mockups/settings-capture-recording.png" width="560" alt="Screen Recording settings">
+
+**Dictation**
+
+<img src="docs/v3.4/mockups/settings-dictation.png" width="560" alt="Dictation settings">
+
+**Shortcuts & Gestures**
+
+<img src="docs/v3.4/mockups/settings-shortcuts.png" width="560" alt="Shortcuts & Gestures settings">
+
+**Touchpad Gestures**
+
+<img src="docs/v3.4/mockups/settings-touchpad.png" width="560" alt="Touchpad Gestures settings">
+
+</details>
+
+<details>
+<summary><b>Windows System pages</b>: Network & Bluetooth, Devices, Notifications & Focus, Display & Sound, Personalization, Accessibility, Privacy & Security, Power & Battery, Storage & System, Keyboard, Mouse & Touchpad, Apps, Accounts, Time & Language, Windows Update, File Explorer, About This PC</summary>
+
+**Network & Bluetooth**
+
+<img src="docs/v3.4/mockups/settings-sys-network.png" width="560" alt="Network & Bluetooth settings">
+
+**Devices**
+
+<img src="docs/v3.4/mockups/settings-sys-devices.png" width="560" alt="Devices settings">
+
+**Notifications & Focus**
+
+<img src="docs/v3.4/mockups/settings-sys-notif.png" width="560" alt="Notifications & Focus settings">
+
+**Display & Sound**
+
+<img src="docs/v3.4/mockups/settings-sys-display.png" width="560" alt="Display & Sound settings">
+
+**Personalization**
+
+<img src="docs/v3.4/mockups/settings-sys-personal.png" width="560" alt="Personalization settings">
+
+**Accessibility**
+
+<img src="docs/v3.4/mockups/settings-sys-access.png" width="560" alt="Accessibility settings">
+
+**Privacy & Security**
+
+<img src="docs/v3.4/mockups/settings-sys-privacy.png" width="560" alt="Privacy & Security settings">
+
+**Power & Battery**
+
+<img src="docs/v3.4/mockups/settings-sys-power.png" width="560" alt="Power & Battery settings">
+
+**Storage & System**
+
+<img src="docs/v3.4/mockups/settings-sys-system.png" width="560" alt="Storage & System settings">
+
+**Keyboard, Mouse & Touchpad**
+
+<img src="docs/v3.4/mockups/settings-sys-input.png" width="560" alt="Keyboard, Mouse & Touchpad settings">
+
+**Apps**
+
+<img src="docs/v3.4/mockups/settings-sys-apps.png" width="560" alt="Apps settings">
+
+**Accounts**
+
+<img src="docs/v3.4/mockups/settings-sys-accounts.png" width="560" alt="Accounts settings">
+
+**Time & Language**
+
+<img src="docs/v3.4/mockups/settings-sys-time.png" width="560" alt="Time & Language settings">
+
+**Windows Update**
+
+<img src="docs/v3.4/mockups/settings-sys-update.png" width="560" alt="Windows Update settings">
+
+**File Explorer**
+
+<img src="docs/v3.4/mockups/settings-sys-files.png" width="560" alt="File Explorer settings">
+
+**About This PC**
+
+<img src="docs/v3.4/mockups/settings-sys-about.png" width="560" alt="About This PC settings">
+
+</details>
 
 ## Installation guide
 **Requirements:** Windows 11 (Windows 10 mostly works), x64, .NET Framework 4.x (already part of Windows). No admin rights and no SDK needed.
@@ -44,67 +447,6 @@ You do not have to take our word for it:
 **If Defender quarantined it:** Windows Security > Virus & threat protection > Protection history > select the item > Actions > **Restore** (or Allow on device). To stop it being re-flagged, add an exclusion: Virus & threat protection > Manage settings > Exclusions > Add or remove exclusions > Add an exclusion > Folder > `%LOCALAPPDATA%\MacDock`. Then run the installer again.
 
 **Help us:** you can report the false positive to Microsoft at <https://www.microsoft.com/en-us/wdsi/filesubmission> (choose "Software developer", upload the exe). Each accepted report improves detection for everyone.
-## New in 3.2
-
-### Dynamic Island
-![Dynamic Island with the Siri-style assistant](docs/v3.2/island.gif)
-
-A Siri-style assistant (type, or speak after clicking the microphone; it runs on your PC), a sliding tab bar, iOS-style Reminders and multi-note Quick Note.
-
-![Dynamic Island, Focus tab](screenshots/v3.2/mockups/island.png)
-
-![Siri-style assistant](screenshots/v3.2/mockups/siri.png)
-
-### Genie effect
-![Genie minimize and restore](docs/v3.2/genie.gif)
-
-### Control Center
-Rebuilt Edit Controls, many new tiles, expandable Media, Sound and Display cards, wireless display and external monitor brightness.
-
-![Control Center](screenshots/v3.2/mockups/control-center.png)
-
-### Launchpad
-Redesigned, with folders, categories and renaming.
-
-![Launchpad](screenshots/v3.2/mockups/launchpad.png)
-
-### Desktop widgets
-Over 40 widgets in three sizes: clocks, calendar, weather, reminders, notes, music, calculator, timers, system, stocks, gold rate, cricket, mutual funds and more. Click one to expand it, stack them, and arrange them from the Edit Widgets gallery. Online widgets are off until you turn them on.
-
-![Desktop widgets](screenshots/v3.2/mockups/widgets.png)
-
-### Wallpapers and StandBy screensaver
-Five original MacDock wallpapers with light and dark versions, and a screensaver with iPhone-style StandBy clock faces, calendar, weather, now playing and photos.
-
-![MacDock wallpapers](screenshots/v3.2/mockups/wallpapers.png)
-
-### And more
-Stage Manager, screen recording and a screenshot pop-up, touchpad gestures with three-finger drag, iPhone Share, World Clock, calendar, weather, drag-to-reorder menu bar icons, mouse-wheel volume and brightness, Dock position lock, and a What's New screen.
-
-<img src="screenshots/v3.2/whats-new.png" width="520" alt="What's New in MacDock 3.2">
-
-MP4 versions of the clips: [Dynamic Island](docs/v3.2/island.mp4), [Genie](docs/v3.2/genie.mp4).
-
-## Features- **Dock**: magnification, running indicators, drag to reorder, drop files on apps, and a working Recycle Bin. Pins live in `dock.txt` (apps, folders, files, websites, `ms-settings:` links).
-- **Genie minimize**: windows are sucked into their dock icon and flow back out, drawn from live window thumbnails.
-- **Top menu bar**: Apple-style menu, per-app menus, CPU/RAM readout, Wi-Fi, Bluetooth, volume, battery, clock, and optional hiding of the Windows taskbar.
-- **Dynamic Island**: a small pill at the top that springs open for notifications, power events, now-playing media and a hover peek.
-- **Window previews**: hover a dock icon to see live thumbnails of its windows (DWM); click one to focus it.
-- **Clipboard history**: the Dynamic Island keeps recent copied items so you can peek and re-copy them.
-- **Notifications**: Windows notifications are read straight from the system database, so they show up instantly.
-- **Control Center**: Wi-Fi, Bluetooth, AirDrop-style tile, Focus, display brightness and sound sliders, using real Windows APIs.
-- **Mission Control and Launchpad**: overview of every open window plus an All Apps page; add apps to the dock by dragging.
-- **Touchpad gestures**: macOS-style multi-finger gestures on a Precision Touchpad (Settings > Touchpad Gestures, off by default).
-- **Spotlight**: global hotkey search.
-- **Settings app**: dock, theme and icon options.
-- **Icon packs**: `.icns` icon packs in `icons/` and `dark-icons/`, with optional macosicons.com lookup, a "Use original app icons" master switch and your own custom pack (folder or .zip).
-- **Web apps**: Brave, Edge and Chrome "Install as app" windows are treated as their own apps.
-- **LocalSend**: AirDrop-style file sharing with nearby devices, with a device-picker popup, an Explorer "Send with LocalSend" right-click entry, and automatic port fallback.
-- **Downloads and folder fan**: dock folders open as a Fan, Grid or List, with folder colors, rename and drag to the Recycle Bin.
-- **Media tile and more Control Center tiles**: now-playing artwork and title, Night light, Project, Battery saver, Airplane mode.
-- **Fullscreen aware**: the dock, bar and island hide for fullscreen apps.
-- **Native glass**: DWM background blur on the dock, bar, menus and panels.
-
 ## Memory use
 Since v3.0 MacDock no longer trims its working set and keeps up to 150 MB resident, so Task Manager shows more than the older figures below.
 
@@ -127,6 +469,9 @@ An optional macosicons.com API key goes in `dock.txt` as `@macosicons-key = YOUR
 MacDock is free, with no ads and no tracking. If it saves you time, you can buy me a coffee: scan the QR with any UPI app.
 
 <img src="docs/support/donate-card.png" width="270" alt="UPI QR support card">
+
+## Privacy
+MacDock has no account, analytics or telemetry. It contacts other systems only for these features: LocalSend and iPhone Share (your local network); update check (GitHub); weather and location (Open-Meteo, BigDataCloud, ipwho.is); stocks, rates, sports, news and other online widgets (Yahoo Finance, IBJA, ESPN, AMFI, CoinGecko, BBC, Google News, OpenStreetMap, Cloudflare); currency and translation (open.er-api.com, MyMemory); lyrics (LRCLIB); icons and favicons (macosicons.com, Google); wallpapers (Unsplash, Wikimedia Commons, Apple's video host); emoji GIFs (Wikimedia Commons); model downloads (GitHub, Hugging Face). Each service's own privacy policy applies to those requests.
 
 ## Credits
 Fonts: Inter (SIL Open Font License). Icons in `icons/` and `dark-icons/` belong to their respective authors.
