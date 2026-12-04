@@ -10,7 +10,7 @@ See the [changelog](CHANGELOG.md) for what's new in v3.4.0.
 
 ![Dock magnification](docs/v3.4/mockups/clip-magnify.gif)
 
-All pictures and clips are real captures of v3.4 on Windows 11, shown in a MacBook mockup. Private details are blurred.
+All pictures and clips are real captures of v3.4 on Windows 11, shown in a MacBook mockup.
 
 ## What's new in 3.4
 - **Island timer**: a ruler to set the time, a running view and a compact dial in the pill. One timer and stopwatch shared with the desktop widgets; alert tones are off by default.
@@ -134,7 +134,7 @@ Day, week, month and year views.
 ![Calendar app](docs/v3.4/mockups/app-calendar.jpg)
 
 #### Notes and Reminders
-Notes with formatting, folders and sharing (note text blurred here); Reminders with lists and dates.
+Notes with formatting, folders and sharing; Reminders with lists and dates.
 
 <img src="docs/v3.4/mockups/app-notes.jpg" width="49%" alt="Notes"> <img src="docs/v3.4/mockups/app-reminders.jpg" width="49%" alt="Reminders">
 
