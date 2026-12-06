@@ -75,6 +75,11 @@ namespace AddyOS
         static DateTime lastModelsFetchUtc = DateTime.MinValue;
         static readonly Dictionary<string, DateTime> quotaCooldowns = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         static System.Diagnostics.Stopwatch connectTimer;
+        static System.Diagnostics.Stopwatch textTurnTimer;
+        static DateTime lastSpeechDetectedUtc = DateTime.MinValue;
+        static bool turnAwaitingFirstByte;
+        static bool turnFromSpeech;
+        static long lastTurnLatencyMs;
         static bool pendingWakeGreeting;
         static volatile bool dismissScheduled;
 
@@ -356,6 +361,39 @@ namespace AddyOS
             get { return SetCfg.GetBool("addy-ptt", false); }
             set { SetCfg.SetBool("addy-ptt", value); }
         }
+        public static bool GroundingOn
+        {
+            get { return SetCfg.GetBool("addy-web-grounding", false); }
+            set { SetCfg.SetBool("addy-web-grounding", value); }
+        }
+        public static long LastTurnLatencyMs { get { return lastTurnLatencyMs; } }
+
+        static void MarkTextTurnStart()
+        {
+            textTurnTimer = System.Diagnostics.Stopwatch.StartNew();
+            turnFromSpeech = false;
+            turnAwaitingFirstByte = true;
+        }
+
+        static void MarkSpeechChunkActive()
+        {
+            lastSpeechDetectedUtc = DateTime.UtcNow;
+            turnFromSpeech = true;
+            turnAwaitingFirstByte = true;
+        }
+
+        static void RecordFirstResponseIfPending(string kind)
+        {
+            if (!turnAwaitingFirstByte) return;
+            turnAwaitingFirstByte = false;
+            long ms = 0;
+            if (turnFromSpeech && lastSpeechDetectedUtc != DateTime.MinValue)
+                ms = Math.Max(0, (long)(DateTime.UtcNow - lastSpeechDetectedUtc).TotalMilliseconds);
+            else if (textTurnTimer != null)
+                ms = textTurnTimer.ElapsedMilliseconds;
+            lastTurnLatencyMs = ms;
+            Program.Log("[TURN] User turn -> first " + kind + " in " + ms + " ms (model=" + activeConnectedModel + ")");
+        }
 
         public static void SetPttHeld(bool held)
         {
@@ -483,6 +521,7 @@ namespace AddyOS
         static void SendRealtimeText(string text)
         {
             lastActivity = DateTime.UtcNow;
+            MarkTextTurnStart();
             SetState(AddyLiveState.Thinking, "Thinking...");
             SendJson(new Dictionary<string, object>
             {
@@ -523,7 +562,7 @@ namespace AddyOS
         {
             if (string.IsNullOrEmpty(reason)) return false;
             string l = reason.ToLowerInvariant();
-            return l.Contains("quota") || l.Contains("resource_exhausted") || l.Contains("resource exhausted") || l.Contains("rate limit");
+            return l.Contains("quota") || l.Contains("resource_exhausted") || l.Contains("resource exhausted") || l.Contains("rate limit") || l.Contains("prepayment") || l.Contains("credits are depleted");
         }
 
         static bool IsCoolingDown(string modelId)
@@ -721,9 +760,18 @@ namespace AddyOS
                         }
                     }
                 };
-                if (!compatibleSetup && (ExtendedThinking || modelId.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) >= 0))
+                bool isGemini25 = modelId.IndexOf("2.5", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!compatibleSetup)
                 {
-                    genCfg["thinkingConfig"] = new Dictionary<string, object> { { "thinkingLevel", "low" } };
+                    if (isGemini25)
+                    {
+                        int budget = (ExtendedThinking || modelId.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) >= 0) ? 1024 : 0;
+                        genCfg["thinkingConfig"] = new Dictionary<string, object> { { "thinkingBudget", budget } };
+                    }
+                    else if (ExtendedThinking || modelId.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        genCfg["thinkingConfig"] = new Dictionary<string, object> { { "thinkingLevel", "low" } };
+                    }
                 }
 
                 var setup = new Dictionary<string, object>
@@ -751,7 +799,7 @@ namespace AddyOS
                             {
                                 { "disabled", false },
                                 { "endOfSpeechSensitivity", "END_SENSITIVITY_HIGH" },
-                                { "silenceDurationMs", 400 }
+                                { "silenceDurationMs", 300 }
                             }
                         }
                     };
@@ -804,7 +852,7 @@ namespace AddyOS
                 if (preSetupClose)
                 {
                     string low = (closeReason ?? "").ToLowerInvariant();
-                    needsCompat = !compatibleSetup && (low.Contains("invalidargument") || low.Contains("invalid argument") || low.Contains("1007") || low.Contains("unknown field") || low.Contains("behavior") || low.Contains("google_search") || low.Contains("googlesearch") || low.Contains("thinking") || low.Contains("realtimeinputconfig") || low.Contains("automaticactivitydetection"));
+                    needsCompat = !compatibleSetup && (low.Contains("invalidargument") || low.Contains("invalid argument") || low.Contains("invalidpayloaddata") || low.Contains("not supported") || low.Contains("1007") || low.Contains("unknown field") || low.Contains("behavior") || low.Contains("google_search") || low.Contains("googlesearch") || low.Contains("thinking") || low.Contains("realtimeinputconfig") || low.Contains("automaticactivitydetection"));
                     shouldFallback = !needsCompat;
                     return false;
                 }
@@ -929,10 +977,11 @@ namespace AddyOS
                     if (lv != null) lv(CurrentLevel);
                     if (!setupDone || token.IsCancellationRequested || micMuted) return;
                     if (PushToTalk && !pttHeld) return;
-                    // Echo Guard: gate mic while speaker is actively outputting + snappy 160ms tail unless Headset mode is on.
-                    if (EchoGuardActive && ((speaker != null && speaker.IsPlaying) || (DateTime.UtcNow - lastSpeakerAudio).TotalMilliseconds < 160))
+                    // Echo Guard: gate mic while speaker is actively outputting + snappy 140ms tail unless Headset mode is on.
+                    if (EchoGuardActive && ((speaker != null && speaker.IsPlaying) || (DateTime.UtcNow - lastSpeakerAudio).TotalMilliseconds < 140))
                         return;
                     if (rms > 0.02f) lastActivity = DateTime.UtcNow;
+                    if (rms > 0.045f) MarkSpeechChunkActive();
                     SendJson(new Dictionary<string, object>
                     {
                         { "realtimeInput", new Dictionary<string, object>
@@ -1110,6 +1159,7 @@ namespace AddyOS
 
             if (msg.TryGetValue("toolCall", out v))
             {
+                RecordFirstResponseIfPending("toolCall");
                 var tc = v as Dictionary<string, object>;
                 Action<Dictionary<string, object>> handler = ToolCallReceived;
                 if (tc != null && handler != null) handler(tc);
@@ -1125,6 +1175,8 @@ namespace AddyOS
                 if (sc.TryGetValue("interrupted", out interrupted) && interrupted is bool && (bool)interrupted)
                 {
                     if (speaker != null) speaker.Flush();
+                    Action tcCb = TurnCompleted;
+                    if (tcCb != null) tcCb();
                     SetState(AddyLiveState.Listening, StateLabel());
                 }
 
@@ -1153,6 +1205,7 @@ namespace AddyOS
                     object txt;
                     if (ot != null && ot.TryGetValue("text", out txt) && txt is string && ((string)txt).Length > 0)
                     {
+                        RecordFirstResponseIfPending("transcript");
                         Action<string> cb = ModelTranscript;
                         if (cb != null) cb((string)txt);
                     }
@@ -1182,6 +1235,7 @@ namespace AddyOS
                                         byte[] pcm = Convert.FromBase64String((string)b64);
                                         if (pcm.Length > 0 && speaker != null)
                                         {
+                                            RecordFirstResponseIfPending("audio");
                                             SetState(AddyLiveState.Speaking, "Speaking");
                                             speaker.Enqueue(pcm);
                                         }
@@ -1242,6 +1296,8 @@ namespace AddyOS
         static string ShortError(string msg)
         {
             if (string.IsNullOrEmpty(msg)) return "Could not connect to Gemini Live.";
+            if (msg.IndexOf("prepayment", StringComparison.OrdinalIgnoreCase) >= 0 || msg.IndexOf("credits are depleted", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Gemini API credits depleted. Check AI Studio billing.";
             if (msg.IndexOf("401", StringComparison.OrdinalIgnoreCase) >= 0 || msg.IndexOf("403", StringComparison.OrdinalIgnoreCase) >= 0)
                 return "Invalid Gemini API key. Check Settings > Addy.";
             if (msg.Length > 96) return msg.Substring(0, 96) + "...";
@@ -1485,7 +1541,7 @@ namespace AddyOS
                         waveOutUnprepareHeader(handle, hdrPtrs[i], hdrSize);
                         if (dataPins[i].IsAllocated) dataPins[i].Free();
                         inFlight[i] = false;
-                        activeCount = Math.Max(0, activeCount - 1);
+                        lock (qGate) activeCount = Math.Max(0, activeCount - 1);
                     }
 
                     // Submit queued PCM chunks into free slots.
@@ -1498,11 +1554,17 @@ namespace AddyOS
                         dataPins[i] = GCHandle.Alloc(chunk, GCHandleType.Pinned);
                         var h = new WAVEHDR { lpData = dataPins[i].AddrOfPinnedObject(), dwBufferLength = (uint)chunk.Length };
                         Marshal.StructureToPtr(h, hdrPtrs[i], false);
-                        waveOutPrepareHeader(handle, hdrPtrs[i], hdrSize);
-                        waveOutWrite(handle, hdrPtrs[i], hdrSize);
-                        inFlight[i] = true;
-                        activeCount++;
-                        try { onRms(ComputeRms(chunk, chunk.Length)); } catch { }
+                        if (waveOutPrepareHeader(handle, hdrPtrs[i], hdrSize) == 0 && waveOutWrite(handle, hdrPtrs[i], hdrSize) == 0)
+                        {
+                            inFlight[i] = true;
+                            lock (qGate) activeCount++;
+                            try { onRms(ComputeRms(chunk, chunk.Length)); } catch { }
+                        }
+                        else
+                        {
+                            try { waveOutUnprepareHeader(handle, hdrPtrs[i], hdrSize); } catch { }
+                            if (dataPins[i].IsAllocated) dataPins[i].Free();
+                        }
                     }
 
                     bool empty;

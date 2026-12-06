@@ -68,6 +68,7 @@ namespace AddyOS
         // Width of the invisible resize border Windows adds around a sizable window.
         int FrameBorder()
         {
+            if (FormBorderStyle == FormBorderStyle.None) return 0;
             uint dpi = GetDpiForWindow(Handle);
             return GetSystemMetricsForDpi(32, dpi) + GetSystemMetricsForDpi(92, dpi);
         }

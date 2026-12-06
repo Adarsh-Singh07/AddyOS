@@ -51,7 +51,24 @@ namespace AddyOS
             Action<float> onLiveLevel;
             bool liveHooked;
             bool showHistory;
+            bool newUserTurnPending = true, newModelTurnPending = true, savedCurrentTurn;
             string rollingCaption = "";
+
+            static string TailCaption(string text, int maxChars)
+            {
+                string s = RegexWhitespace(text);
+                if (s.Length <= maxChars) return s;
+                int start = s.Length - maxChars;
+                int space = s.IndexOf(' ', start);
+                if (space > start && space < s.Length - 12) start = space + 1;
+                return "\u2026" + s.Substring(start).TrimStart();
+            }
+
+            static string RegexWhitespace(string text)
+            {
+                if (string.IsNullOrEmpty(text)) return "";
+                return System.Text.RegularExpressions.Regex.Replace(text.Trim(), @"\s+", " ");
+            }
 
             public override void Opened()
             {
@@ -82,29 +99,56 @@ namespace AddyOS
                     if (st == AddyLiveState.Connecting || st == AddyLiveState.Thinking) { thinking = true; listening = false; streaming = false; askedAt = clock.Elapsed.TotalSeconds; }
                     else if (st == AddyLiveState.Listening) { listening = true; thinking = false; }
                     else if (st == AddyLiveState.Speaking) { listening = false; thinking = false; streaming = true; byModel = true; }
-                    else if (st == AddyLiveState.Error) { listening = false; thinking = false; streaming = false; answer = msg ?? "Connection error."; flash = 1; until = clock.Elapsed.TotalSeconds + 15; }
+                    else if (st == AddyLiveState.Error) { listening = false; thinking = false; streaming = false; answer = msg ?? "Connection error."; rollingCaption = TailCaption(answer, 72); flash = 1; until = clock.Elapsed.TotalSeconds + 15; }
                     else if (st == AddyLiveState.Idle) { listening = false; thinking = false; streaming = false; }
+                    S.Changed();
                 });
                 onUserTrans = txt => Post(() =>
                 {
-                    if (streaming && answer.Length > 0 && asked.Length > 0) { AddyTalk.Add(asked, answer); asked = ""; answer = ""; streaming = false; }
+                    if (newUserTurnPending)
+                    {
+                        if (!savedCurrentTurn && asked.Length > 0 && answer.Length > 0) AddyTalk.Add(asked, answer);
+                        asked = "";
+                        answer = "";
+                        rollingCaption = "";
+                        streaming = false;
+                        savedCurrentTurn = false;
+                        newUserTurnPending = false;
+                        newModelTurnPending = true;
+                    }
                     asked = (asked + txt).TrimStart();
-                    rollingCaption = asked;
+                    rollingCaption = TailCaption(asked, 72);
                     toEnd = true;
+                    S.Changed();
                 });
                 onModelTrans = txt => Post(() =>
                 {
+                    if (newModelTurnPending)
+                    {
+                        answer = "";
+                        rollingCaption = "";
+                        savedCurrentTurn = false;
+                        newModelTurnPending = false;
+                    }
                     if (thinking) flash = 1;
                     thinking = false; listening = false; streaming = true; byModel = true;
                     answer = (answer + txt).TrimStart();
-                    rollingCaption = answer;
+                    rollingCaption = TailCaption(answer, 72);
                     toEnd = true;
+                    S.Changed();
                 });
                 onTurnDone = () => Post(() =>
                 {
                     streaming = false;
-                    if (asked.Length > 0 && answer.Length > 0) AddyTalk.Add(asked, answer);
+                    if (!savedCurrentTurn && asked.Length > 0 && answer.Length > 0)
+                    {
+                        AddyTalk.Add(asked, answer);
+                        savedCurrentTurn = true;
+                    }
+                    newUserTurnPending = true;
+                    newModelTurnPending = true;
                     until = clock.Elapsed.TotalSeconds + 3;
+                    S.Changed();
                 });
                 onLiveLevel = lv =>
                 {
@@ -127,6 +171,9 @@ namespace AddyOS
                 HookLive();
                 turn++;
                 showHistory = false;
+                newUserTurnPending = true;
+                newModelTurnPending = true;
+                savedCurrentTurn = false;
                 rollingCaption = "";
                 asked = ""; answer = ""; pending = null; searched = ""; input.Clear();
                 thinking = true; listening = false; streaming = false;
@@ -203,7 +250,7 @@ namespace AddyOS
                 IslandForm f = sheetOwner;
                 if (text.Length == 0 || f == null) return;
                 int mine = ++turn;
-                byModel = false; searched = ""; asked = text; answer = ""; pending = null; thinking = true; streaming = false; askedAt = clock.Elapsed.TotalSeconds; input.Clear(); S.ScrollTop();
+                byModel = false; searched = ""; asked = text; answer = ""; rollingCaption = ""; newUserTurnPending = false; newModelTurnPending = true; savedCurrentTurn = false; pending = null; thinking = true; streaming = false; askedAt = clock.Elapsed.TotalSeconds; input.Clear(); S.ScrollTop();
                 try
                 {
                     f.AddyRun(text,

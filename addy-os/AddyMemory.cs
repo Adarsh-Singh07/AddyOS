@@ -14,7 +14,7 @@ namespace AddyOS
 {
     static class AddyMemory
     {
-        const int MaxCharsPerFile = 3500;
+        const int MaxCharsPerFile = 1400;
         static readonly object gate = new object();
 
         public static string AssistantName
@@ -83,7 +83,7 @@ namespace AddyOS
             "- **Proactive memory:** Use `remember_fact` whenever Boss mentions useful preferences, ongoing projects, contacts, or routines.\r\n\r\n" +
             "## Behavior & Safety\r\n" +
             "- **Honest & grounded:** Never invent results or actions you did not execute.\r\n" +
-            "- **Confirm before high-impact actions:** Always ask brief confirmation before restarting, shutting down, or closing apps with potentially unsaved work.\r\n" +
+            "- **Confirm before destructive actions:** Always ask brief confirmation before restarting or shutting down; execute app launches, switches, closes, media, and settings right away.\r\n" +
             "- **Instant dismiss:** If Boss says bye, close, stop, or go to sleep, give a quick acknowledgment like \"Got it, Boss\" and call `dismiss_assistant`.\r\n";
 
         public static string BuildWakeGreetingCue()
@@ -155,11 +155,10 @@ namespace AddyOS
                 memory = ReadTrimmed(MemoryPath, MaxCharsPerFile).Replace("{ASSISTANT_NAME}", name);
             }
             var sb = new StringBuilder();
-            sb.AppendLine("Your assistant name is \"" + name + "\" (the user addresses you as \"" + WakePhrase + "\" or \"" + name + "\"). Always identify as " + name + ".");
-            sb.AppendLine("Current local date and time: " + DateTime.Now.ToString("dddd, d MMMM yyyy, h:mm tt") + ".");
-            sb.AppendLine("Platform: Windows 11 desktop running AddyOS.");
-            string brainSummary = AddyBrainStore.FormatTopMemories(12);
-            string reminderSummary = AddyBrainStore.UpcomingSummary(6);
+            sb.AppendLine("You are \"" + name + "\" (wake: \"" + WakePhrase + "\") on Windows 11 AddyOS. Address user as Boss. Speak concisely (1-2 natural sentences). Use tools immediately when asked.");
+            sb.AppendLine("Now: " + DateTime.Now.ToString("ddd d MMM yyyy h:mm tt") + ".");
+            string brainSummary = AddyBrainStore.FormatTopMemories(8);
+            string reminderSummary = AddyBrainStore.UpcomingSummary(5);
             if (persona.Length > 0) { sb.AppendLine(); sb.AppendLine(persona); }
             if (user.Length > 0) { sb.AppendLine(); sb.AppendLine(user); }
             if (memory.Length > 0) { sb.AppendLine(); sb.AppendLine(memory); }

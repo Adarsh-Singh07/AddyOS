@@ -1970,7 +1970,7 @@ namespace AddyOS
         {
             Program.Mark = "SET apply-theme"; SetUi.Apply(SetUi.WantDark()); Program.Mark = "SET form-props";
             Text = "AddyOS Settings";
-            FormBorderStyle = FormBorderStyle.Sizable;
+            FormBorderStyle = FormBorderStyle.None;
             MaximizeBox = true; MinimizeBox = true;
             try { Icon = DockForm.LogoIcon(); ShowIcon = true; } catch { }
             StartPosition = FormStartPosition.CenterScreen;
@@ -2344,6 +2344,15 @@ namespace AddyOS
             }
         }
 
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (e.Button != MouseButtons.Left || e.Y >= TopH) return;
+            if (TrafficLights.HitTest(e.Location, TlStartX, TlCenterY) >= 0) return;
+            if (e.X >= SideW + 14 && e.X < SideW + 72 && e.Y >= 17 && e.Y < 45) return;
+            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
@@ -2411,6 +2420,8 @@ namespace AddyOS
             try
             {
                 DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+                int corner = WindowState == FormWindowState.Maximized ? 1 : 2; // DWMWA_WINDOW_CORNER_PREFERENCE (DWMWCP_ROUND = 2)
+                DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
                 int cap = SetUi.Content.R | (SetUi.Content.G << 8) | (SetUi.Content.B << 16); // COLORREF: caption + border blend with the page
                 int txt = SetUi.Text.R | (SetUi.Text.G << 8) | (SetUi.Text.B << 16);
                 DwmSetWindowAttribute(Handle, 35, ref cap, sizeof(int)); // DWMWA_CAPTION_COLOR
@@ -2468,6 +2479,22 @@ namespace AddyOS
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x0084 && WindowState == FormWindowState.Normal) // WM_NCHITTEST: borderless 5px resize edges
+            {
+                long lp = m.LParam.ToInt64();
+                Point pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                const int edge = 5;
+                bool l = pt.X < edge, r = pt.X >= ClientSize.Width - edge;
+                bool t = pt.Y < edge, b = pt.Y >= ClientSize.Height - edge;
+                if (t && l) { m.Result = (IntPtr)13; return; }
+                if (t && r) { m.Result = (IntPtr)14; return; }
+                if (b && l) { m.Result = (IntPtr)16; return; }
+                if (b && r) { m.Result = (IntPtr)17; return; }
+                if (l) { m.Result = (IntPtr)10; return; }
+                if (r) { m.Result = (IntPtr)11; return; }
+                if (t) { m.Result = (IntPtr)12; return; }
+                if (b) { m.Result = (IntPtr)15; return; }
+            }
             if (m.Msg == 0x0001) Window = m.HWnd; // WM_CREATE
             if (m.Msg == 0x0112) // WM_SYSCOMMAND: maximize (button, title bar double click) and restore down move smoothly
             {
@@ -4210,7 +4237,7 @@ namespace AddyOS
                     }
                     Head("About AddyOS");
                     c = NewCard();
-                    Info(c, "Version", Application.ProductVersion);
+                    Info(c, "Version", typeof(SettingsForm).Assembly.GetName().Version.ToString(3));
                     Info(c, "Credits", null).Sub = Credits.Line; // under the title, wrapped, so it is never cut off
                     Link(c, "What's New...", null, () => WhatsNewForm.Open());
                     Link(c, "Welcome tour...", null, () => OnboardingForm.Open());

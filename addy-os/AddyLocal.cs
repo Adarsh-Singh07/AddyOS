@@ -155,6 +155,7 @@ namespace AddyOS
                 return true;
             }, "Could not change model.");
             Toggle(api, "Extended Thinking (thinkingConfig / low)", AddyLive.ExtendedThinking, v => { AddyLive.ExtendedThinking = v; BuildPage("island-addy"); });
+            Toggle(api, "Built-in Google Search grounding (slower turns)", AddyLive.GroundingOn, v => { AddyLive.GroundingOn = v; });
             activeModelRow = Info(api, "Active / selected model", AddyLive.ActiveModelName);
             int vi = Math.Max(0, Array.IndexOf(AddyLive.Voices, AddyLive.VoiceName));
             PickerRow(api, assistantName + " voice", AddyLive.Voices, vi, i => { AddyLive.VoiceName = AddyLive.Voices[i]; return true; }, "Could not change voice.");
@@ -164,6 +165,7 @@ namespace AddyOS
             Head("Diagnostics & Debug Log");
             SetCard diag = NewCard();
             Info(diag, "Live state", AddyLive.StateLabel());
+            Info(diag, "Last turn latency", AddyLive.LastTurnLatencyMs > 0 ? AddyLive.LastTurnLatencyMs + " ms" : "—");
             Info(diag, "Microphone device", AddyLive.MicDeviceName);
             Link(diag, "View Diagnostics & Live Log...", null, () => AddyDiagnosticsForm.ShowViewer(this));
             Note("Inspect live WebSocket status, discovered Live models, mic device, and recent dock.log entries in one click.");
@@ -257,6 +259,7 @@ namespace AddyOS
             sb.AppendLine("Wake Status      : " + AddyWake.StatusText);
             sb.AppendLine("Gemini Key Saved : " + (SecretsStore.Has(SecretsStore.GeminiApiKey) ? "Yes (DPAPI encrypted)" : "No"));
             sb.AppendLine("Live State       : " + AddyLive.CurrentState + " (" + AddyLive.StateLabel() + ")");
+            sb.AppendLine("Last Turn TTFA   : " + (AddyLive.LastTurnLatencyMs > 0 ? AddyLive.LastTurnLatencyMs + " ms" : "(none)"));
             sb.AppendLine("Model Selection  : " + AddyLive.ModelSelection);
             sb.AppendLine("Active Model     : " + AddyLive.ActiveModelName);
             sb.AppendLine("Discovered Live  : " + string.Join(", ", AddyLive.DiscoveredModels().ToArray()));

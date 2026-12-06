@@ -15,7 +15,14 @@
 
 ---
 
-## ✨ What's New in AddyOS v1.2.0
+## ✨ What's New in AddyOS v1.2.1
+
+- **Sub-5s Conversational Turn Latency**: Disables Gemini 2.5 thinking overhead (`thinkingBudget: 0`), disables heavy turn-by-turn `googleSearch` grounding by default (moved to fast explicit `web_search` tool + toggleable in **Settings > Addy**), compacts `systemInstruction` + tool schemas, lowers `silenceDurationMs` to `300ms`, tightens `140ms` Echo Guard, fixes `WaveOutStream` return/slot tracking, and logs per-turn TTFA (`[TURN]`) telemetry in `dock.log` and Diagnostics.
+- **Unfrozen Live Transcription Captions**: Turn-scoped transcript reset on turn boundaries and interruptions with word-boundary `TailCaption` scrolling — consecutive turns update live cleanly while complete turns go to the `≡` History drawer.
+- **Direct Autoplay `play_media` & Upgraded Desktop Control**: Resolves top YouTube `watch?v=<id>&autoplay=1` videos directly and supports Spotify track URI resolution + foreground play triggering; removes confirmation blocks on `close_application` (supporting `"this app"`/`"current window"` + `EnumTopWindows` UWP/desktop matching) and adds `switch_app`, `tab_and_app_control`, `type_text`, `open_system_utility`, and `web_search`.
+- **Clean Borderless `AddyOS Settings` Window**: Removes duplicate Windows `— □ ×` chrome via `FormBorderStyle.None` + `DWMWA_WINDOW_CORNER_PREFERENCE` rounded corners, 5px `WM_NCHITTEST` resize edges, draggable header + double-click maximize, leaving only macOS Traffic Lights.
+
+## ✨ Earlier in v1.2.0
 
 - **Ultra-Low Latency Wake (`<400ms` cached connect)**: Remembers your last working Gemini Live model (`@addy-last-good-model`), puts quota-exhausted models on a 30-minute cooldown, caches `/v1beta/models` discovery for 24 hours, tunes `automaticActivityDetection` (`END_SENSITIVITY_HIGH`, `400ms` silence) + `40ms` PCM mic capture + crisp `160ms` Echo Guard, and fixes `RebuildItems` UI stalls & 60fps pacing.
 - **"Yes Boss" Time-Aware Persona & Wake Greeting**: Local clock-aware greeting right on wake (*Morning / Afternoon / Evening / Late Night*), ultra-concise 1–2 sentence action-first responses, and proactive memory capture.
@@ -447,7 +454,7 @@ AddyOS replaces upstream local GGUF inference with **Addy**, a real-time convers
 **Only one AddyOS install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\AddyOS`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
 
 ### Single-file installer or Portable ZIP
-1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.0-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
+1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.1-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
 2. Double-click `AddyOS-Setup.exe` (or extract the zip and run `AddyOS.exe` / `Install.bat`). If SmartScreen says "Windows protected your PC" for the unsigned binary, click **More info > Run anyway**.
 3. Setup stops any running AddyOS, installs to `%LOCALAPPDATA%\AddyOS`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, configures GPU preference, asks whether to start at sign-in, and launches AddyOS.
 4. Silent install: `AddyOS-Setup.exe /S`.

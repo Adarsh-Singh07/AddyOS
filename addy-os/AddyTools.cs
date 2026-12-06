@@ -29,6 +29,13 @@ namespace AddyOS
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+        delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+        [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
         [StructLayout(LayoutKind.Sequential)]
         struct RECT { public int Left, Top, Right, Bottom; }
@@ -49,130 +56,152 @@ namespace AddyOS
         {
             var decls = new object[]
             {
-                Decl("remember_fact", "Save a persistent preference, note, project detail, or user fact into Addy's long-term Brain (brain.json & MEMORY.md).",
+                Decl("remember_fact", "Save a fact, note, or preference to long-term Brain.",
                     Props(
-                        Prop("category", "string", "Short category label such as Preferences, Projects, People, Routines, or Facts."),
-                        Prop("fact", "string", "Concise single-line fact or preference to remember."),
-                        Prop("importance", "integer", "Importance from 1 (low) to 5 (critical). Defaults to 3.")
+                        Prop("category", "string", "Preferences, Projects, People, Routines, or Facts."),
+                        Prop("fact", "string", "Concise fact to remember."),
+                        Prop("importance", "integer", "1 to 5 (default 3).")
                     ), new[] { "fact" }, !compatible),
 
-                Decl("recall_memories", "Search Addy's persistent long-term Brain for relevant saved facts, preferences, or project notes.",
-                    Props(Prop("query", "string", "Topic or keywords to search for in long-term memory.")),
+                Decl("recall_memories", "Search long-term Brain for saved facts or notes.",
+                    Props(Prop("query", "string", "Search keywords.")),
                     new[] { "query" }, !compatible),
 
-                Decl("forget_fact", "Remove matching saved facts or entries from long-term memory.",
-                    Props(Prop("topic", "string", "Keyword or phrase identifying the memory line(s) to forget.")),
+                Decl("forget_fact", "Delete matching saved memories.",
+                    Props(Prop("topic", "string", "Keyword or phrase to remove.")),
                     new[] { "topic" }, !compatible),
 
-                Decl("set_volume", "Set the Windows master output volume (0-100) or mute/unmute sound.",
+                Decl("set_volume", "Set master volume (0-100) or mute/unmute.",
                     Props(
-                        Prop("level", "integer", "Target volume percentage from 0 to 100."),
-                        Prop("mute", "boolean", "Optional true to mute or false to unmute.")
+                        Prop("level", "integer", "0 to 100."),
+                        Prop("mute", "boolean", "True to mute, false to unmute.")
                     ), null, !compatible),
 
-                Decl("set_brightness", "Set the main display brightness percentage (0-100).",
-                    Props(Prop("level", "integer", "Target brightness percentage from 0 to 100.")),
+                Decl("set_brightness", "Set display brightness (0-100).",
+                    Props(Prop("level", "integer", "0 to 100.")),
                     new[] { "level" }, !compatible),
 
-                Decl("toggle_dark_mode", "Turn Windows and AddyOS Dark Mode on or off, or toggle if omitted.",
-                    Props(Prop("enabled", "boolean", "True for Dark Mode, false for Light Mode. Omit to toggle.")), null, !compatible),
+                Decl("toggle_dark_mode", "Toggle or set Dark Mode.",
+                    Props(Prop("enabled", "boolean", "True for Dark, false for Light.")), null, !compatible),
 
-                Decl("toggle_dnd", "Turn Do Not Disturb / Focus mode on or off, optionally with a duration in minutes.",
+                Decl("toggle_dnd", "Toggle or set Do Not Disturb mode.",
                     Props(
-                        Prop("enabled", "boolean", "True to enable Do Not Disturb, false to turn it off. Omit to toggle."),
-                        Prop("minutes", "integer", "Optional auto-end duration in minutes.")
+                        Prop("enabled", "boolean", "True for on, false for off."),
+                        Prop("minutes", "integer", "Optional auto-end minutes.")
                     ), null, !compatible),
 
-                Decl("toggle_radio", "Turn Wi-Fi or Bluetooth radio on or off.",
+                Decl("toggle_radio", "Turn Wi-Fi or Bluetooth on or off.",
                     Props(
-                        Prop("device", "string", "Either wifi or bluetooth."),
-                        Prop("enabled", "boolean", "True to turn on, false to turn off.")
+                        Prop("device", "string", "'wifi' or 'bluetooth'."),
+                        Prop("enabled", "boolean", "True for on, false for off.")
                     ), new[] { "device", "enabled" }, !compatible),
 
-                Decl("get_system_status", "Read live system telemetry: CPU, RAM, battery, volume, brightness, Dark Mode, DND, Wi-Fi, Bluetooth, active timer, and reminder count.",
+                Decl("get_system_status", "Read CPU, RAM, battery, volume, brightness, Dark Mode, DND, radios, timer, reminders.",
                     null, null, !compatible),
 
-                Decl("power_action", "Lock the workstation, put the PC to sleep, restart, or shut down. Requires confirmed=true after asking the user explicitly.",
+                Decl("power_action", "Lock, sleep, restart, or shutdown. Requires confirmed=true after asking Boss.",
                     Props(
-                        Prop("action", "string", "One of lock, sleep, restart, shutdown."),
-                        Prop("confirmed", "boolean", "Must be true only after the user explicitly confirms the power action.")
+                        Prop("action", "string", "lock, sleep, restart, or shutdown."),
+                        Prop("confirmed", "boolean", "True only after Boss explicitly confirms.")
                     ), new[] { "action" }, !compatible),
 
-                Decl("open_application", "Launch an installed Windows app, browser, utility, or Start Menu entry by name.",
-                    Props(Prop("name", "string", "Application name, e.g. Chrome, Notepad, Calculator, VS Code, Terminal, Settings.")),
+                Decl("open_application", "Launch any installed app, browser, or utility by name.",
+                    Props(Prop("name", "string", "App name, e.g. Chrome, Notepad, Calculator, VS Code, Spotify, Settings.")),
                     new[] { "name" }, !compatible),
 
-                Decl("close_application", "Politely close a running application window by process or app name. Ask user confirmation for unsaved-work apps unless confirmed=true.",
-                    Props(
-                        Prop("name", "string", "Application or process name."),
-                        Prop("confirmed", "boolean", "Set true once the user confirms closing the application.")
-                    ), new[] { "name" }, !compatible),
+                Decl("close_application", "Close a running app/window immediately by name or 'this app' / 'current window'.",
+                    Props(Prop("name", "string", "App/window name or 'this app'.")),
+                    new[] { "name" }, !compatible),
 
-                Decl("search_files", "Search indexed local user files and folders via Windows Search.",
-                    Props(Prop("query", "string", "Filename or keywords to search for.")),
+                Decl("switch_app", "Focus or switch to an already open application window.",
+                    Props(Prop("app_name", "string", "Running app or window title to focus.")),
+                    new[] { "app_name" }, !compatible),
+
+                Decl("tab_and_app_control", "Send tab or app shortcut in the active window (new_tab, close_tab, next_tab, prev_tab, reopen_tab, refresh, go_back, go_forward, zoom_in, zoom_out, zoom_reset, find, save, select_all, copy, paste, undo, switch_tab_number).",
+                    Props(
+                        Prop("action", "string", "Control action name."),
+                        Prop("value", "string", "Optional tab number 1-9 for switch_tab_number.")
+                    ), new[] { "action" }, !compatible),
+
+                Decl("type_text", "Type/paste text into the currently focused input box or document.",
+                    Props(
+                        Prop("text", "string", "Text to insert."),
+                        Prop("press_enter", "boolean", "True to press Enter after inserting.")
+                    ), new[] { "text" }, !compatible),
+
+                Decl("open_system_utility", "Open a Windows utility directly (wifi_settings, bluetooth_settings, display_settings, sound_settings, battery_settings, task_manager, control_panel, file_explorer, downloads, desktop, documents, windows_update, apps_features, device_manager, powershell, terminal, snipping_tool).",
+                    Props(Prop("utility", "string", "Utility identifier.")),
+                    new[] { "utility" }, !compatible),
+
+                Decl("web_search", "Fast live web search returning instant answers and top links.",
+                    Props(Prop("query", "string", "Search query.")),
                     new[] { "query" }, !compatible),
 
-                Decl("open_url", "Open an https:// or http:// URL in the user's default web browser.",
-                    Props(Prop("url", "string", "Full http or https URL to open.")),
+                Decl("search_files", "Search indexed local files and folders.",
+                    Props(Prop("query", "string", "Filename or keywords.")),
+                    new[] { "query" }, !compatible),
+
+                Decl("open_url", "Open an http:// or https:// URL in the default browser.",
+                    Props(Prop("url", "string", "Full URL.")),
                     new[] { "url" }, !compatible),
 
-                Decl("window_action", "Control the active foreground desktop window: minimize, maximize, restore, close, snap_left, or snap_right.",
-                    Props(Prop("action", "string", "One of minimize, maximize, restore, close, snap_left, snap_right.")),
+                Decl("window_action", "Control active window: minimize, maximize, restore, close, snap_left, snap_right.",
+                    Props(Prop("action", "string", "Window action.")),
                     new[] { "action" }, !compatible),
 
-                Decl("set_timer", "Start or cancel a countdown timer on the Dynamic Island and Desktop widget.",
+                Decl("set_timer", "Start or cancel a countdown timer.",
                     Props(
-                        Prop("action", "string", "Either start or cancel."),
-                        Prop("seconds", "integer", "Duration in seconds when action is start.")
+                        Prop("action", "string", "'start' or 'cancel'."),
+                        Prop("seconds", "integer", "Duration in seconds.")
                     ), new[] { "action" }, !compatible),
 
-                Decl("set_reminder", "Create a persistent scheduled reminder with future date/time (e.g. '2026-12-08T16:00:00', 'tomorrow at 9 AM', 'in 20 minutes') stored across reboots & updates.",
+                Decl("set_reminder", "Create a persistent scheduled reminder (e.g. 'tomorrow 9am', 'in 20 minutes').",
                     Props(
-                        Prop("title", "string", "What to remind Boss about."),
-                        Prop("due_iso_datetime", "string", "Due ISO datetime or natural phrase like 'tomorrow 9am', 'next Tuesday 4pm', or 'in 20 minutes'."),
-                        Prop("recurrence", "string", "Optional repeat rule: '', 'daily', 'weekly', or 'weekdays'."),
-                        Prop("action", "string", "Legacy compatibility: 'add' or 'list'."),
-                        Prop("text", "string", "Legacy alias for reminder title.")
+                        Prop("title", "string", "Reminder text."),
+                        Prop("due_iso_datetime", "string", "Due ISO datetime or natural time phrase."),
+                        Prop("recurrence", "string", "'', 'daily', 'weekly', or 'weekdays'."),
+                        Prop("action", "string", "Legacy alias."),
+                        Prop("text", "string", "Legacy title alias.")
                     ), null, !compatible),
 
-                Decl("list_reminders", "List all upcoming scheduled reminders with their IDs and due times.", null, null, !compatible),
+                Decl("list_reminders", "List upcoming scheduled reminders.", null, null, !compatible),
 
-                Decl("delete_reminder", "Delete an active scheduled reminder matching a title keyword or ID.",
-                    Props(Prop("query", "string", "Reminder title keyword or ID to remove.")),
+                Decl("delete_reminder", "Delete a scheduled reminder by keyword or ID.",
+                    Props(Prop("query", "string", "Keyword or reminder ID.")),
                     new[] { "query" }, !compatible),
 
-                Decl("play_media", "Play or search for a song, artist, playlist, or video on Spotify or YouTube.",
+                Decl("play_media", "Autoplay a song, artist, playlist, or video directly on YouTube or Spotify.",
                     Props(
-                        Prop("query", "string", "Song, artist, playlist, or video title to play or search."),
-                        Prop("service", "string", "Preferred service: 'spotify', 'youtube', or 'default'.")
+                        Prop("query", "string", "Song, artist, or video to play."),
+                        Prop("service", "string", "'youtube', 'spotify', or 'default'.")
                     ), new[] { "query" }, !compatible),
 
-                Decl("media_control", "Control active media playback cleanly: play, pause, toggle, next, previous, or stop.",
-                    Props(Prop("action", "string", "One of play, pause, toggle, next, previous, stop.")),
+                Decl("media_control", "Media playback control: play, pause, toggle, next, previous, stop.",
+                    Props(Prop("action", "string", "Media action.")),
                     new[] { "action" }, !compatible),
 
-                Decl("dismiss_assistant", "Dismiss Addy cleanly and close the Live session after saying goodbye (e.g. when Boss says close, bye, stop, or go to sleep).",
-                    Props(Prop("reason", "string", "Optional reason such as user_dismissed.")), null, !compatible),
+                Decl("dismiss_assistant", "Dismiss Addy and end the live voice session.",
+                    Props(Prop("reason", "string", "Optional reason.")), null, !compatible),
 
-                Decl("get_weather", "Read the current cached weather forecast from AddyOS.", null, null, !compatible),
+                Decl("get_weather", "Get current cached weather forecast.", null, null, !compatible),
 
-                Decl("take_screenshot", "Capture a screenshot of the current screen using AddyOS ScreenCapture.", null, null, !compatible),
+                Decl("take_screenshot", "Capture a screen screenshot.", null, null, !compatible),
 
-                Decl("clipboard_tool", "Read the current clipboard text or copy new text to the clipboard.",
+                Decl("clipboard_tool", "Read or write clipboard text.",
                     Props(
-                        Prop("action", "string", "Either read or write."),
-                        Prop("text", "string", "Text to copy into the clipboard when action is write.")
+                        Prop("action", "string", "'read' or 'write'."),
+                        Prop("text", "string", "Text when action is write.")
                     ), new[] { "action" }, !compatible),
 
-                Decl("calculate_or_convert", "Evaluate arithmetic expressions, math functions, or unit/currency conversions offline.",
-                    Props(Prop("expression", "string", "Math expression or unit conversion, e.g. '15% of 480' or '120 km in miles'.")),
+                Decl("calculate_or_convert", "Evaluate math or unit/currency conversions offline.",
+                    Props(Prop("expression", "string", "Math or conversion expression.")),
                     new[] { "expression" }, !compatible),
 
-                Decl("inspect_screen", "Capture a fresh screenshot frame of the user's primary display and stream it to this live session so you can see what is on screen.",
-                    Props(Prop("focus", "string", "Optional note on what to look at on screen.")), null, !compatible)
+                Decl("inspect_screen", "Capture the display so you can see what is on screen.",
+                    Props(Prop("focus", "string", "What to look at.")), null, !compatible)
             };
 
-            if (compatible)
+            if (compatible || !AddyLive.GroundingOn)
                 return new object[] { new Dictionary<string, object> { { "functionDeclarations", decls } } };
 
             return new object[]
@@ -427,30 +456,34 @@ namespace AddyOS
 
                 case "close_application":
                 {
-                    string query = Str(args, "name");
-                    bool confirmed = OptBool(args, "confirmed") ?? false;
-                    if (string.IsNullOrWhiteSpace(query)) return Err("Missing application name.");
-                    var matches = FindProcesses(query);
-                    if (matches.Count == 0) return Err("No running application matched '" + query + "'.");
-                    if (!confirmed)
-                    {
-                        string names = string.Join(", ", matches.Select(p => p.ProcessName).Distinct().Take(4).ToArray());
-                        return new Dictionary<string, object>
-                        {
-                            { "ok", false },
-                            { "needs_confirmation", true },
-                            { "matched", names },
-                            { "message", "Found running: " + names + ". Confirm with the user before closing so unsaved work isn't lost, then call with confirmed=true." }
-                        };
-                    }
-                    int closed = 0;
-                    foreach (Process p in matches)
-                    {
-                        try { if (p.MainWindowHandle != IntPtr.Zero && p.CloseMainWindow()) closed++; }
-                        catch { }
-                        finally { p.Dispose(); }
-                    }
-                    return Ok(closed > 0 ? "Sent close request to " + closed + " window(s)." : "No closable main windows found.");
+                    return CloseApplicationByName(Str(args, "name"));
+                }
+
+                case "switch_app":
+                {
+                    return SwitchToAppByName(Str(args, "app_name"));
+                }
+
+                case "tab_and_app_control":
+                {
+                    return RunTabAndAppControl(Str(args, "action"), Str(args, "value"));
+                }
+
+                case "type_text":
+                {
+                    string txt = Str(args, "text");
+                    bool pressEnter = OptBool(args, "press_enter") ?? false;
+                    return TypeTextIntoFocus(txt, pressEnter);
+                }
+
+                case "open_system_utility":
+                {
+                    return OpenSystemUtility(Str(args, "utility"));
+                }
+
+                case "web_search":
+                {
+                    return FastWebSearch(Str(args, "query"));
                 }
 
                 case "search_files":
@@ -566,32 +599,7 @@ namespace AddyOS
 
                 case "play_media":
                 {
-                    string q = Str(args, "query").Trim();
-                    string svc = Str(args, "service").Trim().ToLowerInvariant();
-                    if (q.Length == 0)
-                    {
-                        if (svc == "spotify") { LaunchAppByName("spotify"); return Ok("Opened Spotify."); }
-                        return Err("Provide a song, artist, or query.");
-                    }
-                    string encoded = Uri.EscapeDataString(q);
-                    if (svc == "spotify")
-                    {
-                        bool hasDesktopSpotify = HasSpotifyProtocolOrInstall();
-                        if (hasDesktopSpotify)
-                        {
-                            Process.Start(new ProcessStartInfo("spotify:search:" + encoded) { UseShellExecute = true });
-                            ThreadPool.QueueUserWorkItem(_ =>
-                            {
-                                Thread.Sleep(900);
-                                try { SendVk((byte)0xB3); } catch { }
-                            });
-                            return Ok("Searching and playing '" + q + "' in Spotify.");
-                        }
-                        Process.Start(new ProcessStartInfo("https://open.spotify.com/search/" + encoded) { UseShellExecute = true });
-                        return Ok("Opened Spotify Web search for '" + q + "'.");
-                    }
-                    Process.Start(new ProcessStartInfo("https://www.youtube.com/results?search_query=" + encoded) { UseShellExecute = true });
-                    return Ok("Opened YouTube search for '" + q + "'.");
+                    return PlayMediaDirect(Str(args, "query"), Str(args, "service"));
                 }
 
                 case "media_control":
@@ -925,6 +933,518 @@ namespace AddyOS
                 }
                 return null;
             });
+        }
+
+        internal static string ResolveYouTubeWatchUrl(string query)
+        {
+            string q = (query ?? "").Trim();
+            if (q.Length == 0) return null;
+            string searchUrl = "https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(q);
+            try
+            {
+                string html = HttpGetString(searchUrl, 5000);
+                if (!string.IsNullOrEmpty(html))
+                {
+                    Match m = Regex.Match(html, @"""videoId""\s*:\s*""([a-zA-Z0-9_-]{11})""");
+                    if (m.Success)
+                        return "https://www.youtube.com/watch?v=" + m.Groups[1].Value + "&autoplay=1";
+                }
+            }
+            catch (Exception ex) { Program.Log("AddyTools ResolveYouTube: " + ex.Message); }
+            return searchUrl;
+        }
+
+        internal static string ResolveSpotifyTrackUri(string query)
+        {
+            string q = (query ?? "").Trim();
+            if (q.Length == 0) return null;
+            try
+            {
+                string html = HttpGetString("https://html.duckduckgo.com/html/?q=" + Uri.EscapeDataString("site:open.spotify.com/track " + q), 3500);
+                if (!string.IsNullOrEmpty(html))
+                {
+                    Match m = Regex.Match(html, @"open\.spotify\.com(?:/intl-[a-z-]+)?/track/([A-Za-z0-9]{22})");
+                    if (m.Success) return "spotify:track:" + m.Groups[1].Value;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        internal static Dictionary<string, object> PlayMediaDirect(string query, string service)
+        {
+            string q = (query ?? "").Trim();
+            string svc = (service ?? "").Trim().ToLowerInvariant();
+            if (q.Length == 0)
+            {
+                if (svc == "spotify") { LaunchAppByName("spotify"); return Ok("Opened Spotify."); }
+                return Err("Provide a song, artist, or query.");
+            }
+            string encoded = Uri.EscapeDataString(q);
+            if (svc == "spotify")
+            {
+                bool hasDesktopSpotify = HasSpotifyProtocolOrInstall();
+                string trackUri = ResolveSpotifyTrackUri(q);
+                if (hasDesktopSpotify)
+                {
+                    string uri = trackUri ?? ("spotify:search:" + encoded);
+                    Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        Thread.Sleep(950);
+                        try
+                        {
+                            FocusTopWindow("spotify");
+                            Thread.Sleep(150);
+                            if (trackUri != null) SendVk(0x0D);
+                            Thread.Sleep(120);
+                            bool playing = Feed.Media != null && Feed.Media.Playing;
+                            if (!playing) SendVk(0xB3);
+                        }
+                        catch { }
+                    });
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "uri", uri },
+                        { "message", (trackUri != null ? "Playing track '" : "Searching and playing '") + q + "' in Spotify." }
+                    };
+                }
+                string webUrl = trackUri != null
+                    ? ("https://open.spotify.com/track/" + trackUri.Substring("spotify:track:".Length))
+                    : ("https://open.spotify.com/search/" + encoded);
+                Process.Start(new ProcessStartInfo(webUrl) { UseShellExecute = true });
+                return new Dictionary<string, object> { { "ok", true }, { "url", webUrl }, { "message", "Opened '" + q + "' in Spotify Web." } };
+            }
+
+            string watchUrl = ResolveYouTubeWatchUrl(q);
+            Process.Start(new ProcessStartInfo(watchUrl) { UseShellExecute = true });
+            bool isDirect = watchUrl != null && watchUrl.IndexOf("/watch?v=", StringComparison.OrdinalIgnoreCase) >= 0;
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "url", watchUrl },
+                { "directVideo", isDirect },
+                { "message", isDirect ? ("Playing top YouTube video for '" + q + "'.") : ("Opened YouTube search for '" + q + "'.") }
+            };
+        }
+
+        static string HttpGetString(string url, int timeoutMs)
+        {
+            try
+            {
+                try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072 | (System.Net.SecurityProtocolType)12288; }
+                catch { try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { } }
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+                req.Method = "GET";
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate;
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+                req.Headers.Add("Accept-Language", "en-US,en;q=0.9");
+                using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch { return null; }
+        }
+
+        sealed class TopWindowInfo
+        {
+            public IntPtr Hwnd;
+            public uint Pid;
+            public string ProcessName;
+            public string Title;
+        }
+
+        static List<TopWindowInfo> EnumTopWindows()
+        {
+            var list = new List<TopWindowInfo>();
+            int myPid;
+            using (Process me = Process.GetCurrentProcess()) myPid = me.Id;
+            EnumWindows((hWnd, lp) =>
+            {
+                if (!IsWindowVisible(hWnd)) return true;
+                int ex = GetWindowLong(hWnd, -20); // GWL_EXSTYLE
+                if ((ex & 0x00000080) != 0) return true; // WS_EX_TOOLWINDOW
+                int cloaked = 0;
+                try { if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true; } catch { }
+                int len = GetWindowTextLength(hWnd);
+                if (len <= 0) return true;
+                var sb = new StringBuilder(len + 1);
+                GetWindowText(hWnd, sb, sb.Capacity);
+                string title = sb.ToString().Trim();
+                if (title.Length == 0) return true;
+
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if ((int)pid == myPid) return true;
+
+                string pname = "";
+                try { using (Process p = Process.GetProcessById((int)pid)) pname = p.ProcessName ?? ""; } catch { }
+                if (string.Equals(pname, "Progman", StringComparison.OrdinalIgnoreCase)) return true;
+                var cls = new StringBuilder(64);
+                GetClassName(hWnd, cls, cls.Capacity);
+                string c = cls.ToString();
+                if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Progman" || c == "WorkerW") return true;
+
+                list.Add(new TopWindowInfo { Hwnd = hWnd, Pid = pid, ProcessName = pname, Title = title });
+                return true;
+            }, IntPtr.Zero);
+            return list;
+        }
+
+        static string Flat(string s)
+        {
+            return Regex.Replace((s ?? "").ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
+        }
+
+        static List<TopWindowInfo> MatchTopWindows(string query)
+        {
+            string want = Flat(query);
+            var scored = new List<KeyValuePair<int, TopWindowInfo>>();
+            if (want.Length == 0) return new List<TopWindowInfo>();
+            foreach (TopWindowInfo w in EnumTopWindows())
+            {
+                string pn = Flat(w.ProcessName);
+                string wt = Flat(w.Title);
+                if (pn == "applicationframehost") pn = ""; // match UWP by real title!
+                int score = 0;
+                if (pn == want || wt == want) score = 1000;
+                else if ((pn.Length > 0 && pn.StartsWith(want)) || wt.StartsWith(want)) score = 800;
+                else if ((pn.Length > 0 && pn.Contains(want)) || wt.Contains(want)) score = 600;
+                else if (want.Length >= 3 && (pn.Length > 0 && want.Contains(pn))) score = 450;
+                if (score > 0) scored.Add(new KeyValuePair<int, TopWindowInfo>(score, w));
+            }
+            return scored.OrderByDescending(x => x.Key).Select(x => x.Value).ToList();
+        }
+
+        static bool IsOwnOrShellWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return true;
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            using (Process me = Process.GetCurrentProcess()) if ((int)pid == me.Id) return true;
+            var cls = new StringBuilder(64);
+            GetClassName(hWnd, cls, cls.Capacity);
+            string c = cls.ToString();
+            return c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Progman" || c == "WorkerW";
+        }
+
+        internal static Dictionary<string, object> CloseApplicationByName(string query)
+        {
+            string q = (query ?? "").Trim();
+            if (q.Length == 0) return Err("Missing application name.");
+            string low = q.ToLowerInvariant();
+            if (low == "this app" || low == "this window" || low == "current app" || low == "current window" || low == "active window" || low == "this" || low == "it")
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (IsOwnOrShellWindow(fg))
+                {
+                    var top = EnumTopWindows();
+                    fg = top.Count > 0 ? top[0].Hwnd : IntPtr.Zero;
+                }
+                if (fg == IntPtr.Zero) return Err("No active application window found to close.");
+                PostMessage(fg, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                return Ok("Closed the current active window.");
+            }
+
+            int closed = 0;
+            var seenHwnds = new HashSet<IntPtr>();
+            string firstTitle = "";
+            foreach (TopWindowInfo w in MatchTopWindows(q))
+            {
+                if (seenHwnds.Add(w.Hwnd))
+                {
+                    if (firstTitle.Length == 0) firstTitle = w.Title;
+                    if (PostMessage(w.Hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero)) closed++;
+                }
+            }
+            var procs = FindProcesses(q);
+            foreach (Process p in procs)
+            {
+                try
+                {
+                    if (p.MainWindowHandle != IntPtr.Zero && seenHwnds.Add(p.MainWindowHandle) && p.CloseMainWindow())
+                    {
+                        if (firstTitle.Length == 0) firstTitle = p.ProcessName;
+                        closed++;
+                    }
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return closed > 0
+                ? Ok("Closed " + (firstTitle.Length > 0 ? firstTitle : q) + " (" + closed + " window(s)).")
+                : Err("No open window matched '" + q + "'.");
+        }
+
+        static bool FocusTopWindow(string query)
+        {
+            var hits = MatchTopWindows(query);
+            if (hits.Count == 0) return false;
+            WinUtil.Focus(hits[0].Hwnd);
+            return true;
+        }
+
+        internal static Dictionary<string, object> SwitchToAppByName(string appName)
+        {
+            string q = (appName ?? "").Trim();
+            if (q.Length == 0) return Err("Missing application name.");
+            var hits = MatchTopWindows(q);
+            if (hits.Count > 0)
+            {
+                WinUtil.Focus(hits[0].Hwnd);
+                return Ok("Switched to " + hits[0].Title + ".");
+            }
+            string opened = LaunchAppByName(q);
+            return opened != null ? Ok("Focused " + opened + ".") : Err("Could not find open window or app matching '" + q + "'.");
+        }
+
+        static void SendHotkey(byte mod1, byte mod2, byte vk)
+        {
+            try
+            {
+                if (mod1 != 0) NativeMethods.keybd_event(mod1, 0, 0, UIntPtr.Zero);
+                if (mod2 != 0) NativeMethods.keybd_event(mod2, 0, 0, UIntPtr.Zero);
+                NativeMethods.keybd_event(vk, 0, 0, UIntPtr.Zero);
+                NativeMethods.keybd_event(vk, 0, 2, UIntPtr.Zero);
+            }
+            finally
+            {
+                if (mod2 != 0) NativeMethods.keybd_event(mod2, 0, 2, UIntPtr.Zero);
+                if (mod1 != 0) NativeMethods.keybd_event(mod1, 0, 2, UIntPtr.Zero);
+            }
+        }
+
+        internal static Dictionary<string, object> RunTabAndAppControl(string action, string value)
+        {
+            string act = (action ?? "").Trim().ToLowerInvariant();
+            if (act.Length == 0) return Err("Missing control action.");
+            const byte VK_CONTROL = 0x11, VK_SHIFT = 0x10, VK_MENU = 0x12, VK_TAB = 0x09;
+            switch (act)
+            {
+                case "new_tab": SendHotkey(VK_CONTROL, 0, (byte)'T'); return Ok("Opened new tab.");
+                case "close_tab": SendHotkey(VK_CONTROL, 0, (byte)'W'); return Ok("Closed current tab.");
+                case "next_tab": SendHotkey(VK_CONTROL, 0, VK_TAB); return Ok("Switched to next tab.");
+                case "prev_tab": SendHotkey(VK_CONTROL, VK_SHIFT, VK_TAB); return Ok("Switched to previous tab.");
+                case "reopen_tab": SendHotkey(VK_CONTROL, VK_SHIFT, (byte)'T'); return Ok("Reopened closed tab.");
+                case "refresh": SendHotkey(VK_CONTROL, 0, (byte)'R'); return Ok("Refreshed page.");
+                case "go_back": SendHotkey(VK_MENU, 0, 0x25); return Ok("Went back.");
+                case "go_forward": SendHotkey(VK_MENU, 0, 0x27); return Ok("Went forward.");
+                case "zoom_in": SendHotkey(VK_CONTROL, 0, 0xBB); return Ok("Zoomed in.");
+                case "zoom_out": SendHotkey(VK_CONTROL, 0, 0xBD); return Ok("Zoomed out.");
+                case "zoom_reset": SendHotkey(VK_CONTROL, 0, (byte)'0'); return Ok("Reset zoom.");
+                case "find": SendHotkey(VK_CONTROL, 0, (byte)'F'); return Ok("Opened find box.");
+                case "save": SendHotkey(VK_CONTROL, 0, (byte)'S'); return Ok("Triggered save.");
+                case "select_all": SendHotkey(VK_CONTROL, 0, (byte)'A'); return Ok("Selected all.");
+                case "copy": SendHotkey(VK_CONTROL, 0, (byte)'C'); return Ok("Copied selection.");
+                case "paste": SendHotkey(VK_CONTROL, 0, (byte)'V'); return Ok("Pasted clipboard.");
+                case "undo": SendHotkey(VK_CONTROL, 0, (byte)'Z'); return Ok("Undid last action.");
+                case "switch_tab_number":
+                {
+                    int n;
+                    if (!int.TryParse((value ?? "").Trim(), out n) || n < 1 || n > 9)
+                        return Err("Specify a tab number from 1 to 9.");
+                    SendHotkey(VK_CONTROL, 0, (byte)('0' + n));
+                    return Ok("Switched to tab " + n + ".");
+                }
+                default:
+                    return Err("Unknown tab_and_app_control action '" + act + "'.");
+            }
+        }
+
+        static Dictionary<string, object> TypeTextIntoFocus(string text, bool pressEnter)
+        {
+            if (text == null || text.Length == 0) return Err("Missing text to type.");
+            RunSta(() => { Clipboard.SetText(text); return ""; });
+            Thread.Sleep(45);
+            SendHotkey(0x11, 0, (byte)'V');
+            if (pressEnter)
+            {
+                Thread.Sleep(35);
+                SendVk(0x0D);
+            }
+            return Ok("Typed text into active field" + (pressEnter ? " and pressed Enter." : "."));
+        }
+
+        internal static Dictionary<string, object> OpenSystemUtility(string utility)
+        {
+            string u = Regex.Replace((utility ?? "").Trim().ToLowerInvariant(), @"[\s-]+", "_");
+            string target = null;
+            string args = null;
+            string label = utility;
+            switch (u)
+            {
+                case "wifi": case "wifi_settings": target = "ms-settings:network-wifi"; label = "Wi-Fi Settings"; break;
+                case "bluetooth": case "bluetooth_settings": target = "ms-settings:bluetooth"; label = "Bluetooth Settings"; break;
+                case "display": case "display_settings": target = "ms-settings:display"; label = "Display Settings"; break;
+                case "sound": case "audio": case "sound_settings": target = "ms-settings:sound"; label = "Sound Settings"; break;
+                case "battery": case "power": case "battery_settings": target = "ms-settings:batterysaver"; label = "Battery Settings"; break;
+                case "windows_update": case "update": target = "ms-settings:windowsupdate"; label = "Windows Update"; break;
+                case "apps": case "apps_features": target = "ms-settings:appsfeatures"; label = "Installed Apps"; break;
+                case "task_manager": case "taskmgr": target = "taskmgr.exe"; label = "Task Manager"; break;
+                case "control_panel": target = "control.exe"; label = "Control Panel"; break;
+                case "device_manager": target = "devmgmt.msc"; label = "Device Manager"; break;
+                case "file_explorer": case "explorer": target = "explorer.exe"; label = "File Explorer"; break;
+                case "downloads": target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"); label = "Downloads"; break;
+                case "desktop": target = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); label = "Desktop"; break;
+                case "documents": target = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); label = "Documents"; break;
+                case "powershell": target = "powershell.exe"; label = "PowerShell"; break;
+                case "terminal": target = "wt.exe"; label = "Windows Terminal"; break;
+                case "snipping_tool": target = "ms-screenclip:"; label = "Snipping Tool"; break;
+                default: return Err("Unknown utility '" + utility + "'.");
+            }
+            try
+            {
+                Process.Start(args == null ? new ProcessStartInfo(target) { UseShellExecute = true } : new ProcessStartInfo(target, args) { UseShellExecute = true });
+                return Ok("Opened " + label + ".");
+            }
+            catch (Exception ex) { return Err("Could not open " + label + ": " + ex.Message); }
+        }
+
+        static Dictionary<string, object> FastWebSearch(string query)
+        {
+            string q = (query ?? "").Trim();
+            if (q.Length == 0) return Err("Missing search query.");
+            var results = new List<Dictionary<string, object>>();
+            string summary = "";
+
+            string apiKey = SecretsStore.Get(SecretsStore.GeminiApiKey);
+            if (!string.IsNullOrEmpty(apiKey))
+            {
+                try
+                {
+                    try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072 | (System.Net.SecurityProtocolType)12288; }
+                    catch { try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { } }
+                    var jss = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
+                    var payload = new Dictionary<string, object>
+                    {
+                        { "contents", new object[] { new Dictionary<string, object> { { "parts", new object[] { new Dictionary<string, object> { { "text", "Answer concisely with live facts in 1-2 short sentences: " + q } } } } } } },
+                        { "tools", new object[] { new Dictionary<string, object> { { "google_search", new Dictionary<string, object>() } } } }
+                    };
+                    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + Uri.EscapeDataString(apiKey));
+                    req.Method = "POST";
+                    req.ContentType = "application/json";
+                    req.Timeout = 7000;
+                    byte[] body = Encoding.UTF8.GetBytes(jss.Serialize(payload));
+                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        var root = jss.DeserializeObject(sr.ReadToEnd()) as Dictionary<string, object>;
+                        object candsObj;
+                        if (root != null && root.TryGetValue("candidates", out candsObj))
+                        {
+                            var cands = candsObj as object[];
+                            if (cands != null && cands.Length > 0)
+                            {
+                                var c0 = cands[0] as Dictionary<string, object>;
+                                object contentObj;
+                                if (c0 != null && c0.TryGetValue("content", out contentObj))
+                                {
+                                    var ct = contentObj as Dictionary<string, object>;
+                                    object partsObj;
+                                    if (ct != null && ct.TryGetValue("parts", out partsObj))
+                                    {
+                                        var parts = partsObj as object[];
+                                        if (parts != null)
+                                        {
+                                            foreach (object pObj in parts)
+                                            {
+                                                var pd = pObj as Dictionary<string, object>;
+                                                object tObj;
+                                                if (pd != null && pd.TryGetValue("text", out tObj) && tObj is string)
+                                                    summary += (string)tObj;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    summary = (summary ?? "").Trim();
+                    if (summary.Length > 0)
+                        return new Dictionary<string, object> { { "ok", true }, { "summary", summary }, { "results", results.ToArray() }, { "message", summary } };
+                }
+                catch (Exception ex) { Program.Log("AddyTools FastWebSearch Gemini: " + ex.Message); }
+            }
+
+            try
+            {
+                string ddgJson = HttpGetString("https://api.duckduckgo.com/?q=" + Uri.EscapeDataString(q) + "&format=json&no_html=1&skip_disambig=1", 4000);
+                if (!string.IsNullOrEmpty(ddgJson))
+                {
+                    var d = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(ddgJson) as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        string abs = d.ContainsKey("AbstractText") ? Convert.ToString(d["AbstractText"]) : "";
+                        string absUrl = d.ContainsKey("AbstractURL") ? Convert.ToString(d["AbstractURL"]) : "";
+                        string ans = d.ContainsKey("Answer") ? Convert.ToString(d["Answer"]) : "";
+                        if (!string.IsNullOrWhiteSpace(ans)) summary = ans;
+                        else if (!string.IsNullOrWhiteSpace(abs))
+                        {
+                            summary = abs.Length > 360 ? abs.Substring(0, 360) + "..." : abs;
+                            if (!string.IsNullOrWhiteSpace(absUrl)) results.Add(new Dictionary<string, object> { { "title", "Summary" }, { "snippet", summary }, { "url", absUrl } });
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (summary.Length == 0 && results.Count == 0)
+            {
+                try
+                {
+                    string wiki = HttpGetString("https://en.wikipedia.org/w/api.php?action=opensearch&search=" + Uri.EscapeDataString(q) + "&limit=3&format=json", 4000);
+                    if (!string.IsNullOrEmpty(wiki))
+                    {
+                        var arr = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(wiki) as object[];
+                        if (arr != null && arr.Length >= 4)
+                        {
+                            var titles = arr[1] as object[];
+                            var urls = arr[3] as object[];
+                            if (titles != null && urls != null)
+                            {
+                                for (int i = 0; i < titles.Length && i < urls.Length; i++)
+                                {
+                                    string t = Convert.ToString(titles[i]);
+                                    string u = Convert.ToString(urls[i]);
+                                    if (!string.IsNullOrWhiteSpace(t))
+                                        results.Add(new Dictionary<string, object> { { "title", t }, { "url", u } });
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (summary.Length == 0 && results.Count == 0)
+            {
+                string html = HttpGetString("https://lite.duckduckgo.com/lite/?q=" + Uri.EscapeDataString(q), 4500);
+                if (!string.IsNullOrEmpty(html))
+                {
+                    MatchCollection matches = Regex.Matches(html, @"class=['""]result-link['""][^>]*href=['""]([^'""]+)['""][^>]*>(.*?)</a>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                    foreach (Match m in matches)
+                    {
+                        string href = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value);
+                        string title = Regex.Replace(System.Net.WebUtility.HtmlDecode(m.Groups[2].Value), "<.*?>", "").Trim();
+                        if (title.Length > 0) results.Add(new Dictionary<string, object> { { "title", title }, { "url", href } });
+                        if (results.Count >= 4) break;
+                    }
+                }
+            }
+
+            if (summary.Length == 0 && results.Count == 0)
+                return Err("No instant web results returned for '" + q + "'.");
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "summary", summary },
+                { "results", results.ToArray() },
+                { "message", summary.Length > 0 ? summary : ("Found " + results.Count + " web result(s) for '" + q + "'.") }
+            };
         }
 
         static List<Process> FindProcesses(string query)
