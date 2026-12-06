@@ -288,6 +288,8 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     island.Show(); if (!IslandForm.Enabled) island.ApplyEnabled(); // handle must exist so it can be re-shown live; ApplyEnabled hides it once the handle exists
                     T("island-shown"); Feed.Start(); T("feed-started");
                     AddyMemory.EnsureInitialized();
+                    AddyBrainStore.StartScheduler();
+                    System.Threading.ThreadPool.QueueUserWorkItem(_ => { System.Threading.Thread.Sleep(3500); AddyTools.WarmAppIndex(); });
                     RecycleBin.SyncDesktopVisibility();
                     AddyWake.Start(() => { try { if (!island.IsDisposed && island.IsHandleCreated) island.BeginInvoke((Action)(() => IslandForm.OpenAddy(true))); } catch { } });
                     TrafficLightOverlay.Start();
@@ -1147,7 +1149,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             vsync = new VsyncDriver(this, Step); Program.T("vsync");
 
             refreshTimer.Interval = 2000;
-            refreshTimer.Tick += (s, e) => { MinimizedDock.Track(); if (PopAnim.Busy) RebuildSoon(); else RebuildItems(); }; // never mid-animation: it takes ~40 ms
+            refreshTimer.Tick += (s, e) => { MinimizedDock.Track(); if (PopAnim.Busy) RebuildSoon(); else RebuildSoon(); };
             { var wtick = new Timer { Interval = 1000 }; wtick.Tick += (s, e) => { try { if (Widgets.AnyOn && Widgets.Tick(items)) Redraw(); } catch (Exception ex) { Program.Log(ex); } }; wtick.Start(); } // live widget tiles
             { var warm = new Timer { Interval = 4000 }; warm.Tick += (s, e) => { warm.Stop(); warm.Dispose(); Item fo = items.FirstOrDefault(x => x.Kind == Kind.Folder); if (fo != null) DownloadsFan.Warm(Environment.ExpandEnvironmentVariables(fo.Target)); }; warm.Start(); } // first folder click opens without a cold start
             CaptureCleanup.Start(); // auto delete of old captures
@@ -1160,7 +1162,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             IconWorker.Build = BuildIcon; IconWorker.WebFallback = IsWebFallback; IconWorker.Ready = IconReady;
             DockScan.Want(entries.Select(x => x.Target).Concat(FolderTargets())); DockScan.ScanNow(configPath); Program.T("ctor-scan");
             RebuildItems(); Program.T("ctor-rebuild");
-            DockScan.Start(this, () => { if (PopAnim.Busy) RebuildSoon(); else RebuildItems(); }); // later scans run in the background and rebuild only when something changed
+            DockScan.Start(this, () => { RebuildSoon(); }); // later scans coalesce through RebuildSoon debounce so UI never stalls
             animTimer.Start();
             refreshTimer.Start();
         }
@@ -2148,27 +2150,51 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
 
         // A minimize or restore shows up in the dock at once instead of on the next 2 s refresh.
         System.Windows.Forms.Timer rebuildSoon;
-        internal void RefreshWidgets() { RebuildItems(); }
+        string lastRebuildSig = "";
+        static readonly Dictionary<IntPtr, string> aumidWindowCache = new Dictionary<IntPtr, string>();
+
+        internal void RefreshWidgets() { lastRebuildSig = ""; RebuildItems(); }
         internal void RefreshWidgetTiles() { if (Widgets.Tick(items)) Redraw(); }
         internal void AnimateWidgets() { if (!PopAnim.Busy && Widgets.Frame(items)) Redraw(); } // widgets hold still for the half second a bar panel is moving
 
         internal void RebuildSoon()
         {
-            if (rebuildSoon == null) { rebuildSoon = new System.Windows.Forms.Timer { Interval = 350 }; rebuildSoon.Tick += (s, e) => { if (PopAnim.Busy) return; rebuildSoon.Stop(); RebuildItems(); }; }
-            rebuildSoon.Stop(); rebuildSoon.Start();
+            if (rebuildSoon == null) { rebuildSoon = new System.Windows.Forms.Timer { Interval = 450 }; rebuildSoon.Tick += (s, e) => { if (PopAnim.Busy) return; rebuildSoon.Stop(); RebuildItems(); }; }
+            if (!rebuildSoon.Enabled) rebuildSoon.Start();
+        }
+
+        static string ComputeRebuildSig(DateTime cfgStamp, Dictionary<string, List<IntPtr>> running)
+        {
+            var sb = new System.Text.StringBuilder(256);
+            sb.Append(cfgStamp.Ticks).Append('|');
+            sb.Append(SetCfg.GetBool("show-start-icon", true) ? '1' : '0');
+            sb.Append(SetCfg.GetBool("island-addy", true) ? '1' : '0');
+            sb.Append(SetCfg.GetBool("dock-addy", true) ? '1' : '0');
+            sb.Append(MinimizedDock.On ? '1' : '0');
+            sb.Append(Widgets.AnyOn ? '1' : '0').Append('|');
+            foreach (var kv in running.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                sb.Append(kv.Key).Append(':');
+                foreach (IntPtr h in kv.Value)
+                    sb.Append(h.ToInt64()).Append(NativeMethods.IsIconic(h) ? 'm' : 'n').Append(',');
+                sb.Append(';');
+            }
+            return sb.ToString();
         }
 
         void RebuildItems() { var sw = Stopwatch.StartNew(); try { RebuildItems0(); } finally { Program.Slow("RebuildItems", sw); } }
         void RebuildItems0()
         {
-            Program.Mark = "RebuildItems";             if (dragItem != null) return; // the order on screen is mid-change; it is saved when the icon is dropped
+            Program.Mark = "RebuildItems"; if (dragItem != null) return; // the order on screen is mid-change; it is saved when the icon is dropped
 
             Program.Mark = "RebuildItems:config";
             // For the first two minutes the dock is up many icons are still loading: it shows placeholders and swaps them in, never waits.
             iconWaitMs = Visible && (DateTime.Now - startedAt).TotalSeconds < 120 ? 0 : items.Count == 0 ? 600 : 150;
             DockScan.Snap snap = DockScan.Latest;
+            bool cfgChanged = false;
             if (snap != null && snap.ConfigStamp != DateTime.MinValue && snap.ConfigStamp != configStamp)
             {
+                cfgChanged = true;
                 LoadConfig();
                 ApplyTaskbarSetting();
                 ApplyDockMode();
@@ -2177,6 +2203,9 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
 
             // Open windows come from the background scan (DockScan): enumerating them here could block on a frozen app.
             Program.Mark = "RebuildItems:enum"; var swp = Stopwatch.StartNew(); Dictionary<string, List<IntPtr>> running = DockScan.RunningCopy(); Program.Slow("RebuildItems.EnumerateRunningWindows", swp); swp.Restart();
+            string sig = ComputeRebuildSig(configStamp, running);
+            if (!cfgChanged && items.Count > 0 && sig == lastRebuildSig) return;
+            lastRebuildSig = sig;
             DockScan.Want(entries.Select(x => x.Target).Concat(FolderTargets()));
             Program.Mark = "RebuildItems:uac"; SurfaceUac(running);
             var previous = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
@@ -2361,7 +2390,16 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 Program.Mark = "NewItem:aumid " + target;
                 foreach (IntPtr h in win.Take(3))
                 {
-                    string id = Pwa.AumidOfWindow(h);
+                    string id;
+                    lock (aumidWindowCache)
+                    {
+                        if (!aumidWindowCache.TryGetValue(h, out id))
+                        {
+                            id = Pwa.AumidOfWindow(h) ?? "";
+                            if (aumidWindowCache.Count > 256) aumidWindowCache.Clear();
+                            aumidWindowCache[h] = id;
+                        }
+                    }
                     if (string.IsNullOrEmpty(id) || Pwa.IsWebAppId(id)) continue; // web apps share the browser's exe
                     it.Aumid = id;
                     lock (AppDirectory.Names)
@@ -2937,6 +2975,17 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             catch { }
             LoadConfig();
             RebuildItems();
+        }
+
+        internal List<KeyValuePair<string, string>> SnapshotPinnedAppTargets()
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            foreach (Entry e in entries)
+            {
+                if (!string.IsNullOrWhiteSpace(e.Label) && !string.IsNullOrWhiteSpace(e.Target) && !e.Target.StartsWith("["))
+                    list.Add(new KeyValuePair<string, string>(e.Label, e.Target));
+            }
+            return list;
         }
 
         // Apps in the dock that have no macOS icon yet (their names, for the icon lookup engine).

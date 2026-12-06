@@ -72,6 +72,11 @@ namespace AddyOS
         static volatile bool lastOpenMic = true;
         static volatile int reconnectAttempts;
         static List<string> cachedLiveModels;
+        static DateTime lastModelsFetchUtc = DateTime.MinValue;
+        static readonly Dictionary<string, DateTime> quotaCooldowns = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        static System.Diagnostics.Stopwatch connectTimer;
+        static bool pendingWakeGreeting;
+        static volatile bool dismissScheduled;
 
         static AddyLive()
         {
@@ -84,6 +89,20 @@ namespace AddyOS
         public static event Action TurnCompleted;
         public static event Action<float> LevelUpdated;
         public static event Action<Dictionary<string, object>> ToolCallReceived;
+        public static event Action DismissRequested;
+
+        public static void RequestDismiss(int delayMs)
+        {
+            if (dismissScheduled) return;
+            dismissScheduled = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                if (delayMs > 0) Thread.Sleep(delayMs);
+                StopSession(true);
+                Action d = DismissRequested;
+                if (d != null) d();
+            });
+        }
 
         public static AddyLiveState CurrentState { get { return state; } }
         public static bool IsActive
@@ -119,6 +138,8 @@ namespace AddyOS
                     return;
                 }
                 SetCfg.Set("addy-working-model", "", false);
+                SetCfg.Set("addy-last-good-model", "", false);
+                lock (quotaCooldowns) { quotaCooldowns.Clear(); }
                 string summary = live.Count > 0 ? string.Join(", ", live.ToArray()) : "none";
                 if (summary.Length > 95) summary = summary.Substring(0, 92) + "...";
                 done(true, "Connected \u2014 " + live.Count + " Live model(s) discovered: " + summary);
@@ -165,8 +186,17 @@ namespace AddyOS
                     var ordered = new List<string>();
                     foreach (string pref in PreferredLiveOrder) if (found.Contains(pref)) ordered.Add(pref);
                     foreach (string f in found) if (!ordered.Contains(f)) ordered.Add(f);
-                    lock (gate) { cachedLiveModels = new List<string>(ordered); }
-                    try { SetCfg.Set("addy-models-cache", string.Join(",", ordered.ToArray()), false); } catch { }
+                    lock (gate)
+                    {
+                        cachedLiveModels = new List<string>(ordered);
+                        lastModelsFetchUtc = DateTime.UtcNow;
+                    }
+                    try
+                    {
+                        SetCfg.Set("addy-models-cache", string.Join(",", ordered.ToArray()), false);
+                        SetCfg.Set("addy-models-cache-utc", DateTime.UtcNow.ToString("o"), false);
+                    }
+                    catch { }
                     Program.Log("AddyLive discovered " + ordered.Count + " Live models: " + string.Join(", ", ordered.ToArray()));
                     return ordered;
                 }
@@ -378,6 +408,9 @@ namespace AddyOS
                 lastError = "";
                 lastActivity = DateTime.UtcNow;
                 LastStage = "Connecting";
+                connectTimer = System.Diagnostics.Stopwatch.StartNew();
+                pendingWakeGreeting = openMic && SetCfg.GetBool("addy-wake-greeting", true);
+                dismissScheduled = false;
                 SetState(AddyLiveState.Connecting, "Connecting to Gemini Live...");
                 CancellationToken token = cts.Token;
                 var sessionThread = new Thread(() => ConnectAndRun(apiKey, openMic, token))
@@ -486,14 +519,56 @@ namespace AddyOS
             });
         }
 
+        static bool IsQuotaError(string reason)
+        {
+            if (string.IsNullOrEmpty(reason)) return false;
+            string l = reason.ToLowerInvariant();
+            return l.Contains("quota") || l.Contains("resource_exhausted") || l.Contains("resource exhausted") || l.Contains("rate limit");
+        }
+
+        static bool IsCoolingDown(string modelId)
+        {
+            if (string.IsNullOrWhiteSpace(modelId)) return false;
+            lock (quotaCooldowns)
+            {
+                DateTime until;
+                if (!quotaCooldowns.TryGetValue(modelId, out until)) return false;
+                if (DateTime.UtcNow < until) return true;
+                quotaCooldowns.Remove(modelId);
+                return false;
+            }
+        }
+
+        static List<string> CachedOrFreshModels(string apiKey)
+        {
+            lock (gate)
+            {
+                if (cachedLiveModels != null && cachedLiveModels.Count > 0 && (DateTime.UtcNow - lastModelsFetchUtc).TotalHours < 24)
+                    return new List<string>(cachedLiveModels);
+            }
+            string rawUtc = (SetCfg.Get("addy-models-cache-utc") ?? "").Trim();
+            string rawCache = (SetCfg.Get("addy-models-cache") ?? "").Trim();
+            DateTime savedUtc;
+            if (rawCache.Length > 0 && DateTime.TryParse(rawUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out savedUtc)
+                && (DateTime.UtcNow - savedUtc.ToUniversalTime()).TotalHours < 24)
+            {
+                var diskList = DiscoveredModels();
+                lock (gate)
+                {
+                    cachedLiveModels = new List<string>(diskList);
+                    lastModelsFetchUtc = savedUtc.ToUniversalTime();
+                }
+                return diskList;
+            }
+            string err;
+            return DiscoverLiveModelsSync(apiKey, out err) ?? DiscoveredModels();
+        }
+
         static List<string> BuildCandidateModels(string apiKey)
         {
             var candidates = new List<string>();
             string sel = ModelSelection;
-            string err;
-            List<string> live;
-            lock (gate) { live = cachedLiveModels != null && cachedLiveModels.Count > 0 ? new List<string>(cachedLiveModels) : null; }
-            if (live == null) live = DiscoverLiveModelsSync(apiKey, out err) ?? DiscoveredModels();
+            List<string> live = CachedOrFreshModels(apiKey);
 
             var filtered = new List<string>();
             foreach (string m in live)
@@ -504,23 +579,27 @@ namespace AddyOS
             }
             if (filtered.Count == 0) filtered.AddRange(PreferredLiveOrder);
 
+            string lastGood = (SetCfg.Get("addy-last-good-model") ?? "").Trim();
+            if (lastGood.Length == 0) lastGood = (SetCfg.Get("addy-working-model") ?? "").Trim();
+
             if (sel != "auto")
             {
-                candidates.Add(sel);
+                if (!IsCoolingDown(sel)) candidates.Add(sel);
             }
-            else
-            {
-                string cachedWorking = (SetCfg.Get("addy-working-model") ?? "").Trim();
-                if (cachedWorking.Length > 0 && filtered.Contains(cachedWorking) && !candidates.Contains(cachedWorking))
-                    candidates.Add(cachedWorking);
-            }
+            if (lastGood.Length > 0 && !IsCoolingDown(lastGood) && !candidates.Contains(lastGood))
+                candidates.Add(lastGood);
 
             foreach (string pref in PreferredLiveOrder)
-                if (filtered.Contains(pref) && !candidates.Contains(pref)) candidates.Add(pref);
+                if (filtered.Contains(pref) && !IsCoolingDown(pref) && !candidates.Contains(pref)) candidates.Add(pref);
 
             foreach (string m in filtered)
-                if (!candidates.Contains(m)) candidates.Add(m);
+                if (!IsCoolingDown(m) && !candidates.Contains(m)) candidates.Add(m);
 
+            if (candidates.Count == 0)
+            {
+                if (sel != "auto") candidates.Add(sel);
+                foreach (string pref in PreferredLiveOrder) if (!candidates.Contains(pref)) candidates.Add(pref);
+            }
             return candidates;
         }
 
@@ -550,6 +629,11 @@ namespace AddyOS
 
                     lastReason = attemptErr;
                     lastCloseDetail = attemptErr ?? "";
+                    if (IsQuotaError(attemptErr))
+                    {
+                        lock (quotaCooldowns) { quotaCooldowns[modelId] = DateTime.UtcNow.AddMinutes(30); }
+                        Program.Log("AddyLive cooldown 30m for quota-limited model '" + modelId + "'");
+                    }
                     retryCompat = (pass == 0 && needsCompat);
                     if (!retryCompat && !shouldFallback) break;
                 }
@@ -661,6 +745,16 @@ namespace AddyOS
                     setup["sessionResumption"] = !string.IsNullOrEmpty(resumptionHandle)
                         ? (object)new Dictionary<string, object> { { "handle", resumptionHandle } }
                         : new Dictionary<string, object>();
+                    setup["realtimeInputConfig"] = new Dictionary<string, object>
+                    {
+                        { "automaticActivityDetection", new Dictionary<string, object>
+                            {
+                                { "disabled", false },
+                                { "endOfSpeechSensitivity", "END_SENSITIVITY_HIGH" },
+                                { "silenceDurationMs", 400 }
+                            }
+                        }
+                    };
                 }
 
                 SendJson(new Dictionary<string, object> { { "setup", setup } });
@@ -710,7 +804,7 @@ namespace AddyOS
                 if (preSetupClose)
                 {
                     string low = (closeReason ?? "").ToLowerInvariant();
-                    needsCompat = !compatibleSetup && (low.Contains("invalidargument") || low.Contains("invalid argument") || low.Contains("1007") || low.Contains("unknown field") || low.Contains("behavior") || low.Contains("google_search") || low.Contains("googlesearch") || low.Contains("thinking"));
+                    needsCompat = !compatibleSetup && (low.Contains("invalidargument") || low.Contains("invalid argument") || low.Contains("1007") || low.Contains("unknown field") || low.Contains("behavior") || low.Contains("google_search") || low.Contains("googlesearch") || low.Contains("thinking") || low.Contains("realtimeinputconfig") || low.Contains("automaticactivitydetection"));
                     shouldFallback = !needsCompat;
                     return false;
                 }
@@ -835,8 +929,8 @@ namespace AddyOS
                     if (lv != null) lv(CurrentLevel);
                     if (!setupDone || token.IsCancellationRequested || micMuted) return;
                     if (PushToTalk && !pttHeld) return;
-                    // Echo Guard: gate mic while speaker is actively outputting + 180ms tail unless Headset mode is on.
-                    if (EchoGuardActive && ((speaker != null && speaker.IsPlaying) || (DateTime.UtcNow - lastSpeakerAudio).TotalMilliseconds < 180))
+                    // Echo Guard: gate mic while speaker is actively outputting + snappy 160ms tail unless Headset mode is on.
+                    if (EchoGuardActive && ((speaker != null && speaker.IsPlaying) || (DateTime.UtcNow - lastSpeakerAudio).TotalMilliseconds < 160))
                         return;
                     if (rms > 0.02f) lastActivity = DateTime.UtcNow;
                     SendJson(new Dictionary<string, object>
@@ -937,18 +1031,54 @@ namespace AddyOS
                 reconnectAttempts = 0;
                 lastActivity = DateTime.UtcNow;
                 if (setupTimer != null) try { setupTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
-                LastStage = "[4] setupComplete (" + activeConnectedModel + ")";
-                Program.Log("AddyLive [4] setupComplete received \u2014 starting mic & audio");
+                long readyMs = connectTimer != null ? connectTimer.ElapsedMilliseconds : 0;
+                LastStage = "[4] setupComplete (" + activeConnectedModel + ", " + readyMs + "ms)";
+                Program.Log("AddyLive [4] setupComplete received \u2014 starting mic & audio (" + readyMs + " ms)");
                 if (!string.IsNullOrWhiteSpace(activeConnectedModel))
                 {
-                    try { SetCfg.Set("addy-working-model", activeConnectedModel, false); } catch { }
-                    Program.Log("AddyLive connected with model '" + activeConnectedModel + "'");
+                    try
+                    {
+                        SetCfg.Set("addy-working-model", activeConnectedModel, false);
+                        SetCfg.Set("addy-last-good-model", activeConnectedModel, false);
+                    }
+                    catch { }
+                    Program.Log("AddyLive ready in " + readyMs + " ms with model '" + activeConnectedModel + "'");
                 }
                 if (openMic)
                 {
                     StartMic(token);
                 }
                 SetState(AddyLiveState.Listening, StateLabel());
+                if (pendingWakeGreeting)
+                {
+                    pendingWakeGreeting = false;
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            if (!setupDone || token.IsCancellationRequested || intentionalStop) return;
+                            string cue = AddyMemory.BuildWakeGreetingCue();
+                            SendJson(new Dictionary<string, object>
+                            {
+                                { "clientContent", new Dictionary<string, object>
+                                    {
+                                        { "turns", new object[]
+                                            {
+                                                new Dictionary<string, object>
+                                                {
+                                                    { "role", "user" },
+                                                    { "parts", new object[] { new Dictionary<string, object> { { "text", cue } } } }
+                                                }
+                                            }
+                                        },
+                                        { "turnComplete", true }
+                                    }
+                                }
+                            });
+                        }
+                        catch { }
+                    });
+                }
                 return;
             }
 
@@ -1010,7 +1140,7 @@ namespace AddyOS
                         if (cb != null) cb(t);
                         if (IsGoodbye(t))
                         {
-                            ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(400); StopSession(true); });
+                            RequestDismiss(450);
                             return;
                         }
                     }
@@ -1077,7 +1207,7 @@ namespace AddyOS
         {
             string s = (text ?? "").Trim().ToLowerInvariant();
             string name = Regex.Escape(AddyMemory.AssistantName.ToLowerInvariant());
-            return Regex.IsMatch(s, @"\b(bye|goodbye|see you|thank you|thanks|stop listening|that's all)\s+" + name + @"\b|\b(bye|goodbye|that's all|stop listening)\b[.!]?$");
+            return Regex.IsMatch(s, @"\b(bye|goodbye|see you|thank you|thanks|stop listening|go to sleep|close|that's all)\s+" + name + @"\b|^(close|bye|goodbye|stop|stop listening|go to sleep|that's all|thank you)[.! ]*$");
         }
 
         static void SendJson(Dictionary<string, object> payload)

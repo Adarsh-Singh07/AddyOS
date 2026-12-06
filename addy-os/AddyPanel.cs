@@ -47,9 +47,11 @@ namespace AddyOS
 
             Action<AddyLiveState, string> onLiveState;
             Action<string> onUserTrans, onModelTrans;
-            Action onTurnDone;
+            Action onTurnDone, onDismissReq;
             Action<float> onLiveLevel;
             bool liveHooked;
+            bool showHistory;
+            string rollingCaption = "";
 
             public override void Opened()
             {
@@ -87,6 +89,7 @@ namespace AddyOS
                 {
                     if (streaming && answer.Length > 0 && asked.Length > 0) { AddyTalk.Add(asked, answer); asked = ""; answer = ""; streaming = false; }
                     asked = (asked + txt).TrimStart();
+                    rollingCaption = asked;
                     toEnd = true;
                 });
                 onModelTrans = txt => Post(() =>
@@ -94,6 +97,7 @@ namespace AddyOS
                     if (thinking) flash = 1;
                     thinking = false; listening = false; streaming = true; byModel = true;
                     answer = (answer + txt).TrimStart();
+                    rollingCaption = answer;
                     toEnd = true;
                 });
                 onTurnDone = () => Post(() =>
@@ -105,19 +109,25 @@ namespace AddyOS
                 onLiveLevel = lv =>
                 {
                     level = Math.Max(0f, Math.Min(1f, lv));
-                    if (!closed && !S.IsDisposed) Post(() => { });
                 };
+                onDismissReq = () => Post(() =>
+                {
+                    if (!closed) S.Dismiss(false);
+                });
                 AddyLive.StateChanged += onLiveState;
                 AddyLive.UserTranscript += onUserTrans;
                 AddyLive.ModelTranscript += onModelTrans;
                 AddyLive.TurnCompleted += onTurnDone;
                 AddyLive.LevelUpdated += onLiveLevel;
+                AddyLive.DismissRequested += onDismissReq;
             }
 
             public void BeginLiveVoice()
             {
                 HookLive();
                 turn++;
+                showHistory = false;
+                rollingCaption = "";
                 asked = ""; answer = ""; pending = null; searched = ""; input.Clear();
                 thinking = true; listening = false; streaming = false;
                 askedAt = clock.Elapsed.TotalSeconds;
@@ -145,6 +155,7 @@ namespace AddyOS
                     AddyLive.ModelTranscript -= onModelTrans;
                     AddyLive.TurnCompleted -= onTurnDone;
                     AddyLive.LevelUpdated -= onLiveLevel;
+                    AddyLive.DismissRequested -= onDismissReq;
                     liveHooked = false;
                 }
                 if (AddyLive.IsActive) AddyLive.StopSession(true);
@@ -159,6 +170,12 @@ namespace AddyOS
 
             public override bool Key(Keys key)
             {
+                if (key == Keys.Escape)
+                {
+                    if (AddyLive.IsActive) AddyLive.StopSession(true);
+                    S.Dismiss(false);
+                    return true;
+                }
                 if (ResultKey(key)) return true;
                 if (key == Keys.Enter) { Submit(input.Text); return true; }
                 if (!input.Key(key)) return false;
@@ -314,12 +331,14 @@ namespace AddyOS
                 }
                 if (pending != null && thinking && t - askedAt >= LeastThought) { answer = pending; pending = null; thinking = false; flash = 1; until = t + 2; Finished(); }
 
-                bool keep = (thinking || (listening && asked.Length > 0 && answer.Length == 0)) && (AddyTalk.On && AddyTalk.Turns.Count > 0 || AddyLive.IsActive && asked.Length > 0);
-                bool reply = (!listening && (keep || !thinking && answer.Length > 0)) || (AddyLive.IsActive && (asked.Length > 0 || answer.Length > 0)) || AddyLive.CurrentState == AddyLiveState.Error;
-                bool ready = !listening && !thinking && !reply; // "Search or Ask", with apps under it
+                bool isErrState = AddyLive.CurrentState == AddyLiveState.Error && !string.IsNullOrEmpty(answer);
+                bool compactLive = AddyLive.IsActive && !showHistory && !isErrState;
+                bool keep = !compactLive && (thinking || (listening && asked.Length > 0 && answer.Length == 0)) && (AddyTalk.On && AddyTalk.Turns.Count > 0 || AddyLive.IsActive && asked.Length > 0);
+                bool reply = isErrState || (!compactLive && ((!listening && (keep || !thinking && answer.Length > 0)) || (AddyLive.IsActive && showHistory && (asked.Length > 0 || answer.Length > 0))));
+                bool ready = !listening && !thinking && !reply && !AddyLive.IsActive; // "Search or Ask", with apps under it
                 readyW = Toward(readyW, ready ? 1 : 0, dt, 14);
                 amp = Toward(amp, listening || following || AddyLive.IsActive ? 0.25f + 0.75f * level : 0.12f, dt, 12);
-                thinkW = Toward(thinkW, thinking && !keep ? 1 : 0, dt, 13);
+                thinkW = Toward(thinkW, (thinking || (AddyLive.IsActive && AddyLive.CurrentState == AddyLiveState.Connecting)) && !keep && !reply ? 1 : 0, dt, 13);
                 replyW = Toward(replyW, reply ? 1 : 0, dt, 11);
                 flash = Toward(flash, 0, dt, closed ? 7 : 2.6);
 
@@ -337,14 +356,21 @@ namespace AddyOS
                 float tall = keep ? 26 * s : reply ? g.MeasureString(body, font, (int)textW).Height + 4 : 0, textTop = Math.Max(ih + (AddyLive.IsActive || isErrBanner ? 28 * s : 12 * s), AddyLive.IsActive || isErrBanner ? 48 * s : 24 * s), card = weather ? 104 * s : 0;
                 bool liveBadge = AddyLive.IsActive || AddyLive.CurrentState == AddyLiveState.Error;
                 bool showWaveBars = AddyLive.IsActive && !reply && (AddyLive.CurrentState == AddyLiveState.Listening || AddyLive.CurrentState == AddyLiveState.Speaking || listening);
+                string liveCaption = compactLive ? Typography.Safe((rollingCaption ?? "").Trim()) : "";
+                bool hasCaption = liveCaption.Length > 0;
                 float wantW, wantH, rx, rt, rb;
                 if (ready) { wantW = 396 * s; wantH = 98 * s; rx = rt = rb = 46 * s; }
                 else if (reply) { wantW = panelW; wantH = Math.Min(most, textTop + past + tall + more + (card > 0 ? card + 26 * s : textTop)); rx = rt = rb = 38 * s; }
-                else if (thinking && !keep) { wantW = liveBadge ? 296 * s : 232 * s; wantH = showWaveBars ? 104 * s : 88 * s; rx = 38 * s; rt = rb = 34 * s; }
+                else if (compactLive || (thinking && !keep))
+                {
+                    wantW = liveBadge ? 344 * s : 232 * s;
+                    wantH = showWaveBars ? (hasCaption ? 124 * s : 108 * s) : (liveBadge ? 94 * s : 88 * s);
+                    rx = 34 * s; rt = rb = 32 * s;
+                }
                 else
                 {
                     float swell = listening ? amp : 0;
-                    wantW = (liveBadge ? 296 : 232) * s * (1 + 0.03f * swell); wantH = (showWaveBars ? 104 : 88) * s * (1 + 0.04f * swell); // a pill: round ends
+                    wantW = (liveBadge ? 344 : 232) * s * (1 + 0.02f * swell); wantH = (showWaveBars ? (hasCaption ? 124 : 108) : 94) * s * (1 + 0.03f * swell);
                     rx = rt = rb = wantH / 2;
                 }
                 // never narrower than an island that is showing media or the time
@@ -460,18 +486,24 @@ namespace AddyOS
                         int sa = (int)(220 * grown);
                         float badgeY = (ready || reply)
                             ? drop.Top + Math.Max(S.IdleSize.Height + 3 * s, 23 * s)
-                            : drop.Top + Math.Max(S.IdleSize.Height + 34 * s, 56 * s);
-                        if (ready || listening || thinking || (reply && (AddyLive.IsActive || isErrBanner)))
+                            : drop.Top + Math.Max(S.IdleSize.Height + 30 * s, 52 * s);
+                        if (ready || listening || thinking || compactLive || (reply && (AddyLive.IsActive || isErrBanner)))
                         {
                             S.Dot(g, IslandSheet.A(dotC, sa), cx - g.MeasureString(stText, S.Small).Width / 2f - 8 * s, badgeY + 7.5f * s, 5 * s);
-                            S.Say(g, stText, S.Small, S.Gray(sa), new RectangleF(drop.Left + 18 * s, badgeY, drop.Width - 36 * s, 17 * s), StringAlignment.Center);
+                            S.Say(g, stText, S.Small, S.Gray(sa), new RectangleF(drop.Left + 44 * s, badgeY, drop.Width - 88 * s, 17 * s), StringAlignment.Center);
+                        }
+                        if (hasCaption && !reply)
+                        {
+                            using (var cb = new SolidBrush(S.White((int)(235 * grown))))
+                            using (var csf = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                                g.DrawStringAA(liveCaption, S.Small, cb, new RectangleF(drop.Left + 22 * s, badgeY + 19 * s, drop.Width - 44 * s, 18 * s), csf);
                         }
                         if (showWaveBars)
                         {
                             float[] bars = new float[16];
                             AddyLive.GetWaveform(bars);
                             float bw = 3 * s, barGap = 2.5f * s, totalW = bars.Length * (bw + barGap) - barGap;
-                            float wx = cx - totalW / 2f, wy = drop.Bottom - 13 * s;
+                            float wx = cx - totalW / 2f, wy = drop.Bottom - 12 * s;
                             for (int bi = 0; bi < bars.Length; bi++)
                             {
                                 float wave = bars[bi] * 0.75f + 0.12f * (float)Math.Abs(Math.Sin(t * 7 + bi * 0.45));
@@ -497,6 +529,37 @@ namespace AddyOS
                 using (var black = new SolidBrush(Color.Black)) g.FillPath(black, path);
 
                 if (!ready) S.AddHit(Rectangle.Round(drop), Listen); // a tap on Addy starts or stops listening
+                // Draw Close (X) and History toggle icons AFTER drop hit so reverse-order hit-testing prioritizes them cleanly.
+                if (!closed && grown > 0.35f && drop.Width > 160 * s)
+                {
+                    int sa = (int)(220 * grown);
+                    var closeBtn = new RectangleF(drop.Right - 30 * s, drop.Top + 10 * s, 20 * s, 20 * s);
+                    bool closeHot = closeBtn.Contains(S.Pointer);
+                    S.Round(g, closeBtn, 10 * s, IslandSheet.A(Color.FromArgb(closeHot ? 75 : 36, 255, 255, 255), sa));
+                    using (var xp = new Pen(S.White(sa), 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        float cbx = closeBtn.Left + closeBtn.Width / 2f, cby = closeBtn.Top + closeBtn.Height / 2f, d = 3.6f * s;
+                        g.DrawLine(xp, cbx - d, cby - d, cbx + d, cby + d);
+                        g.DrawLine(xp, cbx + d, cby - d, cbx - d, cby + d);
+                    }
+                    S.AddHit(Rectangle.Round(closeBtn), () => { if (AddyLive.IsActive) AddyLive.StopSession(true); S.Dismiss(false); });
+
+                    if (AddyLive.IsActive || asked.Length > 0 || answer.Length > 0)
+                    {
+                        var histBtn = new RectangleF(drop.Right - 55 * s, drop.Top + 10 * s, 20 * s, 20 * s);
+                        bool histHot = histBtn.Contains(S.Pointer);
+                        Color hbFill = showHistory ? Color.FromArgb(180, 10, 132, 255) : Color.FromArgb(histHot ? 64 : 30, 255, 255, 255);
+                        S.Round(g, histBtn, 10 * s, IslandSheet.A(hbFill, sa));
+                        using (var hp = new Pen(S.White(sa), 1.4f * s) { StartCap = LineCap.Round })
+                        {
+                            float hbx = histBtn.Left + histBtn.Width / 2f, hby = histBtn.Top + histBtn.Height / 2f;
+                            g.DrawLine(hp, hbx - 4 * s, hby - 3 * s, hbx + 4 * s, hby - 3 * s);
+                            g.DrawLine(hp, hbx - 4 * s, hby, hbx + 4 * s, hby);
+                            g.DrawLine(hp, hbx - 4 * s, hby + 3 * s, hbx + 1.5f * s, hby + 3 * s);
+                        }
+                        S.AddHit(Rectangle.Round(histBtn), () => { showHistory = !showHistory; S.Changed(); });
+                    }
+                }
                 if (ready && !closed)
                 {
                     int shown = (int)(255 * Unit((drop.Width - 250 * s) / (140 * s)) * readyW);

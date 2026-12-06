@@ -15,11 +15,13 @@
 
 ---
 
-## ✨ What's New in AddyOS v1.1.1
+## ✨ What's New in AddyOS v1.2.0
 
-- **Addy Live Connection Fix (`v1.1.1`)**: Fixed the self-cancelling `CancellationTokenSource` race inside `AddyLive.cs` (`RunSingleAttempt`), ensured synchronous mic release before opening PCM input (`AddyWake.SetPaused`), enforced a 10-second `setupComplete` handshake timeout with granular `[1]..[5]` stage logging + automatic fallback across discovered `bidiGenerateContent` models, and eliminated Orb/status text overlap in `AddyPanel.cs`.
-- **Seamless Traffic Light Cover Plate (`v1.1.1`)**: `TrafficLights.cs` anchors directly over Windows' `— □ ×` caption buttons on the active top-right titlebar and auto-samples the titlebar color so only macOS Red / Yellow / Green buttons are visible.
-- **Addy Live Voice & Gemini 4 Live**: Auto-discovers your key's `bidiGenerateContent` models via `/v1beta/models` (prioritizing **`gemini-4-live`**, `gemini-3.8-live`, `gemini-3.1-flash-live-preview`, and `gemini-2.5-flash-native-audio-latest`), retries cleanly with compatible tool declarations, never auto-closes on focus loss or quota errors, and executes 18 real Windows tools (`AddyTools`).
+- **Ultra-Low Latency Wake (`<400ms` cached connect)**: Remembers your last working Gemini Live model (`@addy-last-good-model`), puts quota-exhausted models on a 30-minute cooldown, caches `/v1beta/models` discovery for 24 hours, tunes `automaticActivityDetection` (`END_SENSITIVITY_HIGH`, `400ms` silence) + `40ms` PCM mic capture + crisp `160ms` Echo Guard, and fixes `RebuildItems` UI stalls & 60fps pacing.
+- **"Yes Boss" Time-Aware Persona & Wake Greeting**: Local clock-aware greeting right on wake (*Morning / Afternoon / Evening / Late Night*), ultra-concise 1–2 sentence action-first responses, and proactive memory capture.
+- **Compact Siri-Style Pill & Instant Close**: Keeps `AddyPanel` sleek and compact by default with an animated orb, live 16-bar waveform, 1–2 line rolling live caption, toggleable **History** icon button, crisp **`×` Close** button, **`Esc`** dismiss, and **`dismiss_assistant`** voice close (`"close"`, `"bye"`, `"stop"`, `"go to sleep"`).
+- **Fuzzy App Launcher & Spotify / YouTube / Media Control**: Cached fuzzy launcher (`open_application` handling imperfect transcriptions via token + Levenshtein matching across Start Menu `.lnk`, Store/UWP, and Dock apps), plus `play_media` (Spotify desktop/web & YouTube) and `media_control` (`play`/`pause`/`next`/`previous`/`stop`).
+- **Upgrade-Safe Persistent Brain (`%UserProfile%\Documents\AddyOS\Brain\`)**: Atomic `brain.json` + synced `MEMORY.md`/`USER.md`/`PERSONA.md` (`remember_fact`, `recall_memories`, `forget_fact`), real multi-day scheduled `reminders.json` (`set_reminder`, `list_reminders`, `delete_reminder`) with 15s background notification + chime alerts, daily `.bak` rotation, and `.zip` Export/Import in **Settings > Addy**.
 - **Multi-Greeting Local Wake Word**: Trigger Addy hands-free using **`Hey Addy`**, **`Hi Addy`**, **`Hello Addy`**, **`OK Addy`**, **`Okay Addy`**, **`Yo Addy`**, **`Wake up Addy`**, **`Listen Addy`**, or your own comma-separated greetings in **Settings > Addy** (`System.Speech.Recognition`, zero idle API cost).
 - **Apple Liquid Glass Overhaul**: Frosted translucent Dynamic Island, Top Menu Bar, and Dock with `GlassRim` specular borders, crisp zero-clip telemetry readouts, and an animated **Live Voice Waveform** in the Dynamic Island and Addy panel.
 - **macOS Traffic Light Window Buttons**: Native Red / Yellow / Green controls in AddyOS Settings plus a toggleable non-DLL-injection Win32 overlay (`SetWinEventHook` + `DwmGetWindowAttribute`) in **Settings > Appearance**.
@@ -445,7 +447,7 @@ AddyOS replaces upstream local GGUF inference with **Addy**, a real-time convers
 **Only one AddyOS install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\AddyOS`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
 
 ### Single-file installer or Portable ZIP
-1. Download `AddyOS-Setup.exe` or `AddyOS-v1.1.1-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
+1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.0-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
 2. Double-click `AddyOS-Setup.exe` (or extract the zip and run `AddyOS.exe` / `Install.bat`). If SmartScreen says "Windows protected your PC" for the unsigned binary, click **More info > Run anyway**.
 3. Setup stops any running AddyOS, installs to `%LOCALAPPDATA%\AddyOS`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, configures GPU preference, asks whether to start at sign-in, and launches AddyOS.
 4. Silent install: `AddyOS-Setup.exe /S`.

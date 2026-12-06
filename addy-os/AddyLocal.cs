@@ -158,7 +158,8 @@ namespace AddyOS
             activeModelRow = Info(api, "Active / selected model", AddyLive.ActiveModelName);
             int vi = Math.Max(0, Array.IndexOf(AddyLive.Voices, AddyLive.VoiceName));
             PickerRow(api, assistantName + " voice", AddyLive.Voices, vi, i => { AddyLive.VoiceName = AddyLive.Voices[i]; return true; }, "Could not change voice.");
-            Note("Test Connection queries Google for bidiGenerateContent Live models (e.g. gemini-4-live, gemini-3.8-live, gemini-2.5-flash-native-audio-latest) and refreshes the dropdown.");
+            Toggle(api, "\"Yes Boss\" time-aware wake greeting", SetCfg.GetBool("addy-wake-greeting", true), v => SetCfg.SetBool("addy-wake-greeting", v));
+            Note("Test Connection queries Google for bidiGenerateContent Live models (e.g. gemini-4-live, gemini-3.8-live, gemini-2.5-flash-native-audio-latest) and caches the list for 24h.");
 
             Head("Diagnostics & Debug Log");
             SetCard diag = NewCard();
@@ -167,12 +168,17 @@ namespace AddyOS
             Link(diag, "View Diagnostics & Live Log...", null, () => AddyDiagnosticsForm.ShowViewer(this));
             Note("Inspect live WebSocket status, discovered Live models, mic device, and recent dock.log entries in one click.");
 
-            Head("Persona & Memory (.md)");
+            Head("Persistent Brain & Memory");
             AddyMemory.EnsureInitialized();
+            SetCard brainCard = NewCard();
+            Info(brainCard, "Brain storage folder", null).Sub = AddyBrainStore.BrainDir;
+            Link(brainCard, "Open Brain folder", null, () => { try { System.IO.Directory.CreateDirectory(AddyBrainStore.BrainDir); } catch { } SetUi.OpenTarget(AddyBrainStore.BrainDir); });
+            Link(brainCard, "Export Brain Backup (.zip)...", null, () => { if (AddyBrainStore.ExportBackupZip(this)) MacBox.Show(this, "Brain backup exported.", "AddyOS"); });
+            Link(brainCard, "Import Brain Backup...", null, () => { if (AddyBrainStore.ImportBackupZip(this)) BuildPage("island-addy"); });
             AddMemoryCard("PERSONA", "Addy Persona (PERSONA.md)", "Reset to default persona");
             AddMemoryCard("USER", "User Profile (USER.md)", "Reset user profile");
             AddMemoryCard("MEMORY", "Long-Term Memory (MEMORY.md)", "Clear memory");
-            Note("Edit or share these Markdown files in %APPDATA%\\AddyOS\\memory\\ — injected into Addy on session start.");
+            Note("Stored in %UserProfile%\\Documents\\AddyOS\\Brain\\ (brain.json, reminders.json, .md files) so it survives reinstalls and updates.");
         }
 
         void AddMemoryCard(string kind, string title, string resetLabel)

@@ -1,7 +1,7 @@
 // Persistent Markdown persona, user profile, and long-term memory for Addy:
-//   %APPDATA%\AddyOS\memory\PERSONA.md
-//   %APPDATA%\AddyOS\memory\USER.md
-//   %APPDATA%\AddyOS\memory\MEMORY.md
+//   %UserProfile%\Documents\AddyOS\Brain\PERSONA.md
+//   %UserProfile%\Documents\AddyOS\Brain\USER.md
+//   %UserProfile%\Documents\AddyOS\Brain\MEMORY.md
 // Loaded and injected into Gemini Live's systemInstruction on every session start.
 
 using System;
@@ -68,22 +68,30 @@ namespace AddyOS
             return phrases;
         }
 
-        public static string Dir { get { return Path.Combine(AppPaths.DataDir, "memory"); } }
+        public static string Dir { get { return AddyBrainStore.BrainDir; } }
         public static string PersonaPath { get { return Path.Combine(Dir, "PERSONA.md"); } }
         public static string UserPath { get { return Path.Combine(Dir, "USER.md"); } }
         public static string MemoryPath { get { return Path.Combine(Dir, "MEMORY.md"); } }
 
         public const string DefaultPersona =
-            "# Addy — General Persona\r\n\r\n" +
-            "You are **Addy**, the built-in voice and desktop assistant inside **AddyOS** on Windows 11.\r\n\r\n" +
+            "# {ASSISTANT_NAME} — General Persona\r\n\r\n" +
+            "You are **{ASSISTANT_NAME}**, the built-in personal voice and desktop assistant inside **AddyOS** on Windows 11. Address the user warmly and crisply as **Boss** when appropriate.\r\n\r\n" +
             "## Voice & Style\r\n" +
-            "- **Warm, sharp, and natural:** Speak like a capable, attentive human partner—never stiff, overly formal, or robotic.\r\n" +
-            "- **Concise for voice:** Keep spoken replies short, crisp, and direct (usually 1-3 sentences unless asked for depth). Never read out raw markdown symbols, asterisks, or bullet syntax aloud.\r\n" +
-            "- **Proactive problem-solver:** Anticipate the next helpful step, ask a brief clarifying question only when genuinely ambiguous, and summarize outcomes clearly.\r\n\r\n" +
+            "- **Sharp, warm, loyal, and alive:** Respond like a fast, dependable right-hand assistant—confident, helpful, never stiff or robotic.\r\n" +
+            "- **Ultra-concise & action-first:** Keep spoken replies to 1-2 short natural sentences unless asked to explain in detail. Never read markdown syntax aloud.\r\n" +
+            "- **Execute tools immediately:** When Boss asks to open an app, play music, adjust settings, remember a fact, or set a reminder, call the tool right away without over-explaining first.\r\n" +
+            "- **Proactive memory:** Use `remember_fact` whenever Boss mentions useful preferences, ongoing projects, contacts, or routines.\r\n\r\n" +
             "## Behavior & Safety\r\n" +
-            "- **Honest & grounded:** Never invent results, file contents, or system actions you did not perform.\r\n" +
-            "- **Confirm before high-impact actions:** Always ask for explicit spoken confirmation before restarting, shutting down, deleting files, or closing apps with potentially unsaved work.\r\n" +
-            "- **Desktop awareness:** Remember you are running inside the user's Windows 11 desktop shell (AddyOS) and help them stay focused and fast.\r\n";
+            "- **Honest & grounded:** Never invent results or actions you did not execute.\r\n" +
+            "- **Confirm before high-impact actions:** Always ask brief confirmation before restarting, shutting down, or closing apps with potentially unsaved work.\r\n" +
+            "- **Instant dismiss:** If Boss says bye, close, stop, or go to sleep, give a quick acknowledgment like \"Got it, Boss\" and call `dismiss_assistant`.\r\n";
+
+        public static string BuildWakeGreetingCue()
+        {
+            int h = DateTime.Now.Hour;
+            string slot = h >= 5 && h < 12 ? "Morning" : h >= 12 && h < 17 ? "Afternoon" : h >= 17 && h < 22 ? "Evening" : "Late Night";
+            return "[SYSTEM WAKE EVENT] Local time is " + DateTime.Now.ToString("h:mm tt") + " (" + slot + "). Boss just woke you up. Greet Boss immediately in 1 very short, natural spoken sentence fitting this " + slot + " vibe (for example: 'Yes Boss, good " + slot.ToLowerInvariant() + "! How can I help?' or 'Yes Boss, I'm here—what do you need?' or 'Yes Boss, late night grind—how can I help?').";
+        }
 
         public const string DefaultUser =
             "# User Profile\r\n\r\n" +
@@ -104,6 +112,7 @@ namespace AddyOS
 
         public static void EnsureInitialized()
         {
+            AddyBrainStore.EnsureInitialized();
             lock (gate)
             {
                 try
@@ -119,10 +128,7 @@ namespace AddyOS
 
         static void WriteUtf8(string path, string content)
         {
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, content ?? "", new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(tmp, path, null);
-            else File.Move(tmp, path);
+            AddyBrainStore.AtomicWrite(path, content);
         }
 
         static string ReadTrimmed(string path, int maxChars)
@@ -152,9 +158,13 @@ namespace AddyOS
             sb.AppendLine("Your assistant name is \"" + name + "\" (the user addresses you as \"" + WakePhrase + "\" or \"" + name + "\"). Always identify as " + name + ".");
             sb.AppendLine("Current local date and time: " + DateTime.Now.ToString("dddd, d MMMM yyyy, h:mm tt") + ".");
             sb.AppendLine("Platform: Windows 11 desktop running AddyOS.");
+            string brainSummary = AddyBrainStore.FormatTopMemories(12);
+            string reminderSummary = AddyBrainStore.UpcomingSummary(6);
             if (persona.Length > 0) { sb.AppendLine(); sb.AppendLine(persona); }
             if (user.Length > 0) { sb.AppendLine(); sb.AppendLine(user); }
             if (memory.Length > 0) { sb.AppendLine(); sb.AppendLine(memory); }
+            if (brainSummary.Length > 0) { sb.AppendLine(); sb.AppendLine(brainSummary); }
+            if (reminderSummary.Length > 0) { sb.AppendLine(); sb.AppendLine(reminderSummary); }
             return sb.ToString().Trim();
         }
 
@@ -235,14 +245,19 @@ namespace AddyOS
 
         public static void AppendMemoryFact(string category, string fact)
         {
+            AddyBrainStore.RememberFact(category, fact, 3);
+        }
+
+        internal static void AppendMemoryLineIfMissing(string category, string fact)
+        {
             fact = (fact ?? "").Trim();
             if (fact.Length == 0) return;
             category = string.IsNullOrWhiteSpace(category) ? "Facts" : category.Trim();
-            EnsureInitialized();
             lock (gate)
             {
                 string current = File.Exists(MemoryPath) ? File.ReadAllText(MemoryPath, Encoding.UTF8) : DefaultMemory;
                 string line = "- [" + category + "] " + fact;
+                if (current.IndexOf(fact, StringComparison.OrdinalIgnoreCase) >= 0) return;
                 if (!current.EndsWith("\n")) current += "\r\n";
                 WriteUtf8(MemoryPath, current + line + "\r\n");
             }
@@ -250,9 +265,13 @@ namespace AddyOS
 
         public static int ForgetMemoryFact(string topic)
         {
-            string query = (topic ?? "").Trim();
+            return AddyBrainStore.ForgetFact(topic);
+        }
+
+        internal static int RemoveMemoryLinesMatching(string query)
+        {
+            query = (query ?? "").Trim();
             if (query.Length == 0) return 0;
-            EnsureInitialized();
             lock (gate)
             {
                 if (!File.Exists(MemoryPath)) return 0;

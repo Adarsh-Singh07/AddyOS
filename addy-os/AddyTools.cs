@@ -49,13 +49,18 @@ namespace AddyOS
         {
             var decls = new object[]
             {
-                Decl("remember_fact", "Save a persistent preference, note, project detail, or user fact into long-term MEMORY.md.",
+                Decl("remember_fact", "Save a persistent preference, note, project detail, or user fact into Addy's long-term Brain (brain.json & MEMORY.md).",
                     Props(
-                        Prop("category", "string", "Short category label such as Preferences, Projects, or Facts."),
-                        Prop("fact", "string", "Concise single-line fact or preference to remember.")
+                        Prop("category", "string", "Short category label such as Preferences, Projects, People, Routines, or Facts."),
+                        Prop("fact", "string", "Concise single-line fact or preference to remember."),
+                        Prop("importance", "integer", "Importance from 1 (low) to 5 (critical). Defaults to 3.")
                     ), new[] { "fact" }, !compatible),
 
-                Decl("forget_fact", "Remove matching saved facts or entries from long-term MEMORY.md.",
+                Decl("recall_memories", "Search Addy's persistent long-term Brain for relevant saved facts, preferences, or project notes.",
+                    Props(Prop("query", "string", "Topic or keywords to search for in long-term memory.")),
+                    new[] { "query" }, !compatible),
+
+                Decl("forget_fact", "Remove matching saved facts or entries from long-term memory.",
                     Props(Prop("topic", "string", "Keyword or phrase identifying the memory line(s) to forget.")),
                     new[] { "topic" }, !compatible),
 
@@ -121,11 +126,33 @@ namespace AddyOS
                         Prop("seconds", "integer", "Duration in seconds when action is start.")
                     ), new[] { "action" }, !compatible),
 
-                Decl("set_reminder", "Add a new reminder or list current open reminders.",
+                Decl("set_reminder", "Create a persistent scheduled reminder with future date/time (e.g. '2026-12-08T16:00:00', 'tomorrow at 9 AM', 'in 20 minutes') stored across reboots & updates.",
                     Props(
-                        Prop("action", "string", "Either add or list."),
-                        Prop("text", "string", "Reminder text (can include natural dates/times like tomorrow 9am) when action is add.")
-                    ), new[] { "action" }, !compatible),
+                        Prop("title", "string", "What to remind Boss about."),
+                        Prop("due_iso_datetime", "string", "Due ISO datetime or natural phrase like 'tomorrow 9am', 'next Tuesday 4pm', or 'in 20 minutes'."),
+                        Prop("recurrence", "string", "Optional repeat rule: '', 'daily', 'weekly', or 'weekdays'."),
+                        Prop("action", "string", "Legacy compatibility: 'add' or 'list'."),
+                        Prop("text", "string", "Legacy alias for reminder title.")
+                    ), null, !compatible),
+
+                Decl("list_reminders", "List all upcoming scheduled reminders with their IDs and due times.", null, null, !compatible),
+
+                Decl("delete_reminder", "Delete an active scheduled reminder matching a title keyword or ID.",
+                    Props(Prop("query", "string", "Reminder title keyword or ID to remove.")),
+                    new[] { "query" }, !compatible),
+
+                Decl("play_media", "Play or search for a song, artist, playlist, or video on Spotify or YouTube.",
+                    Props(
+                        Prop("query", "string", "Song, artist, playlist, or video title to play or search."),
+                        Prop("service", "string", "Preferred service: 'spotify', 'youtube', or 'default'.")
+                    ), new[] { "query" }, !compatible),
+
+                Decl("media_control", "Control active media playback cleanly: play, pause, toggle, next, previous, or stop.",
+                    Props(Prop("action", "string", "One of play, pause, toggle, next, previous, stop.")),
+                    new[] { "action" }, !compatible),
+
+                Decl("dismiss_assistant", "Dismiss Addy cleanly and close the Live session after saying goodbye (e.g. when Boss says close, bye, stop, or go to sleep).",
+                    Props(Prop("reason", "string", "Optional reason such as user_dismissed.")), null, !compatible),
 
                 Decl("get_weather", "Read the current cached weather forecast from AddyOS.", null, null, !compatible),
 
@@ -238,16 +265,36 @@ namespace AddyOS
                 {
                     string cat = Str(args, "category");
                     string fact = Str(args, "fact");
+                    int imp = OptInt(args, "importance") ?? 3;
                     if (string.IsNullOrWhiteSpace(fact)) return Err("Missing fact.");
-                    AddyMemory.AppendMemoryFact(cat, fact);
-                    return Ok("Saved to MEMORY.md under [" + (string.IsNullOrWhiteSpace(cat) ? "Facts" : cat.Trim()) + "].");
+                    AddyBrainStore.RememberFact(cat, fact, imp);
+                    return Ok("Remembered under [" + (string.IsNullOrWhiteSpace(cat) ? "Facts" : cat.Trim()) + "]: " + fact.Trim());
+                }
+
+                case "recall_memories":
+                {
+                    string query = Str(args, "query");
+                    var hits = AddyBrainStore.RecallMemories(query, 8);
+                    var mapped = hits.Select(m => new Dictionary<string, object>
+                    {
+                        { "category", m.Category },
+                        { "fact", m.Fact },
+                        { "importance", m.Importance }
+                    }).ToArray();
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "count", mapped.Length },
+                        { "memories", mapped },
+                        { "message", mapped.Length == 0 ? "No saved memories matched." : "Found " + mapped.Length + " relevant memory item(s)." }
+                    };
                 }
 
                 case "forget_fact":
                 {
                     string topic = Str(args, "topic");
-                    int count = AddyMemory.ForgetMemoryFact(topic);
-                    return Ok(count > 0 ? "Removed " + count + " matching entry(s) from MEMORY.md." : "No matching entry found in MEMORY.md.");
+                    int count = AddyBrainStore.ForgetFact(topic);
+                    return Ok(count > 0 ? "Removed " + count + " matching entry(s) from Brain memory." : "No matching entry found.");
                 }
 
                 case "set_volume":
@@ -472,22 +519,123 @@ namespace AddyOS
                 case "set_reminder":
                 {
                     string act = Str(args, "action").Trim().ToLowerInvariant();
-                    if (act == "list")
+                    if (act == "list") goto case "list_reminders";
+                    string title = Str(args, "title");
+                    if (string.IsNullOrWhiteSpace(title)) title = Str(args, "text");
+                    if (string.IsNullOrWhiteSpace(title)) return Err("Missing reminder title.");
+                    string due = Str(args, "due_iso_datetime");
+                    string rec = Str(args, "recurrence");
+                    string rErr;
+                    BrainReminderItem saved = AddyBrainStore.AddReminder(title, due, rec, out rErr);
+                    if (saved == null) return Err(rErr ?? "Could not save reminder.");
+                    return new Dictionary<string, object>
                     {
-                        var open = IslandNotes.Items.Take(10).Select(n => n.Text + (string.IsNullOrEmpty(n.When) ? "" : " (" + n.When + ")")).ToArray();
-                        return new Dictionary<string, object> { { "ok", true }, { "reminders", open }, { "message", open.Length == 0 ? "No reminders." : open.Length + " reminder(s)." } };
+                        { "ok", true },
+                        { "id", saved.Id },
+                        { "due", saved.DueLocalIso },
+                        { "message", "Reminder scheduled for " + saved.DueLocalIso + ": " + saved.Title }
+                    };
+                }
+
+                case "list_reminders":
+                {
+                    var items = AddyBrainStore.ListReminders(false);
+                    var arr = items.Take(12).Select(r => new Dictionary<string, object>
+                    {
+                        { "id", r.Id },
+                        { "title", r.Title },
+                        { "due", r.DueLocalIso },
+                        { "recurrence", r.Recurrence ?? "" }
+                    }).ToArray();
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "count", arr.Length },
+                        { "reminders", arr },
+                        { "message", arr.Length == 0 ? "No active scheduled reminders." : arr.Length + " upcoming reminder(s)." }
+                    };
+                }
+
+                case "delete_reminder":
+                {
+                    string q = Str(args, "query");
+                    if (string.IsNullOrWhiteSpace(q)) return Err("Missing reminder query.");
+                    int removed = AddyBrainStore.DeleteReminder(q);
+                    return Ok(removed > 0 ? "Deleted " + removed + " reminder(s)." : "No active reminder matched '" + q + "'.");
+                }
+
+                case "play_media":
+                {
+                    string q = Str(args, "query").Trim();
+                    string svc = Str(args, "service").Trim().ToLowerInvariant();
+                    if (q.Length == 0)
+                    {
+                        if (svc == "spotify") { LaunchAppByName("spotify"); return Ok("Opened Spotify."); }
+                        return Err("Provide a song, artist, or query.");
                     }
-                    string text = Str(args, "text");
-                    if (string.IsNullOrWhiteSpace(text)) return Err("Missing reminder text.");
-                    string addedMsg = null;
-                    RunUi(() =>
+                    string encoded = Uri.EscapeDataString(q);
+                    if (svc == "spotify")
                     {
-                        IslandNote n = IslandNotes.Parse(text, DateTime.Now);
-                        if (n != null && n.Text.StartsWith("to ", StringComparison.OrdinalIgnoreCase)) n.Text = n.Text.Substring(3);
-                        IslandNote saved = IslandNotes.Add(n);
-                        if (saved != null) addedMsg = saved.Text + (string.IsNullOrEmpty(saved.When) ? "" : " (" + saved.When + ")");
-                    });
-                    return addedMsg != null ? Ok("Reminder added: " + addedMsg) : Err("Could not save reminder.");
+                        bool hasDesktopSpotify = HasSpotifyProtocolOrInstall();
+                        if (hasDesktopSpotify)
+                        {
+                            Process.Start(new ProcessStartInfo("spotify:search:" + encoded) { UseShellExecute = true });
+                            ThreadPool.QueueUserWorkItem(_ =>
+                            {
+                                Thread.Sleep(900);
+                                try { SendVk((byte)0xB3); } catch { }
+                            });
+                            return Ok("Searching and playing '" + q + "' in Spotify.");
+                        }
+                        Process.Start(new ProcessStartInfo("https://open.spotify.com/search/" + encoded) { UseShellExecute = true });
+                        return Ok("Opened Spotify Web search for '" + q + "'.");
+                    }
+                    Process.Start(new ProcessStartInfo("https://www.youtube.com/results?search_query=" + encoded) { UseShellExecute = true });
+                    return Ok("Opened YouTube search for '" + q + "'.");
+                }
+
+                case "media_control":
+                {
+                    string act = Str(args, "action").Trim().ToLowerInvariant();
+                    bool currentlyPlaying = Feed.Media != null && Feed.Media.Playing;
+                    if (act == "play")
+                    {
+                        if (!currentlyPlaying) SendVk(0xB3);
+                        return Ok("Media playing.");
+                    }
+                    if (act == "pause")
+                    {
+                        if (currentlyPlaying) SendVk(0xB3);
+                        else SendVk(0xB3);
+                        return Ok("Media paused.");
+                    }
+                    if (act == "toggle" || act == "play_pause")
+                    {
+                        SendVk(0xB3);
+                        return Ok("Toggled media playback.");
+                    }
+                    if (act == "next" || act == "skip")
+                    {
+                        SendVk(0xB0);
+                        return Ok("Skipped to next track.");
+                    }
+                    if (act == "previous" || act == "prev" || act == "back")
+                    {
+                        SendVk(0xB1);
+                        return Ok("Went to previous track.");
+                    }
+                    if (act == "stop")
+                    {
+                        SendVk(0xB2);
+                        return Ok("Stopped media.");
+                    }
+                    return Err("Unknown media action '" + act + "'. Use play, pause, toggle, next, previous, or stop.");
+                }
+
+                case "dismiss_assistant":
+                {
+                    AddyLive.RequestDismiss(650);
+                    return Ok("Dismissing assistant now.");
                 }
 
                 case "get_weather":
@@ -578,7 +726,184 @@ namespace AddyOS
             }
         }
 
-        static string LaunchAppByName(string query)
+        static void SendVk(byte vk)
+        {
+            NativeMethods.keybd_event(vk, 0, 0, UIntPtr.Zero);
+            NativeMethods.keybd_event(vk, 0, 2, UIntPtr.Zero);
+        }
+
+        static bool HasSpotifyProtocolOrInstall()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey("spotify"))
+                    if (k != null) return true;
+            }
+            catch { }
+            string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (File.Exists(Path.Combine(roaming, @"Spotify\Spotify.exe"))) return true;
+            return FindBestApp("spotify") != null;
+        }
+
+        internal sealed class AppEntry
+        {
+            public string Name;
+            public string Flat;
+            public string Target;
+            public bool IsAppsFolder;
+        }
+
+        static readonly object appIndexGate = new object();
+        static List<AppEntry> cachedAppIndex;
+        static DateTime appIndexBuiltUtc = DateTime.MinValue;
+
+        static readonly Dictionary<string, string> AppAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "vscode", "visual studio code" },
+            { "code", "visual studio code" },
+            { "vsc", "visual studio code" },
+            { "chrome", "google chrome" },
+            { "edge", "microsoft edge" },
+            { "calc", "calculator" },
+            { "files", "file explorer" },
+            { "explorer", "file explorer" },
+            { "powershell", "windows powershell" },
+            { "pwsh", "powershell" },
+            { "terminal", "windows terminal" },
+            { "wt", "windows terminal" },
+            { "taskmgr", "task manager" }
+        };
+
+        public static void WarmAppIndex()
+        {
+            GetOrBuildAppIndex(false);
+        }
+
+        static string FlatNorm(string s)
+        {
+            return Regex.Replace((s ?? "").ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
+        }
+
+        static List<AppEntry> GetOrBuildAppIndex(bool force)
+        {
+            lock (appIndexGate)
+            {
+                if (!force && cachedAppIndex != null && (DateTime.UtcNow - appIndexBuiltUtc).TotalMinutes < 15)
+                    return cachedAppIndex;
+            }
+
+            var list = new List<AppEntry>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string, string, bool> add = (name, target, isFolder) =>
+            {
+                name = (name ?? "").Trim();
+                target = (target ?? "").Trim();
+                if (name.Length == 0 || target.Length == 0) return;
+                string key = name + "|" + target;
+                if (!seen.Add(key)) return;
+                list.Add(new AppEntry { Name = name, Flat = FlatNorm(name), Target = target, IsAppsFolder = isFolder });
+            };
+
+            try
+            {
+                AppDirectory.Build();
+                List<KeyValuePair<string, string>> uwp;
+                lock (AppDirectory.Names) uwp = AppDirectory.Apps.ToList();
+                foreach (var kv in uwp) add(kv.Key, ShellIcons.AppsFolderPrefix + kv.Value, true);
+            }
+            catch { }
+
+            try
+            {
+                DockForm dock = DockForm.Instance;
+                if (dock != null)
+                    foreach (var kv in dock.SnapshotPinnedAppTargets()) add(kv.Key, kv.Value, ShellIcons.IsAppsFolderItem(kv.Value));
+            }
+            catch { }
+
+            string[] startDirs =
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
+                Environment.GetFolderPath(Environment.SpecialFolder.StartMenu)
+            };
+            foreach (string dir in startDirs)
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (string lnk in Directory.GetFiles(dir, "*.lnk", SearchOption.AllDirectories))
+                    {
+                        string title = Path.GetFileNameWithoutExtension(lnk);
+                        if (title.IndexOf("uninstall", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                        add(title, lnk, false);
+                    }
+                }
+                catch { }
+            }
+
+            lock (appIndexGate)
+            {
+                cachedAppIndex = list;
+                appIndexBuiltUtc = DateTime.UtcNow;
+            }
+            return list;
+        }
+
+        static int Levenshtein(string a, string b)
+        {
+            if (a.Length == 0) return b.Length;
+            if (b.Length == 0) return a.Length;
+            var d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                {
+                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                    d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost);
+                }
+            return d[a.Length, b.Length];
+        }
+
+        internal static AppEntry FindBestApp(string query)
+        {
+            string qRaw = (query ?? "").Trim();
+            if (qRaw.Length == 0) return null;
+            string aliasTarget;
+            string flatWant = FlatNorm(qRaw);
+            if (AppAliases.TryGetValue(flatWant, out aliasTarget) || AppAliases.TryGetValue(qRaw, out aliasTarget))
+                flatWant = FlatNorm(aliasTarget);
+            if (flatWant.Length == 0) return null;
+
+            string[] tokens = Regex.Split(qRaw.ToLowerInvariant(), @"[\s\-_.]+").Where(t => t.Length > 0).ToArray();
+            List<AppEntry> index = GetOrBuildAppIndex(false);
+            AppEntry best = null;
+            int bestScore = 0;
+
+            foreach (AppEntry e in index)
+            {
+                if (e.Flat.Length == 0) continue;
+                int score = 0;
+                if (e.Flat == flatWant) score = 1000;
+                else if (e.Flat.StartsWith(flatWant)) score = 860 - Math.Min(60, e.Flat.Length - flatWant.Length);
+                else if (e.Flat.Contains(flatWant)) score = 740 - Math.Min(80, e.Flat.Length - flatWant.Length);
+                else if (tokens.Length > 1 && tokens.All(tok => e.Name.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0)) score = 680;
+                else
+                {
+                    int dist = Levenshtein(flatWant, e.Flat);
+                    int maxDist = Math.Max(1, flatWant.Length / 3);
+                    if (dist <= maxDist) score = 540 - dist * 60;
+                }
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = e;
+                }
+            }
+            return bestScore >= 400 ? best : null;
+        }
+
+        internal static string LaunchAppByName(string query)
         {
             return RunSta(() =>
             {
@@ -591,17 +916,14 @@ namespace AddyOS
                 if (q == "notepad") { Process.Start("notepad.exe"); return "Notepad"; }
                 if (q == "calculator" || q == "calc") { Pwa.Launch(CalculatorApp.Target); return "Calculator"; }
 
-                AppDirectory.Build();
-                List<KeyValuePair<string, string>> apps;
-                lock (AppDirectory.Names) apps = AppDirectory.Apps.ToList();
-                Func<string, string> flat = x => Regex.Replace(x.ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
-                string want = flat(query);
-                var hit = apps.Where(a => want.Length > 0 && flat(a.Key).Contains(want))
-                    .OrderBy(a => flat(a.Key) == want ? 0 : flat(a.Key).StartsWith(want) ? 1 : 2)
-                    .ThenBy(a => a.Key.Length).FirstOrDefault();
-                if (hit.Key == null) return null;
-                Pwa.Launch(ShellIcons.AppsFolderPrefix + hit.Value);
-                return hit.Key;
+                AppEntry best = FindBestApp(query);
+                if (best != null)
+                {
+                    if (best.IsAppsFolder) Pwa.Launch(best.Target);
+                    else Process.Start(new ProcessStartInfo(best.Target) { UseShellExecute = true });
+                    return best.Name;
+                }
+                return null;
             });
         }
 

@@ -407,15 +407,16 @@ namespace AddyOS
         public void Changed()
         {
             if (!closing) morphStale = true;
-            Redraw();
+            double now = watch.Elapsed.TotalSeconds;
+            if ((now - drawnAt) * 1000.0 >= 15.8) Redraw();
             if (closing || motion != null || (frames != null && frames.Active)) return;
-            // Motion is paced by the display from its first frame: the 15 ms timer only fires once the message queue is empty.
+            // Motion is paced by the display from its first frame: the 16 ms timer only fires once the message queue is empty.
             if (view.Animating)
             {
                 if (frames == null) frames = new VsyncDriver(this, Step);
-                timer.Stop(); lastT = watch.Elapsed.TotalSeconds; wasMoving = true; frames.Wake();
+                timer.Stop(); lastT = now; wasMoving = true; frames.Wake();
             }
-            else { timer.Interval = 15; timer.Start(); }
+            else { timer.Interval = 16; timer.Start(); }
         }
 
         // Composites a cached picture onto the sheet with GDI, far cheaper than DrawImage with a colour matrix.
