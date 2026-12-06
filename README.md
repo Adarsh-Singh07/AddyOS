@@ -15,7 +15,11 @@
 
 ---
 
-## ✨ What's New in AddyOS v1.2.1
+## ✨ What's New in AddyOS v1.2.2
+
+- **Sub-500ms `gemini-4-live` Priority & `thinkingLevel: MINIMAL`**: Prioritizes benchmark-verified `gemini-4-live` (`425–463 ms` Conv TTFA, **`399 ms` Tool TTFA** with `thinkingLevel: "MINIMAL"`), followed by `gemini-3.8-live` and `gemini-2.5-flash-native-audio-preview-09-2025`, demoting the slow `22s`-timeout models and automatically bypassing stale cached `@addy-last-good-model` entries.
+
+## ✨ Earlier in v1.2.1
 
 - **Sub-5s Conversational Turn Latency**: Disables Gemini 2.5 thinking overhead (`thinkingBudget: 0`), disables heavy turn-by-turn `googleSearch` grounding by default (moved to fast explicit `web_search` tool + toggleable in **Settings > Addy**), compacts `systemInstruction` + tool schemas, lowers `silenceDurationMs` to `300ms`, tightens `140ms` Echo Guard, fixes `WaveOutStream` return/slot tracking, and logs per-turn TTFA (`[TURN]`) telemetry in `dock.log` and Diagnostics.
 - **Unfrozen Live Transcription Captions**: Turn-scoped transcript reset on turn boundaries and interruptions with word-boundary `TailCaption` scrolling — consecutive turns update live cleanly while complete turns go to the `≡` History drawer.
@@ -454,7 +458,7 @@ AddyOS replaces upstream local GGUF inference with **Addy**, a real-time convers
 **Only one AddyOS install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\AddyOS`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
 
 ### Single-file installer or Portable ZIP
-1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.1-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
+1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.2-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
 2. Double-click `AddyOS-Setup.exe` (or extract the zip and run `AddyOS.exe` / `Install.bat`). If SmartScreen says "Windows protected your PC" for the unsigned binary, click **More info > Run anyway**.
 3. Setup stops any running AddyOS, installs to `%LOCALAPPDATA%\AddyOS`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, configures GPU preference, asks whether to start at sign-in, and launches AddyOS.
 4. Silent install: `AddyOS-Setup.exe /S`.

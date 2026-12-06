@@ -34,11 +34,11 @@ namespace AddyOS
         static readonly string[] PreferredLiveOrder = {
             "gemini-4-live",
             "gemini-3.8-live",
+            "gemini-2.5-flash-native-audio-preview-09-2025",
+            "gemini-3.8-live-extended-thinking",
             "gemini-3.1-flash-live-preview",
             "gemini-2.5-flash-native-audio-latest",
-            "gemini-2.5-flash-native-audio-preview-12-2025",
-            "gemini-2.5-flash-native-audio-preview-09-2025",
-            "gemini-3.8-live-extended-thinking"
+            "gemini-2.5-flash-native-audio-preview-12-2025"
         };
 
         const string WsEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=";
@@ -614,12 +614,15 @@ namespace AddyOS
             {
                 if (m.IndexOf("transcribe", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 if (m.IndexOf("translate", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (m.IndexOf("robotics", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 if (!filtered.Contains(m)) filtered.Add(m);
             }
             if (filtered.Count == 0) filtered.AddRange(PreferredLiveOrder);
 
             string lastGood = (SetCfg.Get("addy-last-good-model") ?? "").Trim();
             if (lastGood.Length == 0) lastGood = (SetCfg.Get("addy-working-model") ?? "").Trim();
+            if (sel == "auto" && (lastGood == "gemini-2.5-flash-native-audio-latest" || lastGood == "gemini-2.5-flash-native-audio-preview-12-2025" || lastGood == "gemini-3.1-flash-live-preview"))
+                lastGood = "";
 
             if (sel != "auto")
             {
@@ -674,6 +677,7 @@ namespace AddyOS
                         Program.Log("AddyLive cooldown 30m for quota-limited model '" + modelId + "'");
                     }
                     retryCompat = (pass == 0 && needsCompat);
+                    if (!retryCompat) resumptionHandle = "";
                     if (!retryCompat && !shouldFallback) break;
                 }
             }
@@ -761,6 +765,7 @@ namespace AddyOS
                     }
                 };
                 bool isGemini25 = modelId.IndexOf("2.5", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isGemini4 = modelId.IndexOf("gemini-4", StringComparison.OrdinalIgnoreCase) >= 0 && modelId.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) < 0;
                 if (!compatibleSetup)
                 {
                     if (isGemini25)
@@ -771,6 +776,10 @@ namespace AddyOS
                     else if (ExtendedThinking || modelId.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         genCfg["thinkingConfig"] = new Dictionary<string, object> { { "thinkingLevel", "low" } };
+                    }
+                    else if (isGemini4)
+                    {
+                        genCfg["thinkingConfig"] = new Dictionary<string, object> { { "thinkingLevel", "MINIMAL" } };
                     }
                 }
 
