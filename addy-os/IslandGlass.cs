@@ -1,0 +1,43 @@
+// The Island over the live blur: its black shell turns into dark glass as it opens. With the custom glass (or while
+// closed) it stays solid black.
+
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace AddyOS
+{
+    static class IslandGlass
+    {
+        public static byte Floor { get { return Styles.ClearWidgets ? (byte)72 : (byte)176; } } // alpha of the black shell when fully open
+
+        // A soft drop shadow: thin layers that add up towards the edge, so it has no visible border.
+        public static void Shadow(Graphics g, RectangleF pill, float radius, float strength)
+        {
+            int a = (int)Math.Round(3 * Math.Max(0f, Math.Min(1f, strength)));
+            if (a <= 0) return;
+            var state = g.Save();
+            if (pill.Width > 2 * radius + 4 && pill.Height > 12) // the body covers the middle: don't fill it eight times
+                g.ExcludeClip(Rectangle.Round(RectangleF.FromLTRB(pill.Left + radius, pill.Top + 2, pill.Right - radius, pill.Bottom - 6)));
+            using (var brush = new SolidBrush(Color.FromArgb(a, 0, 0, 0)))
+                for (int i = 1; i <= 8; i++)
+                {
+                    float grow = i * 1.25f - 3;
+                    RectangleF r = RectangleF.Inflate(pill, grow, grow);
+                    r.Offset(0, 3);
+                    using (var path = Layered.RoundedRect(r, Math.Max(1f, radius + grow))) g.FillPath(brush, path);
+                }
+            g.Restore(state);
+        }
+
+        // "pill" and "radius" are in canvas units, "us" the canvas-to-pixel scale, "open" 0 (closed) to 1.
+        public static void Apply(Control host, Surface surface, RectangleF pill, float radius, double open, float us)
+        {
+            float k = LiveBlur.On && !double.IsNaN(open) ? (float)Math.Max(0, Math.Min(1, open)) : 0;
+            surface.GlassBase = k > 0.01f ? (byte)Math.Round(255 - (255 - Floor) * k) : (byte)0;
+            if (surface.GlassBase == 0) { LiveBlur.Set(host); return; }
+            var px = new RectangleF(pill.X * us, pill.Y * us, pill.Width * us, pill.Height * us);
+            LiveBlur.Set(host, new GlassShape(RectangleF.Inflate(px, -1f, -1f), radius * us - 1));
+        }
+    }
+}

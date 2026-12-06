@@ -20,6 +20,7 @@ bin/
 *.installed.*
 *.detach.exe
 MacDock.*.exe
+AddyOS.*.exe
 *.log
 droptest/
 instagram/
@@ -30,16 +31,24 @@ dock-track.*
 lp-test.ps1
 shotlib.ps1
 mac-dock/*.png
-mac-dock/MacDock.cs.*
-mac-dock/MacDock.exe.*
-mac-dock/MacDock.installed.*
+addy-os/*.png
+addy-os/AddyOS.cs.*
+addy-os/AddyOS.exe.*
+addy-os/AddyOS.installed.*
 screenshots/v1.4-newwall/
 
-# build outputs, local data and scratch (v2.4 cleanup)
+# build outputs, local data, secrets and scratch
 MacDock.new.exe
 MacDock.exe.tmp
+AddyOS.new.exe
+AddyOS.exe.tmp
+AddyOS-*.zip
+SHA256SUMS.txt
 release/
-releases/zips/
+releases/
+dist/
+Videos & ss/
+instagram-v2.1/
 build-v*/
 CSharp-backup-*/
 archive/
@@ -47,20 +56,20 @@ reference/
 docs/shots/
 docs/screenshots/
 NOTES-rules.md
-mac-dock/scratch/
-mac-dock/shot/
-mac-dock/iconcache-*/
-mac-dock/bench.*
-mac-dock/deploy-real.ps1
-mac-dock/*.trigger
-mac-dock/docksize.txt
-mac-dock/fanstyle.txt
-mac-dock/foldercolors.txt
-mac-dock/itemnames.txt
-mac-dock/launchpad_anim.txt
-mac-dock/taskbar-state.txt
-mac-dock/launchpad-pins.txt
-mac-dock/launchpad-folders.txt
+addy-os/scratch/
+addy-os/shot/
+addy-os/iconcache-*/
+addy-os/bench.*
+addy-os/deploy-real.ps1
+addy-os/*.trigger
+addy-os/docksize.txt
+addy-os/fanstyle.txt
+addy-os/foldercolors.txt
+addy-os/itemnames.txt
+addy-os/launchpad_anim.txt
+addy-os/taskbar-state.txt
+addy-os/launchpad-pins.txt
+addy-os/launchpad-folders.txt
 mac-dock-rs/target/
 mac-dock-rs/scratch/
 mac-dock-rs/shots/
@@ -70,4 +79,7 @@ mac-dock-rs/MacDock-rs.exe
 mac-dock-rs/*.ps1.bak
 mac-dock-rs/deploy-csharp-fix.ps1
 mac-dock-rs/install-csharp-here.ps1
-!mac-dock/memoji/memoji.zip
+secrets.dat
+memory/
+icon-cache/
+!addy-os/memoji/memoji.zip

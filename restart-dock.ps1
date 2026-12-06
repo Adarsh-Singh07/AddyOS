@@ -1,2 +1,2 @@
-# Restarts the live MacDock through the MacDockGuard task (never launch the exe directly from an app shell).
-& "$PSScriptRoot\mac-dock\deploy-live.ps1"
+# Restarts the live AddyOS via deploy-live.ps1.
+& "$PSScriptRoot\addy-os\deploy-live.ps1"

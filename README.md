@@ -1,10 +1,10 @@
-# MacDock
+# AddyOS
 
-A macOS-style desktop shell for Windows 11, written in C# (WinForms). It builds with the compiler that ships with Windows, so no SDK is needed.
+A macOS-style desktop shell for Windows 11, written in C# (WinForms), featuring **Addy** — a conversational AI assistant powered by **Gemini Live**. It builds directly with the compiler that ships with Windows, so no SDK is needed.
 
-By [@gadgetcue](https://github.com/gadgetcue) · [YouTube](https://www.youtube.com/@gadgetcue) · [Instagram](https://www.instagram.com/gadgetcue) · Telegram
+> **Upstream Attribution:** AddyOS is an open-source fork built on **[MacDock](https://github.com/gadgetcue/MacDock)** by **[@gadgetcue](https://github.com/gadgetcue)**, with icon lookup support powered by **[macOSicons](https://macosicons.com)**.
 
-See the [changelog](CHANGELOG.md) for what's new in v3.4.0.
+See the [changelog](CHANGELOG.md) for the upstream v3.4.0 desktop shell features.
 
 ![MacDock desktop: menu bar, Dynamic Island, widgets and Dock](docs/v3.4/mockups/desktop.jpg)
 
@@ -74,8 +74,8 @@ Cover art, scrubber, favourite, volume, output picker, and optional lyrics from 
 
 ![Media card in Control Center](docs/v3.4/mockups/control-center-media.jpg)
 
-#### Siri-style assistant
-Type, or speak after clicking the microphone. It runs on your PC; an optional on-device model is downloaded only when you ask.
+#### Addy Assistant (Gemini Live)
+Type, or speak to **Addy** for local Windows commands and conversational voice powered by **Gemini Live** (replacing the upstream local GGUF model). API keys are encrypted per-user with Windows DPAPI in `%APPDATA%\AddyOS\secrets.dat`.
 
 ![Assistant answering a sum](docs/v3.4/mockups/island-siri.jpg)
 
@@ -277,7 +277,7 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 </details>
 
 <details>
-<summary><b>Menu Bar & Island</b>: Menu Bar, Controls, Control Center, Dynamic Island, Now Playing, Siri, Phone notifications</summary>
+<summary><b>Menu Bar & Island</b>: Menu Bar, Controls, Control Center, Dynamic Island, Now Playing, Addy, Phone notifications</summary>
 
 **Menu Bar**
 
@@ -299,9 +299,9 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 <img src="docs/v3.4/mockups/settings-island-nowplaying.jpg" width="560" alt="Now Playing settings">
 
-**Siri**
+**Addy**
 
-<img src="docs/v3.4/mockups/settings-island-siri.jpg" width="560" alt="Siri settings">
+<img src="docs/v3.4/mockups/settings-island-siri.jpg" width="560" alt="Addy settings">
 
 **Phone notifications**
 
@@ -403,42 +403,46 @@ Further sub-pages without a picture here: Quick Look; Dynamic Island Widgets, Al
 
 </details>
 
+## Addy AI Assistant (Gemini Live + Agentic Tools)
+AddyOS replaces upstream local GGUF inference with **Addy**, a real-time conversational AI assistant powered by **Gemini Live** (`gemini-3.8-live` and `gemini-3.8-live-extended-thinking`):
+
+- **Zero-Cost `"Hey Addy"` Wake Word:** Uses local Windows Speech Recognition (`AddyWake.cs`) locked to `"Hey <AssistantName>"`. Gemini Live stays disconnected with zero API usage until triggered.
+- **Customizable Name & Persona:** Rename your assistant in **Settings > Addy** (`Addy` by default) and customize persistent Markdown files in `%APPDATA%\AddyOS\memory\`:
+  - `PERSONA.md` — tone, personality, and behavior rules (`{ASSISTANT_NAME}` supported)
+  - `USER.md` — your profile, preferences, and ongoing context
+  - `MEMORY.md` — long-term facts updated automatically by Addy via `remember_fact` / `forget_fact`
+- **20+ Agentic Desktop Tools (`AddyTools.cs`) + Google Search:** Control volume, brightness, Dark Mode, Do Not Disturb, Wi-Fi/Bluetooth, launch/close apps, inspect/snap windows, search local files, set Dynamic Island timers/reminders, read/write clipboard, inspect screen frames, and look up live facts via Google Search—using `NON_BLOCKING` async tool calls so voice audio never stutters.
+- **Encrypted API Keys (DPAPI):** Add your **Gemini API Key** (free from [Google AI Studio](https://aistudio.google.com/apikey)) in **Settings > Addy** and optional **macosicons.com API Key** in **Settings > Icons**. Both keys include Show/Hide, Paste, Save, and live Test buttons, and are encrypted per-user via Windows DPAPI in `%APPDATA%\AddyOS\secrets.dat` (never committed to git).
+
 ## Installation guide
 **Requirements:** Windows 11 (Windows 10 mostly works), x64, .NET Framework 4.x (already part of Windows). No admin rights and no SDK needed.
 
-**Only one MacDock install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\MacDock`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
+**Only one AddyOS install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\AddyOS`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
 
-### Single-file installer
-1. Download `MacDock-Setup.exe` from the [Releases page](https://github.com/gadgetcue/MacDock/releases/latest). Optionally check its SHA256 against the release notes: `certutil -hashfile MacDock-Setup.exe SHA256`.
-2. Double-click it and press **OK** on the prompt. The installer is not code-signed: if SmartScreen says "Windows protected your PC", click **More info > Run anyway**.
-3. Setup stops any running MacDock, installs to `%LOCALAPPDATA%\MacDock`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, sets the dock to use the integrated GPU, asks whether to start it at sign-in, and starts the dock. Start at login is off unless you say yes (or turn it on in MacDock Settings); only then is one sign-in entry added (listed in Task Manager > Startup apps). There is no scheduled task.
-4. Silent install: `MacDock-Setup.exe /S`. It never turns start at login on by itself (an earlier choice is kept).
+### Single-file installer or Portable ZIP
+1. Download `AddyOS-Setup.exe` or `AddyOS-v1.0.0-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
+2. Double-click `AddyOS-Setup.exe` (or extract the zip and run `AddyOS.exe` / `Install.bat`). If SmartScreen says "Windows protected your PC" for the unsigned binary, click **More info > Run anyway**.
+3. Setup stops any running AddyOS, installs to `%LOCALAPPDATA%\AddyOS`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, configures GPU preference, asks whether to start at sign-in, and launches AddyOS.
+4. Silent install: `AddyOS-Setup.exe /S`.
+
 ### Updating
-Download the newer `MacDock-Setup.exe` and run it over the existing install; your pins and settings are kept. **Check for Updates** downloads that installer to your Downloads folder, checks its SHA-256, and runs it only if you click **Yes**.
+Download the newer `AddyOS-Setup.exe` and run it over the existing install; your pins, DPAPI secrets, `.md` memory, and settings in `%APPDATA%\AddyOS` are kept. **Check for Updates** downloads the release installer, verifies its SHA-256, and prompts before installing.
+
 ### Start, restart, quit
-- **Start / restart:** open *MacDock* from the Start Menu, or run `%LOCALAPPDATA%\MacDock\bin\MacDock.exe`.
-- **Quit:** quitting from the MacDock menu restores the Windows taskbar. Closing, or force-closing, other apps never quits MacDock.
-- **Taskbar stuck hidden** (MacDock was killed while it was hidden): run `MacDock.exe /restore` (or `mac-dock\restore-taskbar.bat` from the repo).
+- **Start / restart:** open *AddyOS* from the Start Menu, or run `%LOCALAPPDATA%\AddyOS\AddyOS.exe`.
+- **Quit:** quitting restores the Windows taskbar cleanly. Closing or force-closing other apps never quits AddyOS.
+- **Taskbar / Desktop Recycle Bin stuck hidden** (if killed abnormally): run `AddyOS.exe /restore` (or `addy-os\restore-taskbar.bat` from the repo).
 
 ### Uninstall
-- **Installed with `MacDock-Setup.exe`:** *Settings > Apps > Installed apps > MacDock > Uninstall*, or run `%LOCALAPPDATA%\MacDock\Setup.exe /uninstall` (add `/S` to skip the prompt).
+- **Installed with `AddyOS-Setup.exe`:** *Settings > Apps > Installed apps > AddyOS > Uninstall*, or run `%LOCALAPPDATA%\AddyOS\Setup.exe /uninstall` (add `/S` to skip the prompt).
+- **Portable install:** run `Uninstall.bat`.
 
-Either way, the taskbar is restored, MacDock is stopped, the sign-in entry and the Start Menu shortcut are removed, and the install folder is deleted. Your pins and settings in `%APPDATA%\MacDock` are kept until you delete that folder.
+Either way, the Windows taskbar and Desktop Recycle Bin icon are restored, AddyOS is stopped, the sign-in entry and Start Menu shortcut are removed, and the install folder is deleted. Your pins, `.md` memory, and settings in `%APPDATA%\AddyOS` are kept until you delete that folder.
 
-## Why does Windows Defender flag MacDock?
-Short version: **it is a false positive**, but it is understandable why it happens.
-
-- **Unsigned, new, self-built.** The exe is built with the C# compiler that ships with Windows and has no code-signing certificate. Unsigned executables with few downloads have no reputation, so SmartScreen and Defender's cloud heuristics treat them cautiously.
-- **It does the things a shell does.** MacDock uses global/low-level Windows hooks (keyboard, gestures), enumerates and thumbnails other apps' windows (window enumeration, DWM), applies glass effects with `SetWindowCompositionAttribute`, simulates input, hides or replaces taskbar behavior, and registers startup entries. Heuristic engines associate that combination with keyloggers and droppers, even though here it is used for the dock, menu bar and window previews.
-- **What it does not do:** MacDock has no account and no analytics or telemetry code. Network features are LocalSend and iPhone Share on your local network, plus optional ones you switch on (weather, lyrics, stocks and other online widgets, the assistant's model download, icon lookup, favicons, update check).
-
-You do not have to take our word for it:
-- The source is fully open in this repo. Read it, or build it yourself: `mac-dock\build.bat` (run it from a folder path without a `#` in it).
-- Check the download's SHA256 (listed in each release) and upload the file to [VirusTotal](https://www.virustotal.com/); a few engines may flag it heuristically.
-
-**If Defender quarantined it:** Windows Security > Virus & threat protection > Protection history > select the item > Actions > **Restore** (or Allow on device). To stop it being re-flagged, add an exclusion: Virus & threat protection > Manage settings > Exclusions > Add or remove exclusions > Add an exclusion > Folder > `%LOCALAPPDATA%\MacDock`. Then run the installer again.
-
-**Help us:** you can report the false positive to Microsoft at <https://www.microsoft.com/en-us/wdsi/filesubmission> (choose "Software developer", upload the exe). Each accepted report improves detection for everyone.
+## Why does Windows Defender flag unsigned WinForms shells?
+Short version: **it is a false positive**, caused because the binary is unsigned and uses Win32 hooks, DWM window thumbnails, `SetWindowCompositionAttribute`, taskbar management, and shell tray integration.
+- The source is 100% open in this repository. Build it yourself any time with `addy-os\build.bat`.
+- AddyOS contains zero telemetry or analytics accounts. Network calls occur only for enabled features (Gemini Live when Addy is active, LocalSend/iPhone Share on LAN, update check, weather/online widgets, `macosicons.com` icon search).
 ## Memory use
 Since v3.0 MacDock no longer trims its working set and keeps up to 150 MB resident, so Task Manager shows more than the older figures below.
 
@@ -447,24 +451,21 @@ Measured on the v1.5 build on Windows 11 (1920x1080) with the dock idle: **~7-43
 Requires only Windows 10/11:
 
 ```
-cd mac-dock
+cd addy-os
 build.bat
 ```
 
-`build.bat` builds and deploys the live copy to `%LOCALAPPDATA%\MacDock\MacDock.exe` (flat folder); no exe stays in `mac-dock/`. To package the installer, run `installer\build-setup.ps1 -Exe <path to a built MacDock.exe>`. Run `restore-taskbar.bat` if the taskbar stays hidden.
+`build.bat` builds and deploys the live copy to `%LOCALAPPDATA%\AddyOS\AddyOS.exe` (flat folder); pass `-NoDeploy` to `addy-os\bi.ps1` for a local build at `addy-os\scratch\out\AddyOS.exe`. To package the installer, run `installer\build-setup.ps1 -Exe <path to a built AddyOS.exe>`. Run `addy-os\restore-taskbar.bat` if the taskbar stays hidden.
 
-## Configuration
-Edit `mac-dock/dock.txt`. Lines starting with `#` are ignored; `Label | target` sets a custom name; `---` starts the right-hand section; `@hide-taskbar on|off` toggles the taskbar.
-An optional macosicons.com API key goes in `dock.txt` as `@macosicons-key = YOUR_KEY` or in the `MACOSICONS_API_KEY` environment variable.
+## Configuration & Secrets
+Edit `%APPDATA%\AddyOS\dock.txt`. Lines starting with `#` are ignored; `Label | target` sets a custom name; `---` starts the right-hand section; `@hide-taskbar on|off` toggles the taskbar.
+API keys (Gemini Live API key and optional `macosicons.com` API key) are entered in **AddyOS Settings** and stored encrypted per-user via Windows DPAPI (`%APPDATA%\AddyOS\secrets.dat`).
 
 ## Privacy
-MacDock has no account, analytics or telemetry. It contacts other systems only for these features: LocalSend and iPhone Share (your local network); update check (GitHub); weather and location (Open-Meteo, BigDataCloud, ipwho.is); stocks, rates, sports, news and other online widgets (Yahoo Finance, IBJA, ESPN, AMFI, CoinGecko, BBC, Google News, OpenStreetMap, Cloudflare); currency and translation (open.er-api.com, MyMemory); lyrics (LRCLIB); icons and favicons (macosicons.com, Google); wallpapers (Unsplash, Wikimedia Commons, Apple's video host); emoji GIFs (Wikimedia Commons); model downloads (GitHub, Hugging Face). Each service's own privacy policy applies to those requests.
+AddyOS has no account, analytics or telemetry. It contacts external services only for enabled features: Gemini Live (when Addy is activated); LocalSend and iPhone Share (your local network); update check (GitHub); weather and location (Open-Meteo, BigDataCloud, ipwho.is); stocks, rates, sports, news and other online widgets (Yahoo Finance, IBJA, ESPN, AMFI, CoinGecko, BBC, Google News, OpenStreetMap, Cloudflare); currency and translation (open.er-api.com, MyMemory); lyrics (LRCLIB); icons and favicons (macosicons.com, Google); wallpapers (Unsplash, Wikimedia Commons, Apple's video host); emoji GIFs (Wikimedia Commons). Each service's own privacy policy applies to those requests.
 
 ## Credits
-Fonts: Inter (SIL Open Font License). Icons in `icons/` and `dark-icons/` belong to their respective authors.
-
-Made by **[@gadgetcue](https://github.com/gadgetcue)**. Follow for updates:
-- YouTube: <https://www.youtube.com/@gadgetcue>
-- Instagram: <https://www.instagram.com/gadgetcue>
-- Telegram: @gadgetcue
+- **Upstream Base:** Built on [MacDock](https://github.com/gadgetcue/MacDock) by **[@gadgetcue](https://github.com/gadgetcue)** ([YouTube](https://www.youtube.com/@gadgetcue) · [Instagram](https://www.instagram.com/gadgetcue)).
+- **Icons & API:** [macOSicons](https://macosicons.com) for community macOS-style icons and search API.
+- **Fonts & Assets:** Inter (SIL Open Font License), Noto Color Emoji, Tapback Memojis (MIT License, © 2024 Wes Wimell). Icons in `icons/` and `dark-icons/` belong to their respective authors.
 

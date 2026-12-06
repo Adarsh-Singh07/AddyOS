@@ -1,4 +1,4 @@
-// MacDock single-file installer: one exe, per-user (no admin), payload embedded as a zip resource.
+// AddyOS single-file installer: one exe, per-user (no admin), payload embedded as a zip resource.
 // UI: macOS Installer look (step sidebar, centered app icon, Go Back / Continue, Inter font, light/dark, subtle motion).
 using System;
 using System.Collections.Generic;
@@ -15,11 +15,11 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("MacDock Setup")]
-[assembly: AssemblyDescription("Installer for MacDock (open source, per-user, no admin)")]
+[assembly: AssemblyTitle("AddyOS Setup")]
+[assembly: AssemblyDescription("Installer for AddyOS (open source, per-user, no admin)")]
 [assembly: AssemblyCompany("GadgetCue")]
-[assembly: AssemblyProduct("MacDock")]
-[assembly: AssemblyCopyright("Copyright (c) GadgetCue and MacDock contributors")]
+[assembly: AssemblyProduct("AddyOS")]
+[assembly: AssemblyCopyright("Copyright (c) GadgetCue and AddyOS contributors")]
 [assembly: AssemblyVersion("3.4.1.0")]
 [assembly: AssemblyFileVersion("3.4.1.0")]
 
@@ -63,7 +63,7 @@ static class T
         catch { }
         if (reg == null) reg = SystemFonts.MessageBoxFont.FontFamily;
         if (semi == null) semi = reg;
-        try { byte[] ico = Read("bin/macdock.ico"); if (ico != null) Logo = LargestImage(ico); } catch { }
+        try { byte[] ico = Read("bin/addyos.ico"); if (ico != null) Logo = LargestImage(ico); } catch { }
         if (Logo == null) Logo = Icon.ExtractAssociatedIcon(Application.ExecutablePath).ToBitmap(); // the embedded logo
     }
     // Largest image of an .ico. Its PNG entries are decoded directly: Icon.ToBitmap() fails on them.
@@ -149,7 +149,7 @@ class MacAlert : Form
         title = t; msg = m; btns = b; def = d; cancel = c; sc = T.Scale;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent;
-        Text = "MacDock Setup"; AutoScaleMode = AutoScaleMode.None; KeyPreview = true; Opacity = 0;
+        Text = "AddyOS Setup"; AutoScaleMode = AutoScaleMode.None; KeyPreview = true; Opacity = 0;
         using (var bm = new Bitmap(1, 1)) using (Graphics g = Graphics.FromImage(bm)) lh = Math.Max(150, 56 + T.Measure(g, m, T.F(13, false), lw - 124) + 24 + 30 + 22 + 4);
         ClientSize = new Size((int)(lw * sc), (int)(lh * sc));
         BackColor = T.Content; try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -188,14 +188,14 @@ class Wizard : Form
     const float W = 760, H = 520, SideW = 196, FootY = 456;
     static readonly string[] Steps = { "Introduction", "License", "Destination Select", "Installation Type", "Installation", "Summary" };
     const string License =
-        "MacDock Software License Agreement\n\n" +
-        "MacDock is free, open-source software published by GadgetCue and the MacDock contributors. By installing or using it you agree to the terms below.\n\n" +
-        "1. Use. You may install and use MacDock on any number of your own computers, free of charge. MacDock installs for your user account only and does not need administrator rights.\n\n" +
-        "2. Source code. The source code is published at github.com/gadgetcue/MacDock. You may study, modify and share it as that repository allows.\n\n" +
+        "AddyOS Software License Agreement\n\n" +
+        "AddyOS is free, open-source software built on GadgetCue's MacDock (github.com/gadgetcue/MacDock). By installing or using it you agree to the terms below.\n\n" +
+        "1. Use. You may install and use AddyOS on any number of your own computers, free of charge. AddyOS installs for your user account only and does not need administrator rights.\n\n" +
+        "2. Source code. Built on the open-source MacDock base published at github.com/gadgetcue/MacDock.\n\n" +
         "3. Third-party material. The Inter font is used under the SIL Open Font License 1.1. App icons belong to their respective authors. Wallpaper photographs are downloaded only when you ask for them and are credited in photos\\CREDITS.txt.\n\n" +
-        "4. Your data. MacDock keeps your settings on your computer. It does not collect personal data, and network features are off unless you turn them on in Settings.\n\n" +
-        "5. No warranty. MacDock is provided \"as is\", without warranty of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement. In no event shall the authors be liable for any claim, damages or other liability arising from the software or its use.\n\n" +
-        "6. Removal. You can remove MacDock at any time from Settings > Apps > Installed apps. Your pins and settings are kept so that a later install picks up where you left off.";
+        "4. Your data. AddyOS keeps your settings on your computer. It does not collect personal data, and network features are off unless you turn them on in Settings.\n\n" +
+        "5. No warranty. AddyOS is provided \"as is\", without warranty of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement. In no event shall the authors be liable for any claim, damages or other liability arising from the software or its use.\n\n" +
+        "6. Removal. You can remove AddyOS at any time from Settings > Apps > Installed apps. Your pins and settings are kept so that a later install picks up where you left off.";
     public int Result = 1;
     readonly bool fake; readonly string dest; readonly float sc; int step, shownStep; float trans = 1f, curY; Bitmap pageBmp;
     float hC, hB, chkAnim, doneAnim, licScroll, licMax, thumbA, progShown; int hover; int pressedBtn;
@@ -209,9 +209,9 @@ class Wizard : Form
         this.dest = dest; this.fake = fake; sc = T.Scale; step = shownStep = startStep; curY = startStep;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; AutoScaleMode = AutoScaleMode.None;
-        Text = "Install MacDock"; ClientSize = new Size((int)(W * sc), (int)(H * sc)); BackColor = T.Content; KeyPreview = true;
+        Text = "Install AddyOS"; ClientSize = new Size((int)(W * sc), (int)(H * sc)); BackColor = T.Content; KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\MacDock")) { object o = k == null ? null : k.GetValue("AutostartChoice"); autoStart = o is int && (int)o == 1; } } catch { }
+        try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\AddyOS")) { object o = k == null ? null : k.GetValue("AutostartChoice"); autoStart = o is int && (int)o == 1; } } catch { }
         chkAnim = autoStart ? 1 : 0;
         try { using (var z = new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))) { long n = 0; foreach (var e in z.Entries) n += e.Length; needMb = (int)(n / 1048576) + 4; } } catch { needMb = 120; }
         if (startStep == 5) doneAnim = 0;
@@ -223,7 +223,7 @@ class Wizard : Form
     {
         if (closingOk || e.CloseReason != CloseReason.UserClosing) return;
         if (installing) { e.Cancel = true; return; }
-        if (step < 5 && MacAlert.Ask(this, "Quit the installation?", "Are you sure you want to quit the installation of MacDock?", new[] { "Cancel", "Quit" }, 1, 0) != 1) e.Cancel = true;
+        if (step < 5 && MacAlert.Ask(this, "Quit the installation?", "Are you sure you want to quit the installation of AddyOS?", new[] { "Cancel", "Quit" }, 1, 0) != 1) e.Cancel = true;
     }
 
     // ----- state machine -----
@@ -327,11 +327,11 @@ class Wizard : Form
     {
         switch (step)
         {
-            case 0: return "Welcome to the MacDock Installer";
+            case 0: return "Welcome to the AddyOS Installer";
             case 1: return "Software License Agreement";
             case 2: return "Select a Destination";
             case 3: return "Standard Install on “" + DiskName() + "”";
-            case 4: return failed ? "The installation failed." : "Installing MacDock";
+            case 4: return failed ? "The installation failed." : "Installing AddyOS";
             default: return failed ? "The installation failed." : "The installation was successful.";
         }
     }
@@ -344,19 +344,19 @@ class Wizard : Form
         switch (s)
         {
             case 0:
-                y = T.Para(g, "You will be guided through the steps necessary to install MacDock, a macOS-style dock, menu bar and Dynamic Island for Windows 11.", body, T.Text, x, 90, w, 14);
+                y = T.Para(g, "You will be guided through the steps necessary to install AddyOS, a macOS-style dock, menu bar and Dynamic Island for Windows 11.", body, T.Text, x, 90, w, 14);
                 string[] pts = { "A dock with magnification, genie minimize, stacks and a Trash", "Menu bar, Control Center, Notification Center and Dynamic Island", "Launchpad, Mission Control, Spotlight and Stage Manager", "Quick Look, Notes, Calculator, Reminders and Calendar apps" };
                 foreach (string p in pts)
                 {
                     using (var b = new SolidBrush(T.Sub)) g.FillEllipse(b, x + 2, y + 7, 4.5f, 4.5f);
                     y = T.Para(g, p, body, T.Text, x + 18, y, w - 18, 6);
                 }
-                T.Para(g, "MacDock installs for your user account only. No administrator password is needed. Click Continue to begin.", body, T.Sub, x, y + 10, w, 0);
+                T.Para(g, "AddyOS installs for your user account only. No administrator password is needed. Click Continue to begin.", body, T.Sub, x, y + 10, w, 0);
                 break;
             case 1:
                 DrawLicense(g); break;
             case 2:
-                y = T.Para(g, "Select the disk where you would like to install the MacDock software.", body, T.Text, x, 90, w, 0);
+                y = T.Para(g, "Select the disk where you would like to install the AddyOS software.", body, T.Text, x, 90, w, 0);
                 var tile = new RectangleF(x + w / 2 - 80, 140, 160, 128);
                 T.Fill(g, tile, 10, Color.FromArgb(T.Dark ? 60 : 34, T.Accent)); T.Stroke(g, tile, 10, Color.FromArgb(150, T.Accent), 1.5f);
                 var disk = new RectangleF(tile.X + 40, tile.Y + 16, 80, 54);
@@ -376,8 +376,8 @@ class Wizard : Form
                 var fr = new RectangleF(x, y + 22, w, 30); T.Fill(g, fr, 7, T.Dark ? Color.FromArgb(44, 44, 48) : Color.FromArgb(243, 243, 246));
                 T.Txt(g, "  " + dest, T.F(12, false), T.Text, fr, StringAlignment.Near, StringAlignment.Center);
                 float oy = y + 70; T.Txt(g, "Options", T.F(12, true), T.Sub, new RectangleF(x, oy, w, 18), StringAlignment.Near, StringAlignment.Center);
-                rChk = new RectangleF(x, oy + 26, 340, 22); DrawCheck(g, rChk, "Start MacDock when I sign in");
-                T.Para(g, "You can change this later in MacDock Settings.", T.F(12, false), T.Sub, x + 26, oy + 50, w - 26, 0);
+                rChk = new RectangleF(x, oy + 26, 340, 22); DrawCheck(g, rChk, "Start AddyOS when I sign in");
+                T.Para(g, "You can change this later in AddyOS Settings.", T.F(12, false), T.Sub, x + 26, oy + 50, w - 26, 0);
                 break;
             case 4:
                 float by = 170;
@@ -393,7 +393,7 @@ class Wizard : Form
                     g.Clip = oc;
                 }
                 T.Txt(g, (int)(Math.Min(1f, progShown) * 100) + "%", T.F(12, false), T.Sub, new RectangleF(x + w - 60, by - 30, 60, 20), StringAlignment.Far, StringAlignment.Center);
-                T.Para(g, "Please wait while MacDock is installed. Your settings and pins are not changed.", T.F(12, false), T.Sub, x, by + 30, w, 0);
+                T.Para(g, "Please wait while AddyOS is installed. Your settings and pins are not changed.", T.F(12, false), T.Sub, x, by + 30, w, 0);
                 break;
             case 5:
                 float cx = x + w / 2, cyy = 150, k = T.Ease(doneAnim); float rr = 42 * (0.6f + 0.4f * Math.Min(1.15f, k * 1.12f));
@@ -410,7 +410,7 @@ class Wizard : Form
                         else { float u = (d - l1) / l2; g.DrawLine(pen, a, m); g.DrawLine(pen, m, new PointF(m.X + (z.X - m.X) * u, m.Y + (z.Y - m.Y) * u)); }
                     }
                 }
-                string msg = failed ? failMsg : "MacDock is installed and running.\n" + (autoStart ? "It starts when you sign in. You can change this in MacDock Settings." : "Open MacDock Settings to change how it starts.");
+                string msg = failed ? failMsg : "AddyOS is installed and running.\n" + (autoStart ? "It starts when you sign in. You can change this in AddyOS Settings." : "Open AddyOS Settings to change how it starts.");
                 using (var b = new SolidBrush(T.Text)) using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center })
                     g.DrawString(msg, body, b, new RectangleF(x, 224, w, 120), sf);
                 break;
@@ -495,8 +495,8 @@ static class Setup
             Type t = Type.GetTypeFromProgID("Schedule.Service"); object svc = Activator.CreateInstance(t);
             t.InvokeMember("Connect", BindingFlags.InvokeMethod, null, svc, null);
             object root = t.InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, svc, new object[] { "\\" });
-            // MacDockLogon (the current logon-only task) goes too; the dock adds it back at launch if sign-in start is on.
-            foreach (string name in new[] { "MacDockGuard", "MacDockLogon" })
+            // AddyOSLogon (the current logon-only task) goes too; the dock adds it back at launch if sign-in start is on.
+            foreach (string name in new[] { "AddyOSGuard", "AddyOSLogon" })
                 try { root.GetType().InvokeMember("DeleteTask", BindingFlags.InvokeMethod, null, root, new object[] { name, 0 }); } catch { }
         }
         catch { } // no such task
@@ -519,12 +519,12 @@ static class Setup
         }
     }
     // Anything of the person's that older versions kept in the install folder is copied out before it is deleted:
-    // settings and downloaded wallpapers to %APPDATA%\MacDock (never over a newer file), captures to Videos and Pictures.
+    // settings and downloaded wallpapers to %APPDATA%\AddyOS (never over a newer file), captures to Videos and Pictures.
     static bool KeepUserData(string dest)
     {
         try
         {
-            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MacDock");
+            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AddyOS");
             foreach (string dir in new[] { dest, Path.Combine(dest, "bin") })
             {
                 foreach (string name in new[] { "dock.txt", "iconmap.txt", "docksize.txt", "fanstyle.txt", "foldercolors.txt", "itemnames.txt", "launchpad-categories.txt", "launchpad-folders.txt", "launchpad-order.txt", "launchpad-pins.txt", "launchpad-sort.txt" })
@@ -534,7 +534,7 @@ static class Setup
                 }
                 CopyTree(Path.Combine(dir, "online-wallpapers"), Path.Combine(data, "online-wallpapers"));
                 // downloaded wallpapers and Aerial clips go to Pictures, never away with the install folder
-                string walls = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MacDock Wallpapers");
+                string walls = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "AddyOS Wallpapers");
                 CopyTree(Path.Combine(dir, "wallpapers"), walls);
                 CopyTree(Path.Combine(dir, "aerial"), Path.Combine(walls, "aerial"));
                 string earlier = Path.Combine(dir, "photos"); // where earlier versions put photographs
@@ -545,8 +545,8 @@ static class Setup
                         string t = Path.Combine(walls, "photos", Path.GetFileName(f));
                         if (!File.Exists(t)) File.Copy(f, t);
                     }
-                CopyTree(Path.Combine(dir, "Recordings"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "MacDock Recordings"));
-                CopyTree(Path.Combine(dir, "Screenshots"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MacDock Screenshots"));
+                CopyTree(Path.Combine(dir, "Recordings"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "AddyOS Recordings"));
+                CopyTree(Path.Combine(dir, "Screenshots"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "AddyOS Screenshots"));
             }
             return true;
         }
@@ -565,8 +565,8 @@ static class Setup
         }
         foreach (string d in Directory.GetDirectories(from)) CopyTree(d, Path.Combine(to, Path.GetFileName(d)));
     }
-    // Downloaded Siri models must survive uninstalling: any still inside the install folder (older versions kept them
-    // there) are moved to %LOCALAPPDATA%\MacDockModels. False if one could not be moved.
+    // Downloaded Addy data must survive uninstalling: any still inside the install folder (older versions kept them
+    // there) are moved to %LOCALAPPDATA%\AddyOSModels. False if one could not be moved.
     static bool KeepModels(string dest)
     {
         try
@@ -585,7 +585,7 @@ static class Setup
         catch { return false; }
     }
 
-    static string Dest() { return Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "MacDock"); }
+    static string Dest() { return Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "AddyOS"); }
 
     // The install itself. Returns null on success, else the error text. `rep` gets (0..1, status line).
     public static string Install(bool auto, bool silent, Action<float, string> rep)
@@ -595,7 +595,7 @@ static class Setup
         try
         {
             rep(0.02f, "Preparing installation…");
-            foreach (var p in Process.GetProcessesByName("MacDock")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+            foreach (var p in Process.GetProcessesByName("AddyOS")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
             DeleteGuardTask(); // older versions' 5-minute task: replaced by the one sign-in entry below
             Directory.CreateDirectory(dest);
             logFile = Path.Combine(dest, "install.log"); Log("install " + Assembly.GetExecutingAssembly().GetName().Version + " to " + dest + " (per-user, no admin)");
@@ -603,21 +603,21 @@ static class Setup
             Extract(dest, delegate (float f) { rep(0.06f + f * 0.84f, "Writing files…"); });
             Log("extracted payload to " + dest);
             rep(0.92f, "Running install scripts…");
-            string exe = Path.Combine(dest, "bin", "MacDock.exe");
+            string exe = Path.Combine(dest, "bin", "AddyOS.exe");
             File.Copy(Assembly.GetExecutingAssembly().Location, Path.Combine(dest, "Setup.exe"), true);
             Log("copied Setup.exe (the uninstaller)");
             // Start Menu shortcut
             Type sh = Type.GetTypeFromProgID("WScript.Shell"); object w = Activator.CreateInstance(sh);
-            object lnk = sh.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, w, new object[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "MacDock.lnk") });
+            object lnk = sh.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, w, new object[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AddyOS.lnk") });
             Type lt = lnk.GetType();
             lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { exe });
             lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { Path.GetDirectoryName(exe) });
             lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
-            Log("shortcut: Start Menu\\MacDock.lnk");
+            Log("shortcut: Start Menu\\AddyOS.lnk");
             // Settings > Apps > Installed apps entry (per-user)
-            using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock"))
+            using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AddyOS"))
             {
-                k.SetValue("DisplayName", "MacDock"); k.SetValue("DisplayVersion", "3.4.1"); k.SetValue("Publisher", "GadgetCue");
+                k.SetValue("DisplayName", "AddyOS"); k.SetValue("DisplayVersion", "3.4.1"); k.SetValue("Publisher", "GadgetCue");
                 k.SetValue("DisplayIcon", exe); k.SetValue("InstallLocation", dest);
                 k.SetValue("UninstallString", "\"" + Path.Combine(dest, "Setup.exe") + "\" /uninstall");
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
@@ -626,13 +626,13 @@ static class Setup
             try { using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences")) { if (k.GetValue(exe) == null) k.SetValue(exe, "GpuPreference=1;"); } } catch { }
             // Start at login is opt-in. Silent installs keep an earlier choice and never enable it on their own.
             // The answer is stored for the app, which keeps its one sign-in entry (the Run value) only when it is 1.
-            using (var k = Registry.CurrentUser.CreateSubKey(@"Software\MacDock"))
+            using (var k = Registry.CurrentUser.CreateSubKey(@"Software\AddyOS"))
             {
                 if (silent) { object prev = k.GetValue("AutostartChoice"); auto = prev is int && (int)prev == 1; }
                 k.SetValue("AutostartChoice", auto ? 1 : 0, RegistryValueKind.DWord);
             }
             Log("start at sign-in: " + (auto ? "on" : "off"));
-            rep(0.98f, "Starting MacDock…");
+            rep(0.98f, "Starting AddyOS…");
             Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
             Log("install complete");
             rep(1f, "The installation is complete.");
@@ -664,31 +664,32 @@ static class Setup
             string self = Assembly.GetExecutingAssembly().Location;
             if (Array.IndexOf(args, "/final") < 0)
             {
-                if (!silent && MacAlert.Ask(null, "Remove MacDock?", "Your pins and settings in %APPDATA%\\MacDock and downloaded Siri models in %LOCALAPPDATA%\\MacDockModels are kept.", new[] { "Cancel", "Remove" }, 1, 0) != 1) return 1;
+                if (!silent && MacAlert.Ask(null, "Remove AddyOS?", "Your pins and settings in %APPDATA%\\AddyOS and downloaded Addy data in %LOCALAPPDATA%\\AddyOSModels are kept.", new[] { "Cancel", "Remove" }, 1, 0) != 1) return 1;
                 // Run the removal from a temp copy so the install folder (and this exe) can be deleted normally: no cmd/timeout self-delete trick.
-                string tmp = Path.Combine(Path.GetTempPath(), "MacDock-Uninstall.exe");
+                string tmp = Path.Combine(Path.GetTempPath(), "AddyOS-Uninstall.exe");
                 File.Copy(self, tmp, true);
                 Process.Start(new ProcessStartInfo(tmp, "/uninstall /final" + (silent ? " /S" : "")) { UseShellExecute = false });
                 return 0;
             }
-            string ex = Path.Combine(dest, "bin", "MacDock.exe");
+            string ex = Path.Combine(dest, "bin", "AddyOS.exe");
             try { if (File.Exists(ex)) Process.Start(ex, "/restore").WaitForExit(5000); } catch { } // brings the Windows taskbar back
-            foreach (var p in Process.GetProcessesByName("MacDock")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
-            if (!KeepModels(dest)) { MacAlert.Ask(null, "MacDock was not removed", "The downloaded Siri models could not be moved out of " + dest + ". Close programs using them and try again.", new[] { "OK" }, 0, 0); return 2; }
-            if (!KeepUserData(dest)) { MacAlert.Ask(null, "MacDock was not removed", "Your files in " + dest + " could not be copied out. Close programs using them and try again.", new[] { "OK" }, 0, 0); return 2; }
+            foreach (var p in Process.GetProcessesByName("AddyOS")) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+            if (!KeepModels(dest)) { MacAlert.Ask(null, "AddyOS was not removed", "The downloaded Addy data could not be moved out of " + dest + ". Close programs using them and try again.", new[] { "OK" }, 0, 0); return 2; }
+            if (!KeepUserData(dest)) { MacAlert.Ask(null, "AddyOS was not removed", "Your files in " + dest + " could not be copied out. Close programs using them and try again.", new[] { "OK" }, 0, 0); return 2; }
             DeleteGuardTask();
-            try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) k.DeleteValue("MacDock", false); } catch { }
-            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\MacDock", false); } catch { }
+            try { using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel")) if (k != null) k.SetValue("{645FF040-5081-101B-9F08-00AA002F954E}", 0, RegistryValueKind.DWord); } catch { }
+            try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) k.DeleteValue("AddyOS", false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AddyOS", false); } catch { }
             try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences", true)) k.DeleteValue(ex, false); } catch { }
-            try { File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "MacDock.lnk")); } catch { }
+            try { File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AddyOS.lnk")); } catch { }
             for (int i = 0; i < 10 && Directory.Exists(dest); i++) { try { Directory.Delete(dest, true); } catch { Thread.Sleep(500); } }
             MoveFileEx(self, null, 4); // delete this temp copy at next restart
             return 0;
         }
-        // A developer "live" install (flat layout, deployed by mac-dock\bi.ps1) must stay the only copy.
-        if (File.Exists(Path.Combine(dest, "MacDock.exe")))
+        // A developer "live" install (flat layout, deployed by addy-os\bi.ps1) must stay the only copy.
+        if (File.Exists(Path.Combine(dest, "AddyOS.exe")))
         {
-            if (!silent) MacAlert.Ask(null, "MacDock is already installed", "A developer install already exists in " + dest + ". Update it with mac-dock\\bi.ps1 instead.", new[] { "OK" }, 0, 0);
+            if (!silent) MacAlert.Ask(null, "AddyOS is already installed", "A developer install already exists in " + dest + ". Update it with addy-os\\bi.ps1 instead.", new[] { "OK" }, 0, 0);
             return 1;
         }
         if (silent) return Install(false, true, null) == null ? 0 : 2;
