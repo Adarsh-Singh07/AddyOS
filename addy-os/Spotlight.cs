@@ -123,6 +123,16 @@ namespace AddyOS
         {
             try
             {
+                // Release Alt finishes the macOS Alt+Tab App Switcher.
+                if (code >= 0 && (wParam == (IntPtr)0x101 || wParam == (IntPtr)0x105) && AppSwitcher.IsOpen)
+                {
+                    int upVk = Marshal.ReadInt32(lParam);
+                    if (upVk == 0x12 || upVk == 0xA4 || upVk == 0xA5)
+                    {
+                        AppSwitcher.Commit();
+                        return Win32.CallNextHookEx(hook, code, wParam, lParam);
+                    }
+                }
                 // Win+Space must never reach Windows' input-language switcher: swallow Space (down, repeat and up)
                 // whenever a Win key is held, with any other modifiers, unless a shortcut is being recorded.
                 if (code >= 0 && Capture == null && Marshal.ReadInt32(lParam) == VK_SPACE)
@@ -166,6 +176,25 @@ namespace AddyOS
                         }
                         cap(mods, vk);
                         return (IntPtr)1;
+                    }
+
+                    if (Capture == null && AppSwitcher.Enabled)
+                    {
+                        if (AppSwitcher.IsOpen)
+                        {
+                            if (vk == 0x09) { AppSwitcher.Step((mods & ModShift) != 0); return (IntPtr)1; }
+                            if (vk == 0x1B) { AppSwitcher.Cancel(); return (IntPtr)1; }
+                            if (vk == (int)Keys.Q || vk == (int)Keys.H || vk == (int)Keys.Left || vk == (int)Keys.Right || vk == (int)Keys.Up || vk == (int)Keys.Down || vk == (int)Keys.Enter)
+                            {
+                                AppSwitcher.ActionKey(vk);
+                                return (IntPtr)1;
+                            }
+                        }
+                        else if (vk == 0x09 && (mods & ModAlt) != 0 && (mods & (ModWin | ModCtrl)) == 0)
+                        {
+                            AppSwitcher.Begin((mods & ModShift) != 0);
+                            return (IntPtr)1;
+                        }
                     }
 
                     Action action = null;

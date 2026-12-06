@@ -290,6 +290,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     AddyMemory.EnsureInitialized();
                     RecycleBin.SyncDesktopVisibility();
                     AddyWake.Start(() => { try { if (!island.IsDisposed && island.IsHandleCreated) island.BeginInvoke((Action)(() => IslandForm.OpenAddy(true))); } catch { } });
+                    TrafficLightOverlay.Start();
                     Displays.Start(); // monitor list is read in the background and re-read on display changes
                     Panels.WarmControlCenter();
                     Panels.PrewarmPanels(() => { Rectangle sc = TopBar.BarScreen().Bounds; return new Point(sc.Right - 180, sc.Top + TopBar.BarHeight); }, TopBar.BarHeight);
@@ -1365,15 +1366,14 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             Typography.Prepare(g);
             g.TranslateTransform(0, (float)(hideSpring.Value * HideDistance));
 
-            // Glass pill, same material as the bar and panels: a faint cool tint, a soft sheen that fades
-            // downward, and a thin rim that is brightest along the top edge (the specular highlight).
+            // Apple Liquid Glass pill: frosted obsidian tint, top-to-bottom specular sheen, and crisp glass rim.
             using (GraphicsPath pill = RoundedRect(pillRect, PillRadius))
-            using (var baseFill = new SolidBrush(Color.FromArgb(68, 36, 42, 54)))
-            using (var sheen = new LinearGradientBrush(pillRect, Color.FromArgb(34, 255, 255, 255), Color.FromArgb(6, 255, 255, 255), LinearGradientMode.Vertical))
-            using (var rimBrush = new LinearGradientBrush(pillRect, Color.FromArgb(88, 255, 255, 255), Color.FromArgb(26, 255, 255, 255), LinearGradientMode.Vertical))
+            using (var baseFill = new LinearGradientBrush(pillRect, Color.FromArgb(88, 30, 36, 48), Color.FromArgb(72, 22, 26, 36), LinearGradientMode.Vertical))
+            using (var sheen = new LinearGradientBrush(pillRect, Color.FromArgb(46, 255, 255, 255), Color.FromArgb(6, 255, 255, 255), LinearGradientMode.Vertical))
+            using (var rimBrush = new LinearGradientBrush(pillRect, Color.FromArgb(108, 255, 255, 255), Color.FromArgb(32, 255, 255, 255), LinearGradientMode.Vertical))
             using (var rim = new Pen(rimBrush, 1f))
             using (GraphicsPath innerPill = RoundedRect(RectangleF.Inflate(pillRect, -0.5f, -0.5f), Math.Max(4f, PillRadius - 0.5f)))
-            using (var innerRim = new Pen(Color.FromArgb(46, 255, 255, 255), 1f))
+            using (var innerRim = new Pen(Color.FromArgb(64, 255, 255, 255), 1f))
             {
                 g.FillPath(baseFill, pill);
                 g.FillPath(sheen, pill);
@@ -1464,19 +1464,35 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
             if (it.Kind == Kind.Minimized && it.Handles.Count > 0 && MinimizedDock.Hidden(it.Handles[0])) return; // its window is flying
             if (it.Kind == Kind.Addy)
             {
-                RectangleF tile = RectangleF.Inflate(r, -Px(2), -Px(2));
+                RectangleF tile = RectangleF.Inflate(r, -Px(1), -Px(1));
                 if (tile.Width < 8 || tile.Height < 8) return;
-                float rad = Math.Max(4f, tile.Width * 0.23f);
-                using (GraphicsPath tp = RoundedRect(tile, rad))
-                using (var bg = new LinearGradientBrush(tile, Color.FromArgb(235, 32, 34, 46), Color.FromArgb(235, 14, 15, 22), LinearGradientMode.Vertical))
-                using (var border = new Pen(Color.FromArgb(78, 255, 255, 255), 1f))
+                if (AddyLive.IsActive)
                 {
-                    g.FillPath(bg, tp);
-                    g.DrawPath(border, tp);
+                    float pulse = 2f + AddyLive.CurrentLevel * Px(5);
+                    RectangleF haloR = RectangleF.Inflate(tile, pulse, pulse);
+                    using (GraphicsPath hp = RoundedRect(haloR, Math.Max(6f, haloR.Width * 0.24f)))
+                    using (var pen = new Pen(Color.FromArgb(150, 120, 165, 255), Math.Max(1.5f, Px(2))))
+                        g.DrawPath(pen, hp);
                 }
-                double pose = AddyLive.IsActive ? 1.3 + Environment.TickCount / 420.0 : 1.3;
-                float amp = AddyLive.IsActive ? AddyLive.CurrentLevel : 0f;
-                AddyOrb.Draw(g, tile.Left + tile.Width / 2f, tile.Top + tile.Height / 2f, Math.Min(tile.Width, tile.Height) * 0.72f, pose, amp, 255);
+                Bitmap brand = AddyBranding.IconBitmap();
+                if (brand != null)
+                {
+                    g.DrawImage(brand, tile);
+                }
+                else
+                {
+                    float rad = Math.Max(4f, tile.Width * 0.23f);
+                    using (GraphicsPath tp = RoundedRect(tile, rad))
+                    using (var bg = new LinearGradientBrush(tile, Color.FromArgb(235, 32, 34, 46), Color.FromArgb(235, 14, 15, 22), LinearGradientMode.Vertical))
+                    using (var border = new Pen(Color.FromArgb(78, 255, 255, 255), 1f))
+                    {
+                        g.FillPath(bg, tp);
+                        g.DrawPath(border, tp);
+                    }
+                    double pose = AddyLive.IsActive ? 1.3 + Environment.TickCount / 420.0 : 1.3;
+                    float amp = AddyLive.IsActive ? AddyLive.CurrentLevel : 0f;
+                    AddyOrb.Draw(g, tile.Left + tile.Width / 2f, tile.Top + tile.Height / 2f, Math.Min(tile.Width, tile.Height) * 0.72f, pose, amp, 255);
+                }
                 return;
             }
             int sz = (int)Math.Round(Math.Min(r.Width, r.Height));
@@ -2923,7 +2939,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
             RebuildItems();
         }
 
-        // Apps in the dock that have no macOS icon yet (their names, for the macosicons.com lookup).
+        // Apps in the dock that have no macOS icon yet (their names, for the icon lookup engine).
         public List<string> AppsWithoutMacIcon()
         {
             var names = new List<string>();
@@ -2934,6 +2950,15 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                     if (pack == null) names.Add(it.Label);
             }
             return names;
+        }
+
+        internal string TargetForLabel(string label)
+        {
+            if (string.IsNullOrEmpty(label)) return null;
+            foreach (Item it in items)
+                if (!string.IsNullOrEmpty(it.Target) && string.Equals(it.Label, label, StringComparison.OrdinalIgnoreCase))
+                    return it.Target;
+            return null;
         }
 
         // The icon or widget style changed (Styles.cs): draw again.

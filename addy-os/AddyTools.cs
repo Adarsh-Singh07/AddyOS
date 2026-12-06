@@ -43,7 +43,9 @@ namespace AddyOS
             }
         }
 
-        public static object[] Declarations()
+        public static object[] Declarations() { return Declarations(false); }
+
+        public static object[] Declarations(bool compatible)
         {
             var decls = new object[]
             {
@@ -51,97 +53,100 @@ namespace AddyOS
                     Props(
                         Prop("category", "string", "Short category label such as Preferences, Projects, or Facts."),
                         Prop("fact", "string", "Concise single-line fact or preference to remember.")
-                    ), new[] { "fact" }),
+                    ), new[] { "fact" }, !compatible),
 
                 Decl("forget_fact", "Remove matching saved facts or entries from long-term MEMORY.md.",
                     Props(Prop("topic", "string", "Keyword or phrase identifying the memory line(s) to forget.")),
-                    new[] { "topic" }),
+                    new[] { "topic" }, !compatible),
 
                 Decl("set_volume", "Set the Windows master output volume (0-100) or mute/unmute sound.",
                     Props(
                         Prop("level", "integer", "Target volume percentage from 0 to 100."),
                         Prop("mute", "boolean", "Optional true to mute or false to unmute.")
-                    ), null),
+                    ), null, !compatible),
 
                 Decl("set_brightness", "Set the main display brightness percentage (0-100).",
                     Props(Prop("level", "integer", "Target brightness percentage from 0 to 100.")),
-                    new[] { "level" }),
+                    new[] { "level" }, !compatible),
 
                 Decl("toggle_dark_mode", "Turn Windows and AddyOS Dark Mode on or off, or toggle if omitted.",
-                    Props(Prop("enabled", "boolean", "True for Dark Mode, false for Light Mode. Omit to toggle.")), null),
+                    Props(Prop("enabled", "boolean", "True for Dark Mode, false for Light Mode. Omit to toggle.")), null, !compatible),
 
                 Decl("toggle_dnd", "Turn Do Not Disturb / Focus mode on or off, optionally with a duration in minutes.",
                     Props(
                         Prop("enabled", "boolean", "True to enable Do Not Disturb, false to turn it off. Omit to toggle."),
                         Prop("minutes", "integer", "Optional auto-end duration in minutes.")
-                    ), null),
+                    ), null, !compatible),
 
                 Decl("toggle_radio", "Turn Wi-Fi or Bluetooth radio on or off.",
                     Props(
                         Prop("device", "string", "Either wifi or bluetooth."),
                         Prop("enabled", "boolean", "True to turn on, false to turn off.")
-                    ), new[] { "device", "enabled" }),
+                    ), new[] { "device", "enabled" }, !compatible),
 
                 Decl("get_system_status", "Read live system telemetry: CPU, RAM, battery, volume, brightness, Dark Mode, DND, Wi-Fi, Bluetooth, active timer, and reminder count.",
-                    null, null),
+                    null, null, !compatible),
 
                 Decl("power_action", "Lock the workstation, put the PC to sleep, restart, or shut down. Requires confirmed=true after asking the user explicitly.",
                     Props(
                         Prop("action", "string", "One of lock, sleep, restart, shutdown."),
                         Prop("confirmed", "boolean", "Must be true only after the user explicitly confirms the power action.")
-                    ), new[] { "action" }),
+                    ), new[] { "action" }, !compatible),
 
                 Decl("open_application", "Launch an installed Windows app, browser, utility, or Start Menu entry by name.",
                     Props(Prop("name", "string", "Application name, e.g. Chrome, Notepad, Calculator, VS Code, Terminal, Settings.")),
-                    new[] { "name" }),
+                    new[] { "name" }, !compatible),
 
                 Decl("close_application", "Politely close a running application window by process or app name. Ask user confirmation for unsaved-work apps unless confirmed=true.",
                     Props(
                         Prop("name", "string", "Application or process name."),
                         Prop("confirmed", "boolean", "Set true once the user confirms closing the application.")
-                    ), new[] { "name" }),
+                    ), new[] { "name" }, !compatible),
 
                 Decl("search_files", "Search indexed local user files and folders via Windows Search.",
                     Props(Prop("query", "string", "Filename or keywords to search for.")),
-                    new[] { "query" }),
+                    new[] { "query" }, !compatible),
 
                 Decl("open_url", "Open an https:// or http:// URL in the user's default web browser.",
                     Props(Prop("url", "string", "Full http or https URL to open.")),
-                    new[] { "url" }),
+                    new[] { "url" }, !compatible),
 
                 Decl("window_action", "Control the active foreground desktop window: minimize, maximize, restore, close, snap_left, or snap_right.",
                     Props(Prop("action", "string", "One of minimize, maximize, restore, close, snap_left, snap_right.")),
-                    new[] { "action" }),
+                    new[] { "action" }, !compatible),
 
                 Decl("set_timer", "Start or cancel a countdown timer on the Dynamic Island and Desktop widget.",
                     Props(
                         Prop("action", "string", "Either start or cancel."),
                         Prop("seconds", "integer", "Duration in seconds when action is start.")
-                    ), new[] { "action" }),
+                    ), new[] { "action" }, !compatible),
 
                 Decl("set_reminder", "Add a new reminder or list current open reminders.",
                     Props(
                         Prop("action", "string", "Either add or list."),
                         Prop("text", "string", "Reminder text (can include natural dates/times like tomorrow 9am) when action is add.")
-                    ), new[] { "action" }),
+                    ), new[] { "action" }, !compatible),
 
-                Decl("get_weather", "Read the current cached weather forecast from AddyOS.", null, null),
+                Decl("get_weather", "Read the current cached weather forecast from AddyOS.", null, null, !compatible),
 
-                Decl("take_screenshot", "Capture a screenshot of the current screen using AddyOS ScreenCapture.", null, null),
+                Decl("take_screenshot", "Capture a screenshot of the current screen using AddyOS ScreenCapture.", null, null, !compatible),
 
                 Decl("clipboard_tool", "Read the current clipboard text or copy new text to the clipboard.",
                     Props(
                         Prop("action", "string", "Either read or write."),
                         Prop("text", "string", "Text to copy into the clipboard when action is write.")
-                    ), new[] { "action" }),
+                    ), new[] { "action" }, !compatible),
 
                 Decl("calculate_or_convert", "Evaluate arithmetic expressions, math functions, or unit/currency conversions offline.",
                     Props(Prop("expression", "string", "Math expression or unit conversion, e.g. '15% of 480' or '120 km in miles'.")),
-                    new[] { "expression" }),
+                    new[] { "expression" }, !compatible),
 
                 Decl("inspect_screen", "Capture a fresh screenshot frame of the user's primary display and stream it to this live session so you can see what is on screen.",
-                    Props(Prop("focus", "string", "Optional note on what to look at on screen.")), null)
+                    Props(Prop("focus", "string", "Optional note on what to look at on screen.")), null, !compatible)
             };
+
+            if (compatible)
+                return new object[] { new Dictionary<string, object> { { "functionDeclarations", decls } } };
 
             return new object[]
             {
@@ -150,7 +155,7 @@ namespace AddyOS
             };
         }
 
-        static Dictionary<string, object> Decl(string name, string description, Dictionary<string, object> properties, string[] required)
+        static Dictionary<string, object> Decl(string name, string description, Dictionary<string, object> properties, string[] required, bool includeBehavior)
         {
             var schema = new Dictionary<string, object>
             {
@@ -159,13 +164,14 @@ namespace AddyOS
             };
             if (required != null && required.Length > 0) schema["required"] = required;
 
-            return new Dictionary<string, object>
+            var d = new Dictionary<string, object>
             {
                 { "name", name },
                 { "description", description },
-                { "behavior", "NON_BLOCKING" },
                 { "parameters", schema }
             };
+            if (includeBehavior) d["behavior"] = "NON_BLOCKING";
+            return d;
         }
 
         static Dictionary<string, object> Props(params KeyValuePair<string, Dictionary<string, object>>[] entries)

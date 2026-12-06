@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -86,8 +88,14 @@ namespace AddyOS
 
             Head("Wake Word & Voice Mode");
             SetCard wake = NewCard();
-            Toggle(wake, "\"" + wakePhrase + "\" wake word (zero-cost local)", AddyWake.Enabled, v => { AddyWake.Enabled = v; BuildPage("island-addy"); });
-            Toggle(wake, "Mute \"" + wakePhrase + "\" listener", AddyWake.Muted, v => { AddyWake.Muted = v; BuildPage("island-addy"); });
+            Toggle(wake, "\"" + wakePhrase + "\" & greetings wake word (zero-cost local)", AddyWake.Enabled, v => { AddyWake.Enabled = v; BuildPage("island-addy"); });
+            Toggle(wake, "Mute wake listener", AddyWake.Muted, v => { AddyWake.Muted = v; BuildPage("island-addy"); });
+            Field(wake, "Custom wake greetings", AddyMemory.WakeGreetingsRaw, "Comma-separated prefixes before \"" + assistantName + "\"", false, v =>
+            {
+                AddyMemory.WakeGreetingsRaw = v;
+                AddyWake.Refresh(true);
+                BeginInvoke((Action)(() => { if (current == "island-addy") BuildPage("island-addy"); }));
+            });
             Info(wake, "Wake listener", AddyWake.StatusText);
             Toggle(wake, "Push-to-Talk (off = continuous conversation)", AddyLive.PushToTalk, v => AddyLive.PushToTalk = v);
             Toggle(wake, "Headset / Full-duplex mode (off = Echo Guard)", AddyLive.HeadsetMode, v => AddyLive.HeadsetMode = v);
@@ -99,7 +107,7 @@ namespace AddyOS
                     SetCfg.Set("addy-idle-min", AddyTalk.IdleChoices[(at + 1) % AddyTalk.IdleChoices.Length].ToString(), false);
                     BuildPage("island-addy");
                 });
-            Note("Gemini Live stays disconnected while waiting for \"" + wakePhrase + "\" \u2014 zero API cost when idle.");
+            Note("Gemini Live stays disconnected while waiting locally \u2014 zero API cost when idle.");
 
             Head("Keyboard shortcut");
             SetCard keys = NewCard();
@@ -118,12 +126,46 @@ namespace AddyOS
 
             Head("Gemini Live API");
             SetCard api = NewCard();
-            SecretField(api, "Gemini API key", SecretsStore.GeminiApiKey, "Test Connection", AddyLive.TestConnection);
-            Toggle(api, "Extended Thinking (gemini-3.8-live-extended-thinking)", AddyLive.ExtendedThinking, v => { AddyLive.ExtendedThinking = v; BuildPage("island-addy"); });
-            Info(api, "Active model", AddyLive.ModelName);
+            string[] modelIds = AddyLive.ModelPickerIds();
+            string[] modelLabels = AddyLive.ModelPickerLabels();
+            SetRow modelRow = null;
+            SetRow activeModelRow = null;
+            SecretField(api, "Gemini API key", SecretsStore.GeminiApiKey, "Test Connection", (k, cb) => AddyLive.TestConnection(k, (ok, msg) =>
+            {
+                cb(ok, msg);
+                if (ok) OnUi(() =>
+                {
+                    if (IsDisposed || modelRow == null) return;
+                    modelIds = AddyLive.ModelPickerIds();
+                    modelLabels = AddyLive.ModelPickerLabels();
+                    var pk = modelRow.Widget as SetPicker;
+                    if (pk != null)
+                    {
+                        pk.Options = modelLabels;
+                        pk.Index = Math.Max(0, Array.IndexOf(modelIds, AddyLive.ModelSelection));
+                    }
+                    if (activeModelRow != null) { activeModelRow.Value = AddyLive.ActiveModelName; activeModelRow.Invalidate(); }
+                });
+            }));
+            int mi = Math.Max(0, Array.IndexOf(modelIds, AddyLive.ModelSelection));
+            modelRow = PickerRow(api, "Gemini Live model", modelLabels, mi, i =>
+            {
+                if (i >= 0 && i < modelIds.Length) AddyLive.ModelSelection = modelIds[i];
+                OnUi(() => { if (!IsDisposed && activeModelRow != null) { activeModelRow.Value = AddyLive.ActiveModelName; activeModelRow.Invalidate(); } });
+                return true;
+            }, "Could not change model.");
+            Toggle(api, "Extended Thinking (thinkingConfig / low)", AddyLive.ExtendedThinking, v => { AddyLive.ExtendedThinking = v; BuildPage("island-addy"); });
+            activeModelRow = Info(api, "Active / selected model", AddyLive.ActiveModelName);
             int vi = Math.Max(0, Array.IndexOf(AddyLive.Voices, AddyLive.VoiceName));
             PickerRow(api, assistantName + " voice", AddyLive.Voices, vi, i => { AddyLive.VoiceName = AddyLive.Voices[i]; return true; }, "Could not change voice.");
-            Note("Your Gemini API key is encrypted per-user with Windows DPAPI in %APPDATA%\\AddyOS\\secrets.dat.");
+            Note("Test Connection queries Google for bidiGenerateContent Live models (e.g. gemini-4-live, gemini-3.8-live, gemini-2.5-flash-native-audio-latest) and refreshes the dropdown.");
+
+            Head("Diagnostics & Debug Log");
+            SetCard diag = NewCard();
+            Info(diag, "Live state", AddyLive.StateLabel());
+            Info(diag, "Microphone device", AddyLive.MicDeviceName);
+            Link(diag, "View Diagnostics & Live Log...", null, () => AddyDiagnosticsForm.ShowViewer(this));
+            Note("Inspect live WebSocket status, discovered Live models, mic device, and recent dock.log entries in one click.");
 
             Head("Persona & Memory (.md)");
             AddyMemory.EnsureInitialized();
@@ -146,6 +188,97 @@ namespace AddyOS
                 AddyMemory.ResetFile(kind);
                 BuildPage("island-addy");
             });
+        }
+    }
+
+    sealed class AddyDiagnosticsForm : Form
+    {
+        readonly TextBox box = new TextBox();
+
+        AddyDiagnosticsForm()
+        {
+            Text = AddyMemory.AssistantName + " Diagnostics & Debug Log";
+            Size = new Size(720, 520);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Color.FromArgb(26, 26, 30);
+            ForeColor = Color.White;
+            try { Icon = DockForm.LogoIcon(); ShowIcon = true; } catch { }
+
+            box.Multiline = true;
+            box.ReadOnly = true;
+            box.ScrollBars = ScrollBars.Both;
+            box.WordWrap = false;
+            box.Font = new Font("Consolas", 9.5f);
+            box.BackColor = Color.FromArgb(18, 18, 22);
+            box.ForeColor = Color.FromArgb(230, 234, 242);
+            box.BorderStyle = BorderStyle.FixedSingle;
+            box.Dock = DockStyle.Fill;
+
+            var bottom = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 44,
+                FlowDirection = FlowDirection.RightToLeft,
+                Padding = new Padding(10, 7, 10, 7),
+                BackColor = Color.FromArgb(26, 26, 30)
+            };
+
+            var closeBtn = new Button { Text = "Close", Width = 84, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(52, 52, 60) };
+            closeBtn.Click += (s, e) => Close();
+
+            var copyBtn = new Button { Text = "Copy", Width = 84, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(10, 132, 255) };
+            copyBtn.Click += (s, e) => { try { Clipboard.SetText(box.Text); } catch { } };
+
+            var refreshBtn = new Button { Text = "Refresh", Width = 84, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(52, 52, 60) };
+            refreshBtn.Click += (s, e) => LoadReport();
+
+            bottom.Controls.Add(closeBtn);
+            bottom.Controls.Add(copyBtn);
+            bottom.Controls.Add(refreshBtn);
+
+            Controls.Add(box);
+            Controls.Add(bottom);
+            LoadReport();
+        }
+
+        void LoadReport()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("AddyOS Assistant Diagnostics (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + ")");
+            sb.AppendLine("------------------------------------------------------------");
+            sb.AppendLine("Assistant Name   : " + AddyMemory.AssistantName);
+            sb.AppendLine("Wake Phrases     : " + string.Join(", ", AddyMemory.WakePhrases().ToArray()));
+            sb.AppendLine("Wake Status      : " + AddyWake.StatusText);
+            sb.AppendLine("Gemini Key Saved : " + (SecretsStore.Has(SecretsStore.GeminiApiKey) ? "Yes (DPAPI encrypted)" : "No"));
+            sb.AppendLine("Live State       : " + AddyLive.CurrentState + " (" + AddyLive.StateLabel() + ")");
+            sb.AppendLine("Model Selection  : " + AddyLive.ModelSelection);
+            sb.AppendLine("Active Model     : " + AddyLive.ActiveModelName);
+            sb.AppendLine("Discovered Live  : " + string.Join(", ", AddyLive.DiscoveredModels().ToArray()));
+            sb.AppendLine("Microphone       : " + AddyLive.MicDeviceName);
+            sb.AppendLine("Last Close/Error : " + (string.IsNullOrEmpty(AddyLive.LastCloseDetail) ? "(none)" : AddyLive.LastCloseDetail));
+            sb.AppendLine();
+            sb.AppendLine("Recent dock.log (last 35 lines):");
+            sb.AppendLine("------------------------------------------------------------");
+            try
+            {
+                string logPath = Path.Combine(AppPaths.LogDir, "dock.log");
+                if (File.Exists(logPath))
+                {
+                    string[] lines = File.ReadAllLines(logPath);
+                    foreach (string line in lines.Skip(Math.Max(0, lines.Length - 35)))
+                        sb.AppendLine(line);
+                }
+                else sb.AppendLine("(dock.log not found)");
+            }
+            catch (Exception ex) { sb.AppendLine("Error reading dock.log: " + ex.Message); }
+            box.Text = sb.ToString();
+            box.SelectionStart = box.Text.Length;
+            box.ScrollToCaret();
+        }
+
+        public static void ShowViewer(IWin32Window owner)
+        {
+            using (var f = new AddyDiagnosticsForm()) f.ShowDialog(owner);
         }
     }
 }

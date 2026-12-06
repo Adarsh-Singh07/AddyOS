@@ -121,8 +121,15 @@ namespace AddyOS
 
         public static string Speed(long bps)
         {
-            if (bps >= 1048576) return (bps / 1048576.0).ToString("0.0") + "MB/s";
-            return (bps / 1024) + "KB/s";
+            if (bps >= 1048576) return (bps / 1048576.0).ToString("0.0") + " MB/s";
+            return (bps / 1024) + " KB/s";
+        }
+
+        public static string ShortSpeed(long bps)
+        {
+            if (bps >= 1048576) return (bps / 1048576.0).ToString("0.0") + "M";
+            if (bps >= 1024) return (bps / 1024) + "K";
+            return bps + "B";
         }
 
         // The menu bar readout: same city, unit and cache as the other weather views.

@@ -27,14 +27,28 @@ namespace AddyOS
 
     static class AddyLive
     {
-        public const string DefaultModel = "gemini-3.8-live";
+        public const string DefaultModel = "gemini-4-live";
         public const string ExtendedModel = "gemini-3.8-live-extended-thinking";
         public static readonly string[] Voices = { "Zephyr", "Aoede", "Puck", "Charon", "Kore", "Fenrir" };
 
+        static readonly string[] PreferredLiveOrder = {
+            "gemini-4-live",
+            "gemini-3.8-live",
+            "gemini-3.1-flash-live-preview",
+            "gemini-2.5-flash-native-audio-latest",
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            "gemini-2.5-flash-native-audio-preview-09-2025",
+            "gemini-3.8-live-extended-thinking"
+        };
+
         const string WsEndpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=";
+        const string ModelsEndpoint = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=";
 
         static readonly object gate = new object();
         static readonly object sendGate = new object();
+        static readonly object waveGate = new object();
+        static readonly float[] waveBins = new float[24];
+        static int wavePos;
         static ClientWebSocket ws;
         static CancellationTokenSource cts;
         static WaveInStream mic;
@@ -49,12 +63,15 @@ namespace AddyOS
         static volatile bool micMuted;
         static volatile bool setupDone;
         static string lastError = "";
+        static string lastCloseDetail = "";
+        static string activeConnectedModel = "";
         static string resumptionHandle = "";
         static string interactionStatus = "IDLE";
         static volatile bool intentionalStop;
         static volatile bool goAwayReconnect;
         static volatile bool lastOpenMic = true;
         static volatile int reconnectAttempts;
+        static List<string> cachedLiveModels;
 
         static AddyLive()
         {
@@ -80,7 +97,7 @@ namespace AddyOS
         public static string LastError { get { return lastError; } }
         public static float CurrentLevel { get { return Math.Max(micLevel, speakerLevel); } }
 
-        // Validates a Gemini API key against the Gemini REST models endpoint asynchronously.
+        // Validates a Gemini API key and discovers all bidiGenerateContent Live models on the user's account.
         public static void TestConnection(string candidateKey, Action<bool, string> done)
         {
             if (done == null) return;
@@ -92,55 +109,203 @@ namespace AddyOS
             }
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }
-                try
+                try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)12288; }
+                catch { try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { } }
+                string err;
+                List<string> live = DiscoverLiveModelsSync(key, out err);
+                if (live == null)
                 {
-                    var req = (HttpWebRequest)WebRequest.Create("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=" + Uri.EscapeDataString(key));
-                    req.Method = "GET";
-                    req.Timeout = 12000;
-                    using (var resp = (HttpWebResponse)req.GetResponse())
-                    using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    {
-                        reader.ReadToEnd();
-                        done(true, "Connected \u2014 Gemini API key verified (" + ModelName + " ready).");
-                    }
+                    done(false, err ?? "Could not reach Gemini API.");
+                    return;
                 }
-                catch (WebException ex)
-                {
-                    HttpWebResponse resp = ex.Response as HttpWebResponse;
-                    if (resp != null)
-                    {
-                        string detail = "HTTP " + (int)resp.StatusCode;
-                        try
-                        {
-                            using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                            {
-                                var root = new JavaScriptSerializer().DeserializeObject(r.ReadToEnd()) as Dictionary<string, object>;
-                                if (root != null && root.ContainsKey("error"))
-                                {
-                                    var err = root["error"] as Dictionary<string, object>;
-                                    if (err != null && err.ContainsKey("message")) detail = Convert.ToString(err["message"]);
-                                }
-                            }
-                        }
-                        catch { }
-                        done(false, detail);
-                        return;
-                    }
-                    done(false, "Network error: " + ex.Message);
-                }
-                catch (Exception ex) { done(false, ex.Message); }
+                SetCfg.Set("addy-working-model", "", false);
+                string summary = live.Count > 0 ? string.Join(", ", live.ToArray()) : "none";
+                if (summary.Length > 95) summary = summary.Substring(0, 92) + "...";
+                done(true, "Connected \u2014 " + live.Count + " Live model(s) discovered: " + summary);
             });
         }
+
+        public static List<string> DiscoverLiveModelsSync(string apiKey, out string errorMsg)
+        {
+            errorMsg = null;
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(ModelsEndpoint + Uri.EscapeDataString(apiKey));
+                req.Method = "GET";
+                req.Timeout = 12000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string jsonText = reader.ReadToEnd();
+                    var root = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.DeserializeObject(jsonText) as Dictionary<string, object>;
+                    var found = new List<string>();
+                    object modelsObj;
+                    if (root != null && root.TryGetValue("models", out modelsObj))
+                    {
+                        var arr = modelsObj as object[];
+                        if (arr != null)
+                        {
+                            foreach (object mo in arr)
+                            {
+                                var m = mo as Dictionary<string, object>;
+                                if (m == null) continue;
+                                object methObj;
+                                if (!m.TryGetValue("supportedGenerationMethods", out methObj)) continue;
+                                var methods = methObj as object[];
+                                bool hasBidi = false;
+                                if (methods != null)
+                                    foreach (object mm in methods) if (string.Equals(Convert.ToString(mm), "bidiGenerateContent", StringComparison.OrdinalIgnoreCase)) { hasBidi = true; break; }
+                                if (!hasBidi) continue;
+                                string rawName = m.ContainsKey("name") ? Convert.ToString(m["name"]) : "";
+                                if (rawName.StartsWith("models/", StringComparison.OrdinalIgnoreCase)) rawName = rawName.Substring(7);
+                                if (!string.IsNullOrWhiteSpace(rawName) && !found.Contains(rawName)) found.Add(rawName);
+                            }
+                        }
+                    }
+                    var ordered = new List<string>();
+                    foreach (string pref in PreferredLiveOrder) if (found.Contains(pref)) ordered.Add(pref);
+                    foreach (string f in found) if (!ordered.Contains(f)) ordered.Add(f);
+                    lock (gate) { cachedLiveModels = new List<string>(ordered); }
+                    try { SetCfg.Set("addy-models-cache", string.Join(",", ordered.ToArray()), false); } catch { }
+                    Program.Log("AddyLive discovered " + ordered.Count + " Live models: " + string.Join(", ", ordered.ToArray()));
+                    return ordered;
+                }
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse resp = ex.Response as HttpWebResponse;
+                if (resp != null)
+                {
+                    string detail = "HTTP " + (int)resp.StatusCode;
+                    try
+                    {
+                        using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        {
+                            var root = new JavaScriptSerializer().DeserializeObject(r.ReadToEnd()) as Dictionary<string, object>;
+                            if (root != null && root.ContainsKey("error"))
+                            {
+                                var err = root["error"] as Dictionary<string, object>;
+                                if (err != null && err.ContainsKey("message")) detail = Convert.ToString(err["message"]);
+                            }
+                        }
+                    }
+                    catch { }
+                    errorMsg = detail;
+                    return null;
+                }
+                errorMsg = "Network error: " + ex.Message;
+                return null;
+            }
+            catch (Exception ex) { errorMsg = ex.Message; return null; }
+        }
+
+        public static List<string> DiscoveredModels()
+        {
+            lock (gate)
+            {
+                if (cachedLiveModels != null && cachedLiveModels.Count > 0) return new List<string>(cachedLiveModels);
+            }
+            string raw = SetCfg.Get("addy-models-cache");
+            var list = new List<string>();
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                foreach (string s in raw.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string t = s.Trim();
+                    if (t.Length > 0 && !list.Contains(t)) list.Add(t);
+                }
+            }
+            if (list.Count == 0) list.AddRange(PreferredLiveOrder);
+            return list;
+        }
+
+        public static string[] ModelPickerIds()
+        {
+            var ids = new List<string> { "auto" };
+            foreach (string m in DiscoveredModels()) if (!ids.Contains(m)) ids.Add(m);
+            return ids.ToArray();
+        }
+
+        public static string[] ModelPickerLabels()
+        {
+            string[] ids = ModelPickerIds();
+            var labels = new string[ids.Length];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (ids[i] == "auto")
+                {
+                    string working = SetCfg.Get("addy-working-model");
+                    labels[i] = string.IsNullOrWhiteSpace(working) ? "Auto (Best Working Live)" : "Auto (" + working + ")";
+                }
+                else labels[i] = ids[i];
+            }
+            return labels;
+        }
+
+        public static string ModelSelection
+        {
+            get
+            {
+                string raw = (SetCfg.Get("addy-model") ?? "").Trim();
+                return raw.Length > 0 ? raw : "auto";
+            }
+            set
+            {
+                string v = string.IsNullOrWhiteSpace(value) ? "auto" : value.Trim();
+                SetCfg.Set("addy-model", v, false);
+                SetCfg.SetBool("addy-thinking", v == ExtendedModel);
+            }
+        }
+
+        public static void PushWaveform(float lv)
+        {
+            lock (waveGate)
+            {
+                waveBins[wavePos] = Math.Max(0.04f, Math.Min(1f, lv));
+                wavePos = (wavePos + 1) % waveBins.Length;
+            }
+        }
+
+        public static void GetWaveform(float[] dst)
+        {
+            if (dst == null || dst.Length == 0) return;
+            lock (waveGate)
+            {
+                for (int i = 0; i < dst.Length; i++)
+                {
+                    int idx = (wavePos + i * waveBins.Length / dst.Length) % waveBins.Length;
+                    dst[i] = waveBins[idx];
+                }
+            }
+        }
+
+        public static string ActiveModelName { get { return !string.IsNullOrEmpty(activeConnectedModel) ? activeConnectedModel : ModelName; } }
+        public static string LastCloseDetail { get { return lastCloseDetail; } }
+        public static string MicDeviceName { get { return WaveInStream.DefaultDeviceName(); } }
         public static bool MicMuted { get { return micMuted; } set { micMuted = value; } }
         public static string UiKey { get { return state + "|" + (micMuted ? "m" : "u") + "|" + (int)(CurrentLevel * 10); } }
 
         public static bool ExtendedThinking
         {
-            get { return SetCfg.GetBool("addy-thinking", false); }
-            set { SetCfg.SetBool("addy-thinking", value); }
+            get { return SetCfg.GetBool("addy-thinking", false) || ModelSelection == ExtendedModel; }
+            set
+            {
+                SetCfg.SetBool("addy-thinking", value);
+                if (value) SetCfg.Set("addy-model", ExtendedModel, false);
+                else if (ModelSelection == ExtendedModel) SetCfg.Set("addy-model", "auto", false);
+            }
         }
-        public static string ModelName { get { return ExtendedThinking ? ExtendedModel : DefaultModel; } }
+        public static string ModelName
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(activeConnectedModel)) return activeConnectedModel;
+                string sel = ModelSelection;
+                if (sel != "auto") return sel;
+                string working = (SetCfg.Get("addy-working-model") ?? "").Trim();
+                return working.Length > 0 ? working : DefaultModel;
+            }
+        }
         public static string VoiceName
         {
             get
@@ -223,6 +388,7 @@ namespace AddyOS
         {
             intentionalStop = true;
             goAwayReconnect = false;
+            activeConnectedModel = "";
             ClientWebSocket oldWs;
             CancellationTokenSource oldCts;
             WaveInStream oldMic;
@@ -261,10 +427,10 @@ namespace AddyOS
             if (!IsActive)
             {
                 if (!StartSession(false)) return;
-                // Wait briefly for setupComplete before sending text.
+                // Wait briefly for setupComplete (including fallback discovery) before sending text.
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    DateTime waitUntil = DateTime.UtcNow.AddSeconds(8);
+                    DateTime waitUntil = DateTime.UtcNow.AddSeconds(15);
                     while (!setupDone && IsActive && DateTime.UtcNow < waitUntil) Thread.Sleep(40);
                     if (setupDone && IsActive) SendRealtimeText(text);
                 });
@@ -312,18 +478,101 @@ namespace AddyOS
             });
         }
 
+        static List<string> BuildCandidateModels(string apiKey)
+        {
+            var candidates = new List<string>();
+            string sel = ModelSelection;
+            if (sel != "auto")
+            {
+                candidates.Add(sel);
+                return candidates;
+            }
+
+            string err;
+            List<string> live;
+            lock (gate) { live = cachedLiveModels != null && cachedLiveModels.Count > 0 ? new List<string>(cachedLiveModels) : null; }
+            if (live == null) live = DiscoverLiveModelsSync(apiKey, out err) ?? DiscoveredModels();
+
+            var filtered = new List<string>();
+            foreach (string m in live)
+            {
+                if (m.IndexOf("transcribe", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (m.IndexOf("translate", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (!filtered.Contains(m)) filtered.Add(m);
+            }
+            if (filtered.Count == 0) filtered.AddRange(PreferredLiveOrder);
+
+            string cachedWorking = (SetCfg.Get("addy-working-model") ?? "").Trim();
+            if (cachedWorking.Length > 0 && filtered.Contains(cachedWorking))
+                candidates.Add(cachedWorking);
+
+            foreach (string pref in PreferredLiveOrder)
+                if (filtered.Contains(pref) && !candidates.Contains(pref)) candidates.Add(pref);
+
+            foreach (string m in filtered)
+                if (!candidates.Contains(m)) candidates.Add(m);
+
+            return candidates;
+        }
+
         static void ConnectAndRun(string apiKey, bool openMic, CancellationToken token)
         {
+            lastCloseDetail = "";
+            List<string> candidates = BuildCandidateModels(apiKey);
+            if (candidates.Count == 0) candidates.Add(DefaultModel);
+
+            string lastReason = null;
+            for (int ci = 0; ci < candidates.Count && !token.IsCancellationRequested && !intentionalStop; ci++)
+            {
+                string modelId = candidates[ci];
+                bool retryCompat = false;
+                for (int pass = 0; pass < 2 && !token.IsCancellationRequested && !intentionalStop; pass++)
+                {
+                    if (pass == 1 && !retryCompat) break;
+                    bool compatibleSetup = (pass == 1);
+                    string attemptErr;
+                    bool shouldFallback, needsCompat;
+                    activeConnectedModel = modelId;
+                    Program.Log("AddyLive trying model '" + modelId + "'" + (compatibleSetup ? " (compat setup)" : ""));
+                    SetState(AddyLiveState.Connecting, "Connecting (" + modelId + ")...");
+
+                    bool completedNormally = RunSingleAttempt(apiKey, modelId, compatibleSetup, openMic, token, out attemptErr, out shouldFallback, out needsCompat);
+                    if (completedNormally || token.IsCancellationRequested || intentionalStop) return;
+
+                    lastReason = attemptErr;
+                    lastCloseDetail = attemptErr ?? "";
+                    retryCompat = (pass == 0 && needsCompat);
+                    if (!retryCompat && !shouldFallback) break;
+                }
+            }
+
+            if (!token.IsCancellationRequested && !intentionalStop)
+            {
+                activeConnectedModel = "";
+                lastError = ShortError(lastReason);
+                Program.Log("AddyLive all candidates failed: " + (lastReason ?? "unknown"));
+                SetState(AddyLiveState.Error, lastError);
+                CleanupConnectionOnly();
+                AddyWake.SetPaused(false);
+            }
+        }
+
+        static bool RunSingleAttempt(string apiKey, string modelId, bool compatibleSetup, bool openMic, CancellationToken token, out string closeReason, out bool shouldFallback, out bool needsCompat)
+        {
+            closeReason = null;
+            shouldFallback = false;
+            needsCompat = false;
             try
             {
                 try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)12288; }
                 catch { try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { } }
 
+                CleanupConnectionOnly();
                 var socket = new ClientWebSocket();
                 socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
                 lock (gate)
                 {
-                    if (token.IsCancellationRequested) { socket.Dispose(); return; }
+                    if (token.IsCancellationRequested || intentionalStop) { socket.Dispose(); return true; }
                     ws = socket;
                 }
 
@@ -334,6 +583,7 @@ namespace AddyOS
                 var spk = new WaveOutStream(24000, rms =>
                 {
                     speakerLevel = rms;
+                    PushWaveform(CurrentLevel);
                     if (rms > 0.015f) lastSpeakerAudio = DateTime.UtcNow;
                     Action<float> lv = LevelUpdated;
                     if (lv != null) lv(CurrentLevel);
@@ -344,7 +594,7 @@ namespace AddyOS
                 });
                 lock (gate)
                 {
-                    if (token.IsCancellationRequested) { spk.Dispose(); return; }
+                    if (token.IsCancellationRequested || intentionalStop) { spk.Dispose(); return true; }
                     speaker = spk;
                 }
 
@@ -362,32 +612,30 @@ namespace AddyOS
                         }
                     }
                 };
-                if (ExtendedThinking)
+                if (!compatibleSetup && (ExtendedThinking || modelId.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     genCfg["thinkingConfig"] = new Dictionary<string, object> { { "thinkingLevel", "low" } };
                 }
 
                 var setup = new Dictionary<string, object>
                 {
-                    { "model", "models/" + ModelName },
+                    { "model", "models/" + modelId },
                     { "generationConfig", genCfg },
                     { "systemInstruction", new Dictionary<string, object>
                         {
                             { "parts", new object[] { new Dictionary<string, object> { { "text", AddyMemory.BuildSystemInstruction() } } } }
                         }
                     },
-                    { "tools", AddyTools.Declarations() },
+                    { "tools", AddyTools.Declarations(compatibleSetup) },
                     { "inputAudioTranscription", new Dictionary<string, object>() },
-                    { "outputAudioTranscription", new Dictionary<string, object>() },
-                    { "contextWindowCompression", new Dictionary<string, object> { { "slidingWindow", new Dictionary<string, object>() } } }
+                    { "outputAudioTranscription", new Dictionary<string, object>() }
                 };
-                if (!string.IsNullOrEmpty(resumptionHandle))
+                if (!compatibleSetup)
                 {
-                    setup["sessionResumption"] = new Dictionary<string, object> { { "handle", resumptionHandle } };
-                }
-                else
-                {
-                    setup["sessionResumption"] = new Dictionary<string, object>();
+                    setup["contextWindowCompression"] = new Dictionary<string, object> { { "slidingWindow", new Dictionary<string, object>() } };
+                    setup["sessionResumption"] = !string.IsNullOrEmpty(resumptionHandle)
+                        ? (object)new Dictionary<string, object> { { "handle", resumptionHandle } }
+                        : new Dictionary<string, object>();
                 }
 
                 SendJson(new Dictionary<string, object> { { "setup", setup } });
@@ -415,25 +663,51 @@ namespace AddyOS
                     StartMic(token);
                 }
 
-                ReceiveLoop(socket, token);
+                bool preSetupClose = false;
+                ReceiveLoop(socket, modelId, token, out closeReason, out preSetupClose);
+                if (token.IsCancellationRequested || intentionalStop) return true;
+
+                if (preSetupClose)
+                {
+                    string low = (closeReason ?? "").ToLowerInvariant();
+                    needsCompat = !compatibleSetup && (low.Contains("invalidargument") || low.Contains("invalid argument") || low.Contains("1007") || low.Contains("unknown field") || low.Contains("behavior") || low.Contains("google_search") || low.Contains("googlesearch") || low.Contains("thinking"));
+                    shouldFallback = !needsCompat;
+                    return false;
+                }
+
+                bool canResume = setupDone && !string.IsNullOrEmpty(resumptionHandle) && reconnectAttempts < 3;
+                if (canResume)
+                {
+                    TriggerReconnect(apiKey, lastOpenMic);
+                    return true;
+                }
+
+                StopSession(true);
+                return true;
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { return true; }
             catch (Exception ex)
             {
-                if (!token.IsCancellationRequested && !intentionalStop)
+                if (token.IsCancellationRequested || intentionalStop) return true;
+                string msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+                Program.Log("AddyLive exception (" + modelId + "): " + msg);
+                closeReason = msg;
+                if (!setupDone)
                 {
-                    string msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
-                    Program.Log("AddyLive error: " + msg);
-                    bool canResume = setupDone && !string.IsNullOrEmpty(resumptionHandle) && reconnectAttempts < 3 && msg.IndexOf("401") < 0 && msg.IndexOf("403") < 0;
-                    if (canResume)
-                    {
-                        TriggerReconnect(apiKey, lastOpenMic);
-                        return;
-                    }
-                    lastError = ShortError(msg);
-                    SetState(AddyLiveState.Error, lastError);
-                    StopSession(true);
+                    shouldFallback = msg.IndexOf("401") < 0 && msg.IndexOf("403") < 0;
+                    return false;
                 }
+                bool canResume = setupDone && !string.IsNullOrEmpty(resumptionHandle) && reconnectAttempts < 3 && msg.IndexOf("401") < 0 && msg.IndexOf("403") < 0;
+                if (canResume)
+                {
+                    TriggerReconnect(apiKey, lastOpenMic);
+                    return true;
+                }
+                lastError = ShortError(msg);
+                SetState(AddyLiveState.Error, lastError);
+                CleanupConnectionOnly();
+                AddyWake.SetPaused(false);
+                return true;
             }
         }
 
@@ -492,6 +766,7 @@ namespace AddyOS
                 var w = new WaveInStream(16000, (pcm, rms) =>
                 {
                     micLevel = rms;
+                    PushWaveform(CurrentLevel);
                     Action<float> lv = LevelUpdated;
                     if (lv != null) lv(CurrentLevel);
                     if (!setupDone || token.IsCancellationRequested || micMuted) return;
@@ -528,8 +803,10 @@ namespace AddyOS
             }
         }
 
-        static void ReceiveLoop(ClientWebSocket socket, CancellationToken token)
+        static void ReceiveLoop(ClientWebSocket socket, string modelId, CancellationToken token, out string closeReason, out bool preSetupClose)
         {
+            closeReason = null;
+            preSetupClose = false;
             var buf = new byte[65536];
             var json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
             using (var ms = new MemoryStream())
@@ -543,7 +820,11 @@ namespace AddyOS
                         res = socket.ReceiveAsync(new ArraySegment<byte>(buf), token).GetAwaiter().GetResult();
                         if (res.MessageType == WebSocketMessageType.Close)
                         {
-                            if (!token.IsCancellationRequested) StopSession(true);
+                            string desc = res.CloseStatusDescription ?? "";
+                            string statusStr = res.CloseStatus.HasValue ? res.CloseStatus.Value.ToString() : "Closed";
+                            closeReason = string.IsNullOrWhiteSpace(desc) ? statusStr : (statusStr + ": " + desc);
+                            Program.Log("AddyLive WebSocket close (" + modelId + ", setupDone=" + setupDone + "): " + closeReason);
+                            preSetupClose = !setupDone;
                             return;
                         }
                         if (res.Count > 0) ms.Write(buf, 0, res.Count);
@@ -552,7 +833,19 @@ namespace AddyOS
                     if (ms.Length == 0) continue;
                     string raw = Encoding.UTF8.GetString(ms.ToArray());
                     var root = json.DeserializeObject(raw) as Dictionary<string, object>;
-                    if (root != null) HandleMessage(root);
+                    if (root != null)
+                    {
+                        object errObj;
+                        if (root.TryGetValue("error", out errObj))
+                        {
+                            var ed = errObj as Dictionary<string, object>;
+                            string errTxt = ed != null && ed.ContainsKey("message") ? Convert.ToString(ed["message"]) : raw;
+                            Program.Log("AddyLive server error (" + modelId + "): " + errTxt);
+                            closeReason = errTxt;
+                            preSetupClose = !setupDone;
+                        }
+                        HandleMessage(root);
+                    }
                 }
             }
         }
@@ -565,6 +858,11 @@ namespace AddyOS
                 setupDone = true;
                 reconnectAttempts = 0;
                 lastActivity = DateTime.UtcNow;
+                if (!string.IsNullOrWhiteSpace(activeConnectedModel))
+                {
+                    try { SetCfg.Set("addy-working-model", activeConnectedModel, false); } catch { }
+                    Program.Log("AddyLive connected with model '" + activeConnectedModel + "'");
+                }
                 SetState(AddyLiveState.Listening, StateLabel());
                 return;
             }
@@ -694,7 +992,7 @@ namespace AddyOS
         {
             string s = (text ?? "").Trim().ToLowerInvariant();
             string name = Regex.Escape(AddyMemory.AssistantName.ToLowerInvariant());
-            return Regex.IsMatch(s, @"\b(bye|goodbye|see you|stop listening|that's all)\s+" + name + @"\b|\b(bye|goodbye)\b[.!]?$");
+            return Regex.IsMatch(s, @"\b(bye|goodbye|see you|thank you|thanks|stop listening|that's all)\s+" + name + @"\b|\b(bye|goodbye|that's all|stop listening)\b[.!]?$");
         }
 
         static void SendJson(Dictionary<string, object> payload)
@@ -759,6 +1057,16 @@ namespace AddyOS
         const uint WHDR_DONE = 0x00000001;
 
         [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr h, int dev, ref WAVEFORMATEX fmt, IntPtr cb, IntPtr inst, uint flags);
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int waveInGetDevCaps(IntPtr dev, out WAVEINCAPS caps, int size);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WAVEINCAPS
+        {
+            public ushort wMid, wPid;
+            public uint vDriverVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szPname;
+            public uint dwFormats;
+            public ushort wChannels, wReserved1;
+        }
         [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr h, IntPtr hdr, int size);
         [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr h, IntPtr hdr, int size);
         [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr h, IntPtr hdr, int size);
@@ -790,6 +1098,17 @@ namespace AddyOS
 
         sealed class WaveInStream : IDisposable
         {
+            public static string DefaultDeviceName()
+            {
+                try
+                {
+                    WAVEINCAPS caps;
+                    if (waveInGetDevCaps(IntPtr.Zero, out caps, Marshal.SizeOf(typeof(WAVEINCAPS))) == 0 && !string.IsNullOrWhiteSpace(caps.szPname))
+                        return caps.szPname.Trim();
+                }
+                catch { }
+                return "Default Windows Microphone";
+            }
             const int Buffers = 4;
             readonly IntPtr handle;
             readonly AutoResetEvent evt = new AutoResetEvent(false);

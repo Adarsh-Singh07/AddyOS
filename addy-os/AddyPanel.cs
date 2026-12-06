@@ -28,6 +28,7 @@ namespace AddyOS
             public override string Symbol { get { return null; } }
             public override Color Tint { get { return Color.FromArgb(160, 110, 255); } }
             public override bool Free { get { return true; } }
+            public override bool StaysOpen { get { return !closed && (AddyLive.IsActive || thinking || listening || streaming || AddyLive.CurrentState == AddyLiveState.Error || clock.Elapsed.TotalSeconds < 2.0); } }
             // Frames at the display's rate while anything moves; a calm orb afterwards is a still picture.
             public override int RefreshMs { get { return 250; } }
             public override bool Animating { get { return moving || !closed && (following || listening || thinking || streaming || AddyLive.IsActive || clock.Elapsed.TotalSeconds < Math.Max(6, until)); } }
@@ -79,7 +80,7 @@ namespace AddyOS
                     if (st == AddyLiveState.Connecting || st == AddyLiveState.Thinking) { thinking = true; listening = false; streaming = false; askedAt = clock.Elapsed.TotalSeconds; }
                     else if (st == AddyLiveState.Listening) { listening = true; thinking = false; }
                     else if (st == AddyLiveState.Speaking) { listening = false; thinking = false; streaming = true; byModel = true; }
-                    else if (st == AddyLiveState.Error) { listening = false; thinking = false; streaming = false; answer = msg ?? "Connection error."; flash = 1; until = clock.Elapsed.TotalSeconds + 4; }
+                    else if (st == AddyLiveState.Error) { listening = false; thinking = false; streaming = false; answer = msg ?? "Connection error."; flash = 1; until = clock.Elapsed.TotalSeconds + 15; }
                     else if (st == AddyLiveState.Idle) { listening = false; thinking = false; streaming = false; }
                 });
                 onUserTrans = txt => Post(() =>
@@ -314,7 +315,7 @@ namespace AddyOS
                 if (pending != null && thinking && t - askedAt >= LeastThought) { answer = pending; pending = null; thinking = false; flash = 1; until = t + 2; Finished(); }
 
                 bool keep = (thinking || (listening && asked.Length > 0 && answer.Length == 0)) && (AddyTalk.On && AddyTalk.Turns.Count > 0 || AddyLive.IsActive && asked.Length > 0);
-                bool reply = (!listening && (keep || !thinking && answer.Length > 0)) || (AddyLive.IsActive && (asked.Length > 0 || answer.Length > 0));
+                bool reply = (!listening && (keep || !thinking && answer.Length > 0)) || (AddyLive.IsActive && (asked.Length > 0 || answer.Length > 0)) || AddyLive.CurrentState == AddyLiveState.Error;
                 bool ready = !listening && !thinking && !reply; // "Search or Ask", with apps under it
                 readyW = Toward(readyW, ready ? 1 : 0, dt, 14);
                 amp = Toward(amp, listening || following || AddyLive.IsActive ? 0.25f + 0.75f * level : 0.12f, dt, 12);
@@ -330,8 +331,9 @@ namespace AddyOS
                 List<AddyTurn> before = reply ? Earlier() : new List<AddyTurn>();
                 float past = Thread(g, before, 0, 0, textW, 0, false);
                 bool offer = reply && answer == AddyNoProvider;
-                string[] chips = reply && !keep && !streaming && !offer && AddyTalk.On ? Chips() : new string[0];
-                float more = offer || chips.Length > 0 ? 42 * s : 0;
+                bool isErrBanner = reply && !offer && AddyLive.CurrentState == AddyLiveState.Error;
+                string[] chips = reply && !keep && !streaming && !offer && !isErrBanner && AddyTalk.On ? Chips() : new string[0];
+                float more = offer || isErrBanner || chips.Length > 0 ? 44 * s : 0;
                 float tall = keep ? 26 * s : reply ? g.MeasureString(body, font, (int)textW).Height + 4 : 0, textTop = Math.Max(ih + (AddyLive.IsActive ? 22 * s : 12 * s), AddyLive.IsActive ? 42 * s : 24 * s), card = weather ? 104 * s : 0;
                 float wantW, wantH, rx, rt, rb;
                 if (ready) { wantW = 396 * s; wantH = 98 * s; rx = rt = rb = 46 * s; }
@@ -434,11 +436,15 @@ namespace AddyOS
                             S.Button(g, new RectangleF(cx - 170 * s, at0 + past + tall + 10 * s, 176 * s, 30 * s), "Add Gemini API Key\u2026", Color.FromArgb(120, 180, 255), a, () => S.CloseThen(() => SettingsForm.ShowSettings("island-addy")));
                             S.Button(g, new RectangleF(cx + 14 * s, at0 + past + tall + 10 * s, 156 * s, 30 * s), "Get Free Key \u2197", Color.FromArgb(48, 209, 88), a, () => { try { System.Diagnostics.Process.Start("https://aistudio.google.com/apikey"); } catch { } });
                         }
-                        if (AddyLive.CurrentState == AddyLiveState.Error && !offer && a > 40) S.Button(g, new RectangleF(cx - 95 * s, at0 + past + tall + 10 * s, 190 * s, 30 * s), "Open " + AddyMemory.AssistantName + " Settings\u2026", Color.FromArgb(120, 180, 255), a, () => S.CloseThen(() => SettingsForm.ShowSettings("island-addy")));
+                        if (isErrBanner && a > 40)
+                        {
+                            S.Button(g, new RectangleF(cx - 154 * s, at0 + past + tall + 10 * s, 128 * s, 30 * s), "Retry Live", Color.FromArgb(48, 209, 88), a, () => BeginLiveVoice());
+                            S.Button(g, new RectangleF(cx - 14 * s, at0 + past + tall + 10 * s, 168 * s, 30 * s), AddyMemory.AssistantName + " Settings\u2026", Color.FromArgb(120, 180, 255), a, () => S.CloseThen(() => SettingsForm.ShowSettings("island-addy")));
+                        }
                         g.Restore(cut);
                     }
 
-                    // Status indicator badge (Listening for "Hey Addy", Connecting, Listening, Thinking, Speaking, Error).
+                    // Status indicator badge + Live Voice Waveform.
                     if (!closed && grown > 0.35f)
                     {
                         string stText = AddyLive.StateLabel();
@@ -449,10 +455,25 @@ namespace AddyOS
                             : Color.FromArgb(165, 130, 255);
                         int sa = (int)(220 * grown);
                         float badgeY = drop.Top + Math.Max(S.IdleSize.Height + 3 * s, 23 * s);
-                        if (ready || listening || thinking || (reply && AddyLive.IsActive))
+                        if (ready || listening || thinking || (reply && (AddyLive.IsActive || isErrBanner)))
                         {
                             S.Dot(g, IslandSheet.A(dotC, sa), cx - g.MeasureString(stText, S.Small).Width / 2f - 8 * s, badgeY + 7 * s, 5 * s);
                             S.Say(g, stText, S.Small, S.Gray(sa), new RectangleF(drop.Left + 24 * s, badgeY, drop.Width - 48 * s, 16 * s), StringAlignment.Center);
+                        }
+                        if (AddyLive.IsActive && !reply && (AddyLive.CurrentState == AddyLiveState.Listening || AddyLive.CurrentState == AddyLiveState.Speaking || listening))
+                        {
+                            float[] bars = new float[16];
+                            AddyLive.GetWaveform(bars);
+                            float bw = 3 * s, barGap = 2.5f * s, totalW = bars.Length * (bw + barGap) - barGap;
+                            float wx = cx - totalW / 2f, wy = drop.Bottom - 18 * s;
+                            for (int bi = 0; bi < bars.Length; bi++)
+                            {
+                                float wave = bars[bi] * 0.75f + 0.12f * (float)Math.Abs(Math.Sin(t * 7 + bi * 0.45));
+                                float bh = (3 + 12 * Math.Min(1f, wave)) * s;
+                                Color bc = AddyLive.CurrentState == AddyLiveState.Speaking ? Color.FromArgb(sa, 255, 185, 80) : Color.FromArgb(sa, 120, 185, 255);
+                                using (var br = new SolidBrush(bc))
+                                    g.FillRectangle(br, wx + bi * (bw + barGap), wy - bh / 2f, bw, bh);
+                            }
                         }
                     }
 

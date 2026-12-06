@@ -847,11 +847,13 @@ namespace AddyOS
 
         void DrawBar(Graphics g)
         {
-            // Glass strip: the same cool tint as the dock and panels, slightly denser at the top so the text stays
-            // readable on bright wallpapers, with a faint hairline along the bottom edge.
-            using (var bg = new LinearGradientBrush(new Rectangle(0, 0, Width, BarHeight), Color.FromArgb(100, 40, 48, 62), Color.FromArgb(80, 40, 48, 62), LinearGradientMode.Vertical))
+            // Liquid Glass strip: cool translucent tint denser at the top for crisp contrast on bright wallpapers,
+            // with a subtle top specular sheen and clean bottom hairline.
+            using (var bg = new LinearGradientBrush(new Rectangle(0, 0, Width, BarHeight), Color.FromArgb(118, 28, 34, 46), Color.FromArgb(90, 26, 32, 44), LinearGradientMode.Vertical))
                 g.FillRectangle(bg, 0, 0, Width, BarHeight);
-            using (var line = new Pen(Color.FromArgb(24, 255, 255, 255)))
+            using (var topShine = new Pen(Color.FromArgb(30, 255, 255, 255)))
+                g.DrawLine(topShine, 0, 0, Width, 0);
+            using (var line = new Pen(Color.FromArgb(38, 255, 255, 255)))
                 g.DrawLine(line, 0, BarHeight - 1, Width, BarHeight - 1);
 
             var white = new SolidBrush(Color.FromArgb(240, 255, 255, 255));
@@ -1324,6 +1326,13 @@ namespace AddyOS
 
         static void DrawWindowsLogo(Graphics g, float x, float y, float size, Brush brush)
         {
+            Bitmap brand = AddyBranding.IconBitmap();
+            if (brand != null)
+            {
+                float d = size + 4f;
+                g.DrawImage(brand, x - 2f, y - 2f, d, d);
+                return;
+            }
             float pane = (size - 2) / 2f;
             for (int r = 0; r < 2; r++)
                 for (int c = 0; c < 2; c++)

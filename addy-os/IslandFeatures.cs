@@ -13,7 +13,7 @@ namespace AddyOS
 {
     sealed partial class IslandForm
     {
-        enum Compact { None, Record, Timer, Pomo, Stopwatch, Meeting, Download, Copy, Media, Charging, Weather, Time, Live }
+        enum Compact { None, AddyVoice, Record, Timer, Pomo, Stopwatch, Meeting, Download, Copy, Media, Charging, Weather, Time, Live }
 
         static bool MediaCardOn { get { return SetCfg.GetBool("island-media", true); } }
         static bool ActivitiesOn { get { return SetCfg.GetBool("island-activities", true); } }
@@ -50,6 +50,7 @@ namespace AddyOS
         Compact PickCompact()
         {
             if (RecLive) return Compact.Record;
+            if (AddyLive.IsActive) return Compact.AddyVoice;
             if (PrivacyActive) return Compact.None; // the mic / camera dots keep the pill
             if (ActivitiesOn)
             {
@@ -71,7 +72,7 @@ namespace AddyOS
             return Compact.None;
         }
 
-        double CompactW { get { return compact == Compact.Media && PillLyrics != null ? 340 : compact == Compact.None ? IdleW : Math.Min(300, IdleH * (compact == Compact.Weather ? 3.4 : compact == Compact.Time ? 3.6 : compact == Compact.Media ? 4.6 : compact == Compact.Timer ? 4.05 : 5.2)); } }
+        double CompactW { get { return compact == Compact.Media && PillLyrics != null ? 340 : compact == Compact.None ? IdleW : Math.Min(300, IdleH * (compact == Compact.AddyVoice ? 4.6 : compact == Compact.Weather ? 3.4 : compact == Compact.Time ? 3.6 : compact == Compact.Media ? 4.6 : compact == Compact.Timer ? 4.05 : 5.2)); } }
         bool CompactShown { get { return mode == Mode.Idle && compact != Compact.None; } }
 
         // Leading glyph (or album art) and a trailing value, like the real island's compact activities.
@@ -85,6 +86,7 @@ namespace AddyOS
             Color c = Color.White;
             switch (compact)
             {
+                case Compact.AddyVoice: DrawAddyVoicePill(g, pill, alpha); return true;
                 case Compact.Record: DrawRecPill(g, pill, alpha); return true;
                 case Compact.Live:
                     glyph = "target"; c = Color.FromArgb(48, 209, 88);
@@ -127,6 +129,43 @@ namespace AddyOS
             else if (glyph != null) DrawLiveGlyph(g, glyph, lead, cy, (h - 5) / 24f, A(c, alpha));
             using (var b = new SolidBrush(A(c, alpha))) g.DrawStringAA(text ?? "", nameFont, b, trail, fmt);
             return true;
+        }
+
+        void DrawAddyVoicePill(Graphics g, RectangleF pill, int alpha)
+        {
+            loopDrawn = true;
+            float h = pill.Height;
+            float iconSize = Math.Max(14f, h - 8f);
+            float ix = pill.Left + 7f, iy = pill.Top + (h - iconSize) / 2f;
+            Bitmap brand = AddyBranding.IconBitmap();
+            if (brand != null)
+            {
+                g.DrawImage(brand, ix, iy, iconSize, iconSize);
+            }
+            else
+            {
+                AddyOrb.Draw(g, ix + iconSize / 2f, pill.Top + h / 2f, iconSize, IslandTime.Now * 2.1, AddyLive.CurrentLevel, alpha);
+            }
+            float wx = ix + iconSize + 9f;
+            float ww = Math.Max(28f, pill.Right - wx - 11f);
+            int bars = 12;
+            var levels = new float[bars];
+            AddyLive.GetWaveform(levels);
+            float gap = ww / bars;
+            float bw = Math.Max(2f, gap * 0.56f);
+            float cy = pill.Top + h / 2f;
+            bool speaking = AddyLive.CurrentState == AddyLiveState.Speaking;
+            for (int i = 0; i < bars; i++)
+            {
+                float t = bars > 1 ? (float)i / (bars - 1) : 0f;
+                int rC = speaking ? (int)(56 + t * 140) : (int)(50 + t * 80);
+                int gC = speaking ? (int)(200 - t * 90) : (int)(185 + t * 40);
+                int bC = 255;
+                float bh = Math.Max(3.5f, (h - 10f) * Math.Min(1f, levels[i] * 1.15f + 0.14f));
+                using (var br = new SolidBrush(A(Color.FromArgb(240, Math.Min(255, rC), Math.Min(255, gC), bC), alpha)))
+                using (var barPath = Layered.RoundedRect(new RectangleF(wx + i * gap, cy - bh / 2f, bw, bh), bw / 2f))
+                    g.FillPath(br, barPath);
+            }
         }
 
         string liveGlyph;

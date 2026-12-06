@@ -58,7 +58,8 @@ namespace AddyOS
 
         public static void Refresh(bool forceRestart)
         {
-            string phrase = AddyMemory.WakePhrase;
+            string sig = AddyMemory.AssistantName + "|" + AddyMemory.WakeGreetingsRaw;
+            var phrases = AddyMemory.WakePhrases();
             bool want = SetCfg.GetBool("island-addy", true) && Enabled && !Muted && !paused && onWake != null;
             if (!want)
             {
@@ -66,30 +67,30 @@ namespace AddyOS
                 Teardown();
                 return;
             }
-            if ((forceRestart || !string.Equals(activePhrase, phrase, StringComparison.OrdinalIgnoreCase)) && (engine != null || running))
+            if ((forceRestart || !string.Equals(activePhrase, sig, StringComparison.OrdinalIgnoreCase)) && (engine != null || running))
             {
                 TeardownSync();
             }
             lock (gate)
             {
                 if (engine != null || running) return;
-                activePhrase = phrase;
+                activePhrase = sig;
                 running = true;
                 statusText = "Starting...";
             }
-            ThreadPool.QueueUserWorkItem(_ => StartWorker(phrase));
+            ThreadPool.QueueUserWorkItem(_ => StartWorker(phrases));
         }
 
-        static void StartWorker(string phrase)
+        static void StartWorker(System.Collections.Generic.List<string> phrases)
         {
             try
             {
-                if (!SetCfg.GetBool("island-addy", true) || !Enabled || Muted || paused || onWake == null)
+                if (!SetCfg.GetBool("island-addy", true) || !Enabled || Muted || paused || onWake == null || phrases == null || phrases.Count == 0)
                 {
                     running = false;
                     return;
                 }
-                var choices = new Choices(phrase);
+                var choices = new Choices(phrases.ToArray());
                 var e = new SpeechRecognitionEngine();
                 e.SetInputToDefaultAudioDevice();
                 var gb = new GrammarBuilder(choices) { Culture = e.RecognizerInfo.Culture };
@@ -100,7 +101,7 @@ namespace AddyOS
                     if (paused || Muted || !Enabled) return;
                     if ((DateTime.UtcNow - lastWake).TotalMilliseconds < 1500) return;
                     lastWake = DateTime.UtcNow;
-                    Program.Log("AddyWake heard '" + phrase + "' (conf=" + a.Result.Confidence.ToString("0.00") + ")");
+                    Program.Log("AddyWake heard '" + a.Result.Text + "' (conf=" + a.Result.Confidence.ToString("0.00") + ")");
                     paused = true;
                     Teardown();
                     PlayChime();
@@ -123,8 +124,10 @@ namespace AddyOS
                     }
                     engine = e;
                     e.RecognizeAsync(RecognizeMode.Multiple);
-                    statusText = "Listening for \"" + phrase + "\"";
-                    Program.Log("AddyWake listening for '" + phrase + "'");
+                    string preview = string.Join(" / ", phrases.ToArray());
+                    if (preview.Length > 48) preview = phrases[0] + " (+" + (phrases.Count - 1) + " more)";
+                    statusText = "Listening (" + preview + ")";
+                    Program.Log("AddyWake listening for: " + string.Join(", ", phrases.ToArray()));
                 }
             }
             catch (Exception ex)

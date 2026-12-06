@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -206,16 +207,20 @@ namespace AddyOS
             if (!IslandCfg.GlanceOn) return total;
 
             var card = new RectangleF(pill.Left + IslandTheme.CardInset, top, pill.Width - 2 * IslandTheme.CardInset, GlanceRowH + (d.Bt.Count > 0 ? BtRowH : 0));
-            using (var path = Layered.RoundedRect(card, 12))
-            using (var fb = new SolidBrush(A(Color.FromArgb(24, 255, 255, 255), alpha)))
+            using (var path = IslandForm.Continuous(card, 14f))
+            using (var fb = new LinearGradientBrush(RectangleF.Inflate(card, 0, 1), A(IslandTheme.CardTop, alpha), A(IslandTheme.CardBottom, alpha), 90f))
+            using (var rim = new Pen(A(Color.FromArgb(44, 255, 255, 255), alpha), 1f))
+            {
                 g.FillPath(fb, path);
+                if (!GlassRim.Around(g, card, 14f, alpha / 255f * GlassRim.Soft)) g.DrawPath(rim, path);
+            }
 
             bool gpu = PlusCfg.On("gpu") && d.Gpu >= 0;
             float w = card.Width / (gpu ? 5f : 4f);
             DrawStat(g, card.Left, top, w, "cpu", Color.FromArgb(10, 132, 255), d.Cpu < 0 ? "–" : d.Cpu + "%", white, alpha);
             DrawStat(g, card.Left + w, top, w, "memorychip", Color.FromArgb(191, 90, 242), d.Ram < 0 ? "–" : d.Ram + "%", white, alpha);
-            DrawStat(g, card.Left + 2 * w, top, w, "arrow.down", Color.FromArgb(48, 209, 88), d.Down < 0 ? "–" : SystemInfo.Speed(d.Down), white, alpha);
-            DrawStat(g, card.Left + 3 * w, top, w, "arrow.up", Color.FromArgb(255, 159, 10), d.Up < 0 ? "–" : SystemInfo.Speed(d.Up), white, alpha);
+            DrawStat(g, card.Left + 2 * w, top, w, "arrow.down", Color.FromArgb(48, 209, 88), d.Down < 0 ? "–" : SystemInfo.ShortSpeed(d.Down), white, alpha);
+            DrawStat(g, card.Left + 3 * w, top, w, "arrow.up", Color.FromArgb(255, 159, 10), d.Up < 0 ? "–" : SystemInfo.ShortSpeed(d.Up), white, alpha);
             if (gpu) DrawStat(g, card.Left + 4 * w, top, w, "gpu", Color.FromArgb(255, 55, 95), d.Gpu + "%", white, alpha);
 
             if (d.Bt.Count > 0)
@@ -241,9 +246,10 @@ namespace AddyOS
         void DrawStat(Graphics g, float x, float top, float w, string glyph, Color tint, string value, Brush white, int alpha)
         {
             float cy = top + GlanceRowH / 2f;
-            IslandSharp.Cc(g, glyph, x + 18 * Ds, cy, 0.7f * Ds, A(tint, alpha));
-            var fmt = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip }; // "1KB/s" runs into the gap rather than losing letters
-            g.DrawStringAA(value, nameFont, white, new RectangleF(x + 30 * Ds, top, w - 30 * Ds, GlanceRowH), fmt);
+            float gx = x + 13 * Ds;
+            IslandSharp.Cc(g, glyph, gx, cy, 0.68f * Ds, A(tint, alpha));
+            var fmt = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.None, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawStringAA(value, nameFont, white, new RectangleF(x + 24 * Ds, top, Math.Max(16f, w - 28 * Ds), GlanceRowH), fmt);
         }
     }
 }

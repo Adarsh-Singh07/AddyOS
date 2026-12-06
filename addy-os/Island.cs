@@ -743,8 +743,26 @@ namespace AddyOS
                                     g.FillPath(sb, sp);
                             }
 
-                    using (var fill = new SolidBrush(Color.Black))
-                        g.FillPath(fill, path);
+                    if (mode == Mode.Idle && curH <= IdleH + 2 && !timerShape)
+                    {
+                        using (var fill = new SolidBrush(Color.Black))
+                            g.FillPath(fill, path);
+                    }
+                    else
+                    {
+                        using (var fill = new LinearGradientBrush(RectangleF.Inflate(pill, 0, 1), Color.FromArgb(242, 10, 13, 20), Color.FromArgb(236, 18, 22, 32), LinearGradientMode.Vertical))
+                            g.FillPath(fill, path);
+                        float glassAlpha = (float)Math.Max(0, Math.Min(1, (curH - IdleH) / 60.0));
+                        if (glassAlpha > 0.05f && !timerShape)
+                        {
+                            if (!GlassRim.Around(g, pill, radius, glassAlpha * 0.55f, us))
+                            {
+                                using (var rimBrush = new LinearGradientBrush(RectangleF.Inflate(pill, 0, 1), Color.FromArgb((int)(64 * glassAlpha), 255, 255, 255), Color.FromArgb((int)(18 * glassAlpha), 255, 255, 255), LinearGradientMode.Vertical))
+                                using (var rim = new Pen(rimBrush, 1f))
+                                    g.DrawPath(rim, path);
+                            }
+                        }
+                    }
                     DrawHubGlow(g, pill, radius);
                     g.Restore(whole);
 

@@ -882,6 +882,41 @@ namespace AddyOS
         }
     }
 
+    sealed class SetAboutBanner : Control
+    {
+        public SetAboutBanner()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = SetUi.Content;
+            Height = 112;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(SetUi.Content);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            using (var path = SetUi.Round(r, 14f))
+            using (var bg = new SolidBrush(SetUi.Card))
+            using (var pen = new Pen(SetUi.CardLine, 1f))
+            {
+                g.FillPath(bg, path);
+                g.DrawPath(pen, path);
+            }
+            Bitmap logo = AddyBranding.LogoBitmap(SetUi.WantDark());
+            if (logo != null)
+            {
+                float maxW = Math.Max(140f, Width - 48f);
+                float maxH = Height - 26f;
+                float scale = Math.Min(maxW / logo.Width, maxH / logo.Height);
+                float dw = logo.Width * scale, dh = logo.Height * scale;
+                g.DrawImage(logo, (Width - dw) / 2f, (Height - dh) / 2f, dw, dh);
+            }
+        }
+    }
+
     // ---------- power and wallpaper plumbing ----------
 
     static class SetSys
@@ -1785,7 +1820,10 @@ namespace AddyOS
     sealed partial class SettingsForm : Form, IMessageFilter
     {
         const int W = 960, H = 680, SideW = 300, TopH = 60, Margin = 30, Grip = 0;
-        const int PillY = 17, PillH = 28, SideTop = PillY + PillH + 10; // search bar shares the back/forward pill's row
+        const int PillY = 40, PillH = 28, SideTop = PillY + PillH + 10; // search bar sits below top-left macOS traffic lights
+        const float TlStartX = 20f, TlCenterY = 19f;
+        bool tlGroupHover;
+        int tlHoverIdx = -1;
 
         static SettingsForm instance;
 
@@ -1834,7 +1872,7 @@ namespace AddyOS
         {
             Program.Log("SET new"); Program.Mark = "SET new"; if (instance == null || instance.IsDisposed) instance = new SettingsForm(); Program.Log("SET ctor done");
             if (page != null) instance.GoTo(page, true);
-            if (instance.Visible) { instance.Unminimize(); instance.Activate(); return; }
+            if (instance.Visible) { instance.Unminimize(); instance.TopMost = true; instance.BringToFront(); instance.Activate(); instance.TopMost = false; WinUtil.Focus(instance.Handle); return; }
             // Build everything off-screen at opacity 0, let it paint fully, then fade in.
             instance.Opacity = 0;
             instance.fade = 0;
@@ -1845,7 +1883,11 @@ namespace AddyOS
             instance.PerformLayout(); Program.Log("SET layout");
             instance.Show(); Program.Log("SET shown");
             instance.WindowState = FormWindowState.Normal;
+            instance.TopMost = true;
+            instance.BringToFront();
             instance.Activate();
+            instance.TopMost = false;
+            WinUtil.Focus(instance.Handle);
             instance.Update();
             var f = instance;
             Point home = f.Location;
@@ -2250,6 +2292,8 @@ namespace AddyOS
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var b = new SolidBrush(SetUi.Side)) g.FillRectangle(b, 0, 0, SideW, Height);
             using (var p = new Pen(SetUi.EdgeLine)) g.DrawLine(p, SideW, 0, SideW, Height);
+            bool winActive = ContainsFocus || Win32.GetForegroundWindow() == Handle;
+            TrafficLights.Draw(g, TlStartX, TlCenterY, tlGroupHover, tlHoverIdx, winActive);
 
             // back / forward pill
             var pill = new RectangleF(SideW + 14, 17, 58, 28);
@@ -2274,10 +2318,40 @@ namespace AddyOS
             SetText.DrawText(g, title, Typography.Text(13f, Weight.Semibold), TitleRect(), ink, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool grp = TrafficLights.GroupContains(e.Location, TlStartX, TlCenterY);
+            int idx = TrafficLights.HitTest(e.Location, TlStartX, TlCenterY);
+            if (grp != tlGroupHover || idx != tlHoverIdx)
+            {
+                tlGroupHover = grp;
+                tlHoverIdx = idx;
+                Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
+                Invalidate(new Rectangle(0, 0, 96, 38));
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (tlGroupHover || tlHoverIdx >= 0)
+            {
+                tlGroupHover = false;
+                tlHoverIdx = -1;
+                Cursor = Cursors.Default;
+                Invalidate(new Rectangle(0, 0, 96, 38));
+            }
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            int tl = TrafficLights.HitTest(e.Location, TlStartX, TlCenterY);
+            if (tl == 0) { Close(); return; }
+            if (tl == 1) { WindowState = FormWindowState.Minimized; return; }
+            if (tl == 2) { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return; }
             if (e.X >= SideW + 14 && e.X < SideW + 72 && e.Y >= 17 && e.Y < 45)
             {
                 if (e.X < SideW + 43 && historyAt > 0) { historyAt--; navDir = -1; GoTo(history[historyAt], false); }
@@ -3700,6 +3774,11 @@ namespace AddyOS
                     PickerRow(c, "Blur style", BlurStyle.Options, BlurStyle.Index, BlurStyle.Set, "Could not save the blur style.");
                     Toggle(c, "Glass rim", GlassRim.On, v => SetCfg.SetBool("glass-rim", v));
                     Note("Live blur moves with what is behind; Custom glass is still.");
+                    Head("Window controls");
+                    c = NewCard();
+                    Toggle(c, "macOS Traffic Light Window Buttons", TrafficLightOverlay.Enabled, v => { SetCfg.SetBool("traffic-lights-overlay", v); TrafficLightOverlay.RefreshConfig(); });
+                    PickerRow(c, "Traffic light button side", new[] { "Top-left (macOS)", "Top-right (beside window controls)" }, TrafficLightOverlay.TopRight ? 1 : 0, i => { SetCfg.Set("traffic-lights-pos", i == 1 ? "right" : "left", false); TrafficLightOverlay.RefreshConfig(); return true; }, "Could not update button side.");
+                    Note("Floats macOS red/yellow/green window controls over active desktop windows without DLL injection.");
                     Head("Motion");
                     c = NewCard();
                     Toggle(c, "Animate menus and panels", SetCfg.GetBool("cc-animation", true), v => SetCfg.SetBool("cc-animation", v));
@@ -3850,6 +3929,10 @@ namespace AddyOS
                         multi.Widget.Enabled = SetCfg.GetBool("window-previews", true);
                     }
                     Note("Previews show an app's open windows from its Dock icon.");
+                    Head("App switcher");
+                    c = NewCard();
+                    Toggle(c, "macOS Alt+Tab App Switcher", AppSwitcher.Enabled, v => SetCfg.SetBool("alt-tab-switcher", v));
+                    Note("Replaces Alt+Tab with a frosted Liquid Glass app switcher (Q closes, H minimizes).");
                     break;
 
                 case "menubar":
@@ -4081,12 +4164,12 @@ namespace AddyOS
                     Link(c, "Open custom pack folder", null, () => { try { Directory.CreateDirectory(IconPack.CustomDir); } catch { } SetUi.OpenTarget(IconPack.CustomDir); });
                     Link(c, "Remove custom pack", null, () => { IconPack.RemovePack(); IconChoice.Changed(); BuildPage("icons"); });
                     Note("One image per app, named like the app (Chrome.png).");
-                    Head("macOS icon downloads");
+                    Head("Zero-Account macOS Icon Engine");
                     c = NewCard();
-                    SecretField(c, "macosicons.com API key", SecretsStore.MacOsIconsApiKey, "Test Key", IconFetcher.TestKey);
-                    Link(c, "Find macOS icons for Dock apps...", null, () => IconFetcher.FindIcons(DockForm.Instance.AppsWithoutMacIcon()));
+                    Link(c, "Find macOS icons for Dock apps...", "Auto (CDN + Squircle)", () => IconFetcher.FindIcons(DockForm.Instance.AppsWithoutMacIcon()));
+                    SecretField(c, "macosicons.com API key (Optional)", SecretsStore.MacOsIconsApiKey, "Test Key", IconFetcher.TestKey);
                     Link(c, "Open icons folder", null, () => { try { Directory.CreateDirectory(AppPaths.IconsDir); } catch { } SetUi.OpenTarget(AppPaths.IconsDir); });
-                    Note("Icons from macosicons.com are cached in %APPDATA%\\AddyOS\\icon-cache\\.");
+                    Note("Works out of the box with zero account: downloads high-res macOS squircle icons from public CDNs or wraps your native 256px app icon in an Apple frosted squircle. Optional macosicons.com key overrides community searches. Cached in %APPDATA%\\AddyOS\\icon-cache\\.");
                     break;
 
                 case "sys-personal":
@@ -4120,6 +4203,11 @@ namespace AddyOS
                     break;
 
                 case "about":
+                    {
+                        var banner = new SetAboutBanner();
+                        banner.Tag = "card";
+                        Add(banner);
+                    }
                     Head("About AddyOS");
                     c = NewCard();
                     Info(c, "Version", Application.ProductVersion);

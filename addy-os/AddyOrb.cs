@@ -5,9 +5,53 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Reflection;
 
 namespace AddyOS
 {
+    static class AddyBranding
+    {
+        static readonly object gate = new object();
+        static Bitmap iconBmp, logoLightBmp, logoDarkBmp;
+
+        static Bitmap LoadRes(string name)
+        {
+            try
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+                {
+                    if (s == null) return null;
+                    using (var raw = new Bitmap(s))
+                        return new Bitmap(raw);
+                }
+            }
+            catch { return null; }
+        }
+
+        public static Bitmap IconBitmap()
+        {
+            lock (gate)
+            {
+                if (iconBmp == null) iconBmp = LoadRes("addy-icon.png");
+                return iconBmp;
+            }
+        }
+
+        public static Bitmap LogoBitmap(bool darkTheme)
+        {
+            lock (gate)
+            {
+                if (darkTheme)
+                {
+                    if (logoDarkBmp == null) logoDarkBmp = LoadRes("addy-logo-dark.png");
+                    return logoDarkBmp ?? IconBitmap();
+                }
+                if (logoLightBmp == null) logoLightBmp = LoadRes("addy-logo.png");
+                return logoLightBmp ?? IconBitmap();
+            }
+        }
+    }
     static class AddyOrb
     {
         // The small round form (menu bar icon, island card): t picks the streak's pose.

@@ -170,14 +170,14 @@ namespace AddyOS
             var left = new float[n]; float x = track + PillPad;
             for (int i = 0; i < n; i++) { left[i] = x; x += w[i] + PillGap; }
 
-            PillGlass(g, new RectangleF(track, trackTop, total, PillH), PillH / 2f, Color.FromArgb(140, 34, 34, 42), alpha);
+            PillGlass(g, new RectangleF(track, trackTop, total, PillH), PillH / 2f, Color.FromArgb(148, 30, 32, 42), alpha);
             if (note) DrawNotePill(g, new RectangleF(track - NoteGap - NoteSize, trackTop + 1, NoteSize, NoteSize), alpha, clickable);
 
             // the highlight: from where it rests on one tab to where it rests on the other
             float wa = icon + open + label[a], wb = icon + open + label[b];
             float ra = mid - (noteRoom + edges + n * icon + open + label[a]) / 2 + noteRoom + PillPad + a * (icon + PillGap);
             float rb = mid - (noteRoom + edges + n * icon + open + label[b]) / 2 + noteRoom + PillPad + b * (icon + PillGap);
-            PillGlass(g, new RectangleF(ra + (rb - ra) * f, ty, wa + (wb - wa) * f, h), h / 2f, Color.FromArgb(43, 255, 255, 255), alpha);
+            PillGlass(g, new RectangleF(ra + (rb - ra) * f, ty, wa + (wb - wa) * f, h), h / 2f, Color.FromArgb(56, 255, 255, 255), alpha);
 
             Point cur = clickable ? PointToClient(Cursor.Position) : new Point(-1000, -1000);
             using (var sf = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center })
@@ -229,8 +229,8 @@ namespace AddyOS
         void DrawNotePill(Graphics g, RectangleF r, int alpha, bool clickable)
         {
             bool hot = !PressFx.On && clickable && r.Contains(PointToClient(Cursor.Position));
-            PillGlass(g, r, 16, hot ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(140, 34, 34, 42), alpha);
-            DrawToolGlyph(g, "note", r.Left + r.Width / 2, r.Top + r.Height / 2, 1.1f, A(Color.FromArgb(255, 214, 10), alpha));
+            PillGlass(g, r, r.Height / 2f, hot ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(148, 30, 32, 42), alpha);
+            DrawToolGlyph(g, "note", r.Left + r.Width / 2f, r.Top + r.Height / 2f, 1.05f, A(Color.FromArgb(255, 214, 10), alpha));
             if (!clickable) return;
             tabCells.Add(Rectangle.Round(r));
             hits.Add(new Hit { Rect = Rectangle.Round(r), Click = () => OpenEntry(false) });

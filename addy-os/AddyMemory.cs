@@ -36,6 +36,38 @@ namespace AddyOS
 
         public static string WakePhrase { get { return "Hey " + AssistantName; } }
 
+        public const string DefaultGreetings = "Hey, Hi, Hello, OK, Okay, Yo, Wake up, Listen";
+
+        public static string WakeGreetingsRaw
+        {
+            get
+            {
+                string raw = (SetCfg.Get("addy-greetings") ?? "").Trim();
+                return raw.Length > 0 ? raw : DefaultGreetings;
+            }
+            set
+            {
+                string cleaned = string.IsNullOrWhiteSpace(value) ? DefaultGreetings : value.Trim();
+                SetCfg.Set("addy-greetings", cleaned, false);
+            }
+        }
+
+        public static System.Collections.Generic.List<string> WakePhrases()
+        {
+            string name = AssistantName;
+            var phrases = new System.Collections.Generic.List<string>();
+            foreach (string part in WakeGreetingsRaw.Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string prefix = part.Trim();
+                if (prefix.Length == 0) continue;
+                string full = prefix.EndsWith(name, StringComparison.OrdinalIgnoreCase) ? prefix : (prefix + " " + name);
+                if (!phrases.Exists(x => string.Equals(x, full, StringComparison.OrdinalIgnoreCase)))
+                    phrases.Add(full);
+            }
+            if (phrases.Count == 0) phrases.Add("Hey " + name);
+            return phrases;
+        }
+
         public static string Dir { get { return Path.Combine(AppPaths.DataDir, "memory"); } }
         public static string PersonaPath { get { return Path.Combine(Dir, "PERSONA.md"); } }
         public static string UserPath { get { return Path.Combine(Dir, "USER.md"); } }
