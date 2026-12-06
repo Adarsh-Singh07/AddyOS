@@ -139,6 +139,9 @@ namespace AddyOS
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT rect, int size);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+        [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
 
         static TrafficLightOverlay instance;
 
@@ -172,17 +175,20 @@ namespace AddyOS
         }
 
         readonly uint selfPid = (uint)Process.GetCurrentProcess().Id;
-        readonly Surface surface;
+        Surface surface;
         readonly System.Windows.Forms.Timer guardTimer;
         WinEventDelegate hookProc;
         IntPtr hookFg, hookMove, hookLoc, hookMin;
         IntPtr targetHwnd;
+        Color sampledBg = Color.FromArgb(24, 26, 32);
         bool movingOrSizing;
         bool groupHovered;
         int hoveredIdx = -1;
 
-        const int OverlayW = 70;
-        const int OverlayH = 24;
+        const int CoverW = 138;
+        const int CoverH = 30;
+        const int PillW = 70;
+        const int PillH = 24;
 
         TrafficLightOverlay()
         {
@@ -190,8 +196,8 @@ namespace AddyOS
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(OverlayW, OverlayH);
-            surface = new Surface(OverlayW, OverlayH);
+            Size = new Size(CoverW, CoverH);
+            surface = new Surface(CoverW, CoverH);
 
             hookProc = OnWinEvent;
             hookFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, hookProc, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -306,31 +312,81 @@ namespace AddyOS
             }
 
             targetHwnd = fg;
-            int x = TopRight ? r.Right - 148 - OverlayW : r.Left + 10;
-            int y = r.Top + 7;
+            bool coverMode = TopRight;
+            int w = coverMode ? CoverW : PillW;
+            int h = coverMode ? CoverH : PillH;
+            int x = coverMode ? r.Right - CoverW - 1 : r.Left + 10;
+            int y = coverMode ? r.Top + 1 : r.Top + 7;
 
-            if (Left != x || Top != y || Width != OverlayW || Height != OverlayH)
-                SetBounds(x, y, OverlayW, OverlayH);
+            if (coverMode)
+                sampledBg = SampleTitlebarColor(r.Right - CoverW - 10, r.Top + 12);
 
-            SetWindowPos(Handle, new IntPtr(-1), x, y, OverlayW, OverlayH, 0x0010 | 0x0040); // HWND_TOPMOST | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            if (surface == null || surface.Width != w || surface.Height != h)
+            {
+                if (surface != null) surface.Dispose();
+                surface = new Surface(w, h);
+            }
+
+            if (Left != x || Top != y || Width != w || Height != h)
+                SetBounds(x, y, w, h);
+
+            SetWindowPos(Handle, new IntPtr(-1), x, y, w, h, 0x0010 | 0x0040); // HWND_TOPMOST | SWP_NOACTIVATE | SWP_SHOWWINDOW
             Redraw();
         }
 
+        static Color SampleTitlebarColor(int sx, int sy)
+        {
+            IntPtr hdc = IntPtr.Zero;
+            try
+            {
+                hdc = GetDC(IntPtr.Zero);
+                if (hdc != IntPtr.Zero)
+                {
+                    uint raw = GetPixel(hdc, sx, sy);
+                    if (raw != 0xFFFFFFFFu)
+                    {
+                        int r = (int)(raw & 0xFF);
+                        int g = (int)((raw >> 8) & 0xFF);
+                        int b = (int)((raw >> 16) & 0xFF);
+                        return Color.FromArgb(255, r, g, b);
+                    }
+                }
+            }
+            catch { }
+            finally { if (hdc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, hdc); }
+            return Theme.Light ? Color.FromArgb(242, 242, 246) : Color.FromArgb(28, 30, 36);
+        }
+
+        float LightsStartX() { return TopRight ? CoverW - 64f : 15f; }
+        float LightsCenterY() { return Height / 2f; }
+
         void Redraw()
         {
-            if (!IsHandleCreated || IsDisposed) return;
+            if (!IsHandleCreated || IsDisposed || surface == null) return;
             using (Graphics g = surface.Begin())
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                var pill = new RectangleF(1f, 1f, OverlayW - 2f, OverlayH - 2f);
-                using (var path = Layered.RoundedRect(pill, pill.Height / 2f))
-                using (var bg = new SolidBrush(Color.FromArgb(groupHovered ? 168 : 112, 24, 28, 36)))
-                using (var rim = new Pen(Color.FromArgb(groupHovered ? 72 : 42, 255, 255, 255), 1f))
+                if (TopRight)
                 {
-                    g.FillPath(bg, path);
-                    g.DrawPath(rim, path);
+                    // Seamless cover plate directly over Windows caption buttons (- [] x).
+                    var plate = new RectangleF(0f, 0f, Width, Height);
+                    using (var path = Layered.RoundedRect(plate, 6f))
+                    using (var bg = new SolidBrush(sampledBg))
+                        g.FillPath(bg, path);
                 }
-                TrafficLights.Draw(g, 15f, OverlayH / 2f, groupHovered, hoveredIdx, true);
+                else
+                {
+                    var pill = new RectangleF(1f, 1f, Width - 2f, Height - 2f);
+                    using (var path = Layered.RoundedRect(pill, pill.Height / 2f))
+                    using (var bg = new SolidBrush(Color.FromArgb(groupHovered ? 168 : 112, 24, 28, 36)))
+                    using (var rim = new Pen(Color.FromArgb(groupHovered ? 72 : 42, 255, 255, 255), 1f))
+                    {
+                        g.FillPath(bg, path);
+                        g.DrawPath(rim, path);
+                    }
+                }
+                bool activeWin = targetHwnd != IntPtr.Zero && Win32.GetForegroundWindow() == targetHwnd;
+                TrafficLights.Draw(g, LightsStartX(), LightsCenterY(), groupHovered, hoveredIdx, activeWin);
             }
             surface.Present(Handle, Left, Top);
         }
@@ -338,8 +394,9 @@ namespace AddyOS
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            bool grp = TrafficLights.GroupContains(e.Location, 15f, OverlayH / 2f);
-            int idx = TrafficLights.HitTest(e.Location, 15f, OverlayH / 2f);
+            float sx = LightsStartX(), cy = LightsCenterY();
+            bool grp = TrafficLights.GroupContains(e.Location, sx, cy);
+            int idx = TrafficLights.HitTest(e.Location, sx, cy);
             if (grp != groupHovered || idx != hoveredIdx)
             {
                 groupHovered = grp;
@@ -365,7 +422,7 @@ namespace AddyOS
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left || targetHwnd == IntPtr.Zero || !IsWindow(targetHwnd)) return;
-            int idx = TrafficLights.HitTest(e.Location, 15f, OverlayH / 2f);
+            int idx = TrafficLights.HitTest(e.Location, LightsStartX(), LightsCenterY());
             if (idx == 0)
                 Win32.PostMessage(targetHwnd, WM_SYSCOMMAND, SC_CLOSE, IntPtr.Zero);
             else if (idx == 1)

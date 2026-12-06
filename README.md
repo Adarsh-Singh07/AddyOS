@@ -15,8 +15,10 @@
 
 ---
 
-## ✨ What's New in AddyOS v1.1.0
+## ✨ What's New in AddyOS v1.1.1
 
+- **Addy Live Connection Fix (`v1.1.1`)**: Fixed the self-cancelling `CancellationTokenSource` race inside `AddyLive.cs` (`RunSingleAttempt`), ensured synchronous mic release before opening PCM input (`AddyWake.SetPaused`), enforced a 10-second `setupComplete` handshake timeout with granular `[1]..[5]` stage logging + automatic fallback across discovered `bidiGenerateContent` models, and eliminated Orb/status text overlap in `AddyPanel.cs`.
+- **Seamless Traffic Light Cover Plate (`v1.1.1`)**: `TrafficLights.cs` anchors directly over Windows' `— □ ×` caption buttons on the active top-right titlebar and auto-samples the titlebar color so only macOS Red / Yellow / Green buttons are visible.
 - **Addy Live Voice & Gemini 4 Live**: Auto-discovers your key's `bidiGenerateContent` models via `/v1beta/models` (prioritizing **`gemini-4-live`**, `gemini-3.8-live`, `gemini-3.1-flash-live-preview`, and `gemini-2.5-flash-native-audio-latest`), retries cleanly with compatible tool declarations, never auto-closes on focus loss or quota errors, and executes 18 real Windows tools (`AddyTools`).
 - **Multi-Greeting Local Wake Word**: Trigger Addy hands-free using **`Hey Addy`**, **`Hi Addy`**, **`Hello Addy`**, **`OK Addy`**, **`Okay Addy`**, **`Yo Addy`**, **`Wake up Addy`**, **`Listen Addy`**, or your own comma-separated greetings in **Settings > Addy** (`System.Speech.Recognition`, zero idle API cost).
 - **Apple Liquid Glass Overhaul**: Frosted translucent Dynamic Island, Top Menu Bar, and Dock with `GlassRim` specular borders, crisp zero-clip telemetry readouts, and an animated **Live Voice Waveform** in the Dynamic Island and Addy panel.
@@ -443,7 +445,7 @@ AddyOS replaces upstream local GGUF inference with **Addy**, a real-time convers
 **Only one AddyOS install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\AddyOS`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
 
 ### Single-file installer or Portable ZIP
-1. Download `AddyOS-Setup.exe` or `AddyOS-v1.1.0-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
+1. Download `AddyOS-Setup.exe` or `AddyOS-v1.1.1-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
 2. Double-click `AddyOS-Setup.exe` (or extract the zip and run `AddyOS.exe` / `Install.bat`). If SmartScreen says "Windows protected your PC" for the unsigned binary, click **More info > Run anyway**.
 3. Setup stops any running AddyOS, installs to `%LOCALAPPDATA%\AddyOS`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, configures GPU preference, asks whether to start at sign-in, and launches AddyOS.
 4. Silent install: `AddyOS-Setup.exe /S`.

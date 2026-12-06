@@ -514,6 +514,7 @@ namespace AddyOS
             if (id == "bell") { if (BellClicked != null) BellClicked(); return; } // test hooks: the bell and Search, which toggle
             if (id == "search") { if (SearchClicked != null) SearchClicked(); return; }
             if (id == "addy") { IslandForm.OpenAddy(); return; }
+            if (id == "addy-live") { IslandForm.OpenAddy(true); return; }
             if (id == "pcmanager") { OpenPcMenu(Width - 300); return; } // test hook: "@panel:pcmanager"
             if (id == "menu") { OpenMenu(0); return; } // test hook: "@panel:menu", the first menu bar menu
             if (panel == null || panelId != id) { TogglePanel(id); return; }

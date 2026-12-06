@@ -377,12 +377,20 @@ namespace AddyOS
                 interactionStatus = "IDLE";
                 lastError = "";
                 lastActivity = DateTime.UtcNow;
+                LastStage = "Connecting";
                 SetState(AddyLiveState.Connecting, "Connecting to Gemini Live...");
                 CancellationToken token = cts.Token;
-                ThreadPool.QueueUserWorkItem(_ => ConnectAndRun(apiKey, openMic, token));
+                var sessionThread = new Thread(() => ConnectAndRun(apiKey, openMic, token))
+                {
+                    IsBackground = true,
+                    Name = "AddyLiveSession"
+                };
+                sessionThread.Start();
             }
             return true;
         }
+
+        public static string LastStage = "";
 
         public static void StopSession(bool resumeWake = true)
         {
@@ -482,12 +490,6 @@ namespace AddyOS
         {
             var candidates = new List<string>();
             string sel = ModelSelection;
-            if (sel != "auto")
-            {
-                candidates.Add(sel);
-                return candidates;
-            }
-
             string err;
             List<string> live;
             lock (gate) { live = cachedLiveModels != null && cachedLiveModels.Count > 0 ? new List<string>(cachedLiveModels) : null; }
@@ -502,9 +504,16 @@ namespace AddyOS
             }
             if (filtered.Count == 0) filtered.AddRange(PreferredLiveOrder);
 
-            string cachedWorking = (SetCfg.Get("addy-working-model") ?? "").Trim();
-            if (cachedWorking.Length > 0 && filtered.Contains(cachedWorking))
-                candidates.Add(cachedWorking);
+            if (sel != "auto")
+            {
+                candidates.Add(sel);
+            }
+            else
+            {
+                string cachedWorking = (SetCfg.Get("addy-working-model") ?? "").Trim();
+                if (cachedWorking.Length > 0 && filtered.Contains(cachedWorking) && !candidates.Contains(cachedWorking))
+                    candidates.Add(cachedWorking);
+            }
 
             foreach (string pref in PreferredLiveOrder)
                 if (filtered.Contains(pref) && !candidates.Contains(pref)) candidates.Add(pref);
@@ -562,24 +571,38 @@ namespace AddyOS
             closeReason = null;
             shouldFallback = false;
             needsCompat = false;
+            CancellationTokenSource attemptCts = null;
+            System.Threading.Timer setupTimer = null;
+            bool timedOutSetup = false;
             try
             {
                 try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072 | (SecurityProtocolType)12288; }
                 catch { try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { } }
 
-                CleanupConnectionOnly();
+                CleanupSocketsAndAudioOnly();
+                if (token.IsCancellationRequested || intentionalStop) return true;
+
                 var socket = new ClientWebSocket();
                 socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                CancellationToken attemptToken = attemptCts.Token;
                 lock (gate)
                 {
                     if (token.IsCancellationRequested || intentionalStop) { socket.Dispose(); return true; }
                     ws = socket;
                 }
 
+                LastStage = "[1] Connecting (" + modelId + ")";
+                Program.Log("AddyLive [1] Connecting wss://generativelanguage.googleapis.com/ws/... (model=" + modelId + ")");
                 Uri uri = new Uri(WsEndpoint + Uri.EscapeDataString(apiKey));
-                socket.ConnectAsync(uri, token).GetAwaiter().GetResult();
+                using (var connectTimeout = new CancellationTokenSource(10000))
+                using (var connectLinked = CancellationTokenSource.CreateLinkedTokenSource(attemptToken, connectTimeout.Token))
+                {
+                    socket.ConnectAsync(uri, connectLinked.Token).ConfigureAwait(false).GetAwaiter().GetResult();
+                }
+                if (attemptToken.IsCancellationRequested || intentionalStop) return true;
 
-                // Prepare audio output first so incoming audio plays immediately.
+                // Prepare audio output first so incoming audio plays immediately after setupComplete.
                 var spk = new WaveOutStream(24000, rms =>
                 {
                     speakerLevel = rms;
@@ -594,11 +617,13 @@ namespace AddyOS
                 });
                 lock (gate)
                 {
-                    if (token.IsCancellationRequested || intentionalStop) { spk.Dispose(); return true; }
+                    if (attemptToken.IsCancellationRequested || intentionalStop) { spk.Dispose(); return true; }
                     speaker = spk;
                 }
 
                 // Send Live API setup message.
+                LastStage = "[2] Sending setup (" + modelId + ")";
+                Program.Log("AddyLive [2] WebSocket Open \u2014 sending setup");
                 var genCfg = new Dictionary<string, object>
                 {
                     { "responseModalities", new[] { "AUDIO" } },
@@ -640,10 +665,22 @@ namespace AddyOS
 
                 SendJson(new Dictionary<string, object> { { "setup", setup } });
 
+                // Enforce a 10-second handshake timeout waiting for setupComplete.
+                setupTimer = new System.Threading.Timer(_ =>
+                {
+                    if (!setupDone && !token.IsCancellationRequested && !intentionalStop)
+                    {
+                        timedOutSetup = true;
+                        Program.Log("AddyLive timeout after 10s waiting for setupComplete at stage: " + LastStage + " (model=" + modelId + ")");
+                        try { attemptCts.Cancel(); } catch { }
+                        try { socket.Abort(); } catch { }
+                    }
+                }, null, 10000, Timeout.Infinite);
+
                 // Start idle watchdog.
                 lock (gate)
                 {
-                    if (!token.IsCancellationRequested)
+                    if (!attemptToken.IsCancellationRequested)
                     {
                         idleTimer = new System.Threading.Timer(_ =>
                         {
@@ -658,14 +695,17 @@ namespace AddyOS
                     }
                 }
 
-                if (openMic)
-                {
-                    StartMic(token);
-                }
-
                 bool preSetupClose = false;
-                ReceiveLoop(socket, modelId, token, out closeReason, out preSetupClose);
+                ReceiveLoop(socket, modelId, openMic, attemptToken, setupTimer, out closeReason, out preSetupClose);
                 if (token.IsCancellationRequested || intentionalStop) return true;
+
+                if (timedOutSetup)
+                {
+                    closeReason = "Timed out after 10s waiting for setupComplete at " + LastStage;
+                    needsCompat = false;
+                    shouldFallback = true;
+                    return false;
+                }
 
                 if (preSetupClose)
                 {
@@ -685,12 +725,22 @@ namespace AddyOS
                 StopSession(true);
                 return true;
             }
-            catch (OperationCanceledException) { return true; }
+            catch (OperationCanceledException)
+            {
+                if (timedOutSetup && !token.IsCancellationRequested && !intentionalStop)
+                {
+                    closeReason = "Timed out after 10s waiting for setupComplete at " + LastStage;
+                    shouldFallback = true;
+                    return false;
+                }
+                return true;
+            }
             catch (Exception ex)
             {
                 if (token.IsCancellationRequested || intentionalStop) return true;
                 string msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
-                Program.Log("AddyLive exception (" + modelId + "): " + msg);
+                if (timedOutSetup) msg = "Timed out after 10s waiting for setupComplete at " + LastStage;
+                Program.Log("AddyLive exception (" + modelId + " at " + LastStage + "): " + msg);
                 closeReason = msg;
                 if (!setupDone)
                 {
@@ -705,10 +755,35 @@ namespace AddyOS
                 }
                 lastError = ShortError(msg);
                 SetState(AddyLiveState.Error, lastError);
-                CleanupConnectionOnly();
+                CleanupSocketsAndAudioOnly();
                 AddyWake.SetPaused(false);
                 return true;
             }
+            finally
+            {
+                if (setupTimer != null) try { setupTimer.Dispose(); } catch { }
+                if (attemptCts != null) try { attemptCts.Dispose(); } catch { }
+            }
+        }
+
+        static void CleanupSocketsAndAudioOnly()
+        {
+            ClientWebSocket oldWs;
+            WaveInStream oldMic;
+            WaveOutStream oldSpeaker;
+            System.Threading.Timer oldTimer;
+            lock (gate)
+            {
+                oldWs = ws; ws = null;
+                oldMic = mic; mic = null;
+                oldSpeaker = speaker; speaker = null;
+                oldTimer = idleTimer; idleTimer = null;
+                setupDone = false;
+            }
+            if (oldTimer != null) try { oldTimer.Dispose(); } catch { }
+            if (oldMic != null) try { oldMic.Dispose(); } catch { }
+            if (oldSpeaker != null) try { oldSpeaker.Dispose(); } catch { }
+            if (oldWs != null) { try { oldWs.Abort(); } catch { } try { oldWs.Dispose(); } catch { } }
         }
 
         static void TriggerReconnect(string apiKey, bool openMic)
@@ -722,47 +797,36 @@ namespace AddyOS
             {
                 Thread.Sleep(delayMs);
                 if (intentionalStop) return;
-                CleanupConnectionOnly();
+                CleanupSocketsAndAudioOnly();
                 lock (gate)
                 {
                     if (intentionalStop) return;
+                    if (cts != null) { try { cts.Cancel(); cts.Dispose(); } catch { } }
                     cts = new CancellationTokenSource();
                     setupDone = false;
                     goAwayReconnect = false;
                     CancellationToken nextToken = cts.Token;
-                    ThreadPool.QueueUserWorkItem(__ => ConnectAndRun(apiKey, openMic, nextToken));
+                    new Thread(() => ConnectAndRun(apiKey, openMic, nextToken)) { IsBackground = true, Name = "AddyLiveReconnect" }.Start();
                 }
             });
         }
 
         static void CleanupConnectionOnly()
         {
-            ClientWebSocket oldWs;
             CancellationTokenSource oldCts;
-            WaveInStream oldMic;
-            WaveOutStream oldSpeaker;
-            System.Threading.Timer oldTimer;
             lock (gate)
             {
-                oldWs = ws; ws = null;
                 oldCts = cts; cts = null;
-                oldMic = mic; mic = null;
-                oldSpeaker = speaker; speaker = null;
-                oldTimer = idleTimer; idleTimer = null;
-                setupDone = false;
             }
-            if (oldTimer != null) try { oldTimer.Dispose(); } catch { }
-            if (oldCts != null) try { oldCts.Cancel(); } catch { }
-            if (oldMic != null) try { oldMic.Dispose(); } catch { }
-            if (oldSpeaker != null) try { oldSpeaker.Dispose(); } catch { }
-            if (oldWs != null) { try { oldWs.Dispose(); } catch { } }
-            if (oldCts != null) try { oldCts.Dispose(); } catch { }
+            CleanupSocketsAndAudioOnly();
+            if (oldCts != null) { try { oldCts.Cancel(); } catch { } try { oldCts.Dispose(); } catch { } }
         }
 
         static void StartMic(CancellationToken token)
         {
             try
             {
+                AddyWake.SetPaused(true);
                 var w = new WaveInStream(16000, (pcm, rms) =>
                 {
                     micLevel = rms;
@@ -794,6 +858,8 @@ namespace AddyOS
                     if (token.IsCancellationRequested) { w.Dispose(); return; }
                     mic = w;
                 }
+                LastStage = "[5] Mic streaming";
+                Program.Log("AddyLive [5] Mic started (16kHz PCM, device=" + WaveInStream.DefaultDeviceName() + ")");
             }
             catch (Exception ex)
             {
@@ -803,22 +869,25 @@ namespace AddyOS
             }
         }
 
-        static void ReceiveLoop(ClientWebSocket socket, string modelId, CancellationToken token, out string closeReason, out bool preSetupClose)
+        static void ReceiveLoop(ClientWebSocket socket, string modelId, bool openMic, CancellationToken token, System.Threading.Timer setupTimer, out string closeReason, out bool preSetupClose)
         {
             closeReason = null;
             preSetupClose = false;
             var buf = new byte[65536];
             var json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+            int frameLogCount = 0;
             using (var ms = new MemoryStream())
             {
                 while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
                 {
                     ms.SetLength(0);
                     WebSocketReceiveResult res;
+                    WebSocketMessageType msgType = WebSocketMessageType.Text;
                     do
                     {
-                        res = socket.ReceiveAsync(new ArraySegment<byte>(buf), token).GetAwaiter().GetResult();
-                        if (res.MessageType == WebSocketMessageType.Close)
+                        res = socket.ReceiveAsync(new ArraySegment<byte>(buf), token).ConfigureAwait(false).GetAwaiter().GetResult();
+                        msgType = res.MessageType;
+                        if (msgType == WebSocketMessageType.Close)
                         {
                             string desc = res.CloseStatusDescription ?? "";
                             string statusStr = res.CloseStatus.HasValue ? res.CloseStatus.Value.ToString() : "Closed";
@@ -827,10 +896,19 @@ namespace AddyOS
                             preSetupClose = !setupDone;
                             return;
                         }
-                        if (res.Count > 0) ms.Write(buf, 0, res.Count);
+                        if (res.Count > 0 && (msgType == WebSocketMessageType.Binary || msgType == WebSocketMessageType.Text))
+                        {
+                            ms.Write(buf, 0, res.Count);
+                        }
                     } while (!res.EndOfMessage);
 
                     if (ms.Length == 0) continue;
+                    if (frameLogCount < 4)
+                    {
+                        frameLogCount++;
+                        LastStage = "[3] Recv frame (" + msgType + ", " + ms.Length + "B)";
+                        Program.Log("AddyLive [3] Recv frame (type=" + msgType + ", len=" + ms.Length + ")");
+                    }
                     string raw = Encoding.UTF8.GetString(ms.ToArray());
                     var root = json.DeserializeObject(raw) as Dictionary<string, object>;
                     if (root != null)
@@ -844,13 +922,13 @@ namespace AddyOS
                             closeReason = errTxt;
                             preSetupClose = !setupDone;
                         }
-                        HandleMessage(root);
+                        HandleMessage(root, openMic, token, setupTimer);
                     }
                 }
             }
         }
 
-        static void HandleMessage(Dictionary<string, object> msg)
+        static void HandleMessage(Dictionary<string, object> msg, bool openMic, CancellationToken token, System.Threading.Timer setupTimer)
         {
             object v;
             if (msg.ContainsKey("setupComplete"))
@@ -858,10 +936,17 @@ namespace AddyOS
                 setupDone = true;
                 reconnectAttempts = 0;
                 lastActivity = DateTime.UtcNow;
+                if (setupTimer != null) try { setupTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+                LastStage = "[4] setupComplete (" + activeConnectedModel + ")";
+                Program.Log("AddyLive [4] setupComplete received \u2014 starting mic & audio");
                 if (!string.IsNullOrWhiteSpace(activeConnectedModel))
                 {
                     try { SetCfg.Set("addy-working-model", activeConnectedModel, false); } catch { }
                     Program.Log("AddyLive connected with model '" + activeConnectedModel + "'");
+                }
+                if (openMic)
+                {
+                    StartMic(token);
                 }
                 SetState(AddyLiveState.Listening, StateLabel());
                 return;
@@ -1008,7 +1093,7 @@ namespace AddyOS
                 lock (sendGate)
                 {
                     if (socket.State != WebSocketState.Open || tokenSrc.IsCancellationRequested) return;
-                    socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, tokenSrc.Token).GetAwaiter().GetResult();
+                    socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, tokenSrc.Token).ConfigureAwait(false).GetAwaiter().GetResult();
                 }
             }
             catch (Exception ex)

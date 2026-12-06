@@ -255,6 +255,7 @@ namespace AddyOS
             sb.AppendLine("Active Model     : " + AddyLive.ActiveModelName);
             sb.AppendLine("Discovered Live  : " + string.Join(", ", AddyLive.DiscoveredModels().ToArray()));
             sb.AppendLine("Microphone       : " + AddyLive.MicDeviceName);
+            sb.AppendLine("Last Stage       : " + (string.IsNullOrEmpty(AddyLive.LastStage) ? "(none)" : AddyLive.LastStage));
             sb.AppendLine("Last Close/Error : " + (string.IsNullOrEmpty(AddyLive.LastCloseDetail) ? "(none)" : AddyLive.LastCloseDetail));
             sb.AppendLine();
             sb.AppendLine("Recent dock.log (last 35 lines):");

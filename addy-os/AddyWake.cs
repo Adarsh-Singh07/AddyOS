@@ -45,6 +45,7 @@ namespace AddyOS
         public static void SetPaused(bool value)
         {
             paused = value;
+            if (value) TeardownSync();
             Refresh();
         }
 

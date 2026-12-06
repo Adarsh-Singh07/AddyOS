@@ -334,15 +334,17 @@ namespace AddyOS
                 bool isErrBanner = reply && !offer && AddyLive.CurrentState == AddyLiveState.Error;
                 string[] chips = reply && !keep && !streaming && !offer && !isErrBanner && AddyTalk.On ? Chips() : new string[0];
                 float more = offer || isErrBanner || chips.Length > 0 ? 44 * s : 0;
-                float tall = keep ? 26 * s : reply ? g.MeasureString(body, font, (int)textW).Height + 4 : 0, textTop = Math.Max(ih + (AddyLive.IsActive ? 22 * s : 12 * s), AddyLive.IsActive ? 42 * s : 24 * s), card = weather ? 104 * s : 0;
+                float tall = keep ? 26 * s : reply ? g.MeasureString(body, font, (int)textW).Height + 4 : 0, textTop = Math.Max(ih + (AddyLive.IsActive || isErrBanner ? 28 * s : 12 * s), AddyLive.IsActive || isErrBanner ? 48 * s : 24 * s), card = weather ? 104 * s : 0;
+                bool liveBadge = AddyLive.IsActive || AddyLive.CurrentState == AddyLiveState.Error;
+                bool showWaveBars = AddyLive.IsActive && !reply && (AddyLive.CurrentState == AddyLiveState.Listening || AddyLive.CurrentState == AddyLiveState.Speaking || listening);
                 float wantW, wantH, rx, rt, rb;
                 if (ready) { wantW = 396 * s; wantH = 98 * s; rx = rt = rb = 46 * s; }
                 else if (reply) { wantW = panelW; wantH = Math.Min(most, textTop + past + tall + more + (card > 0 ? card + 26 * s : textTop)); rx = rt = rb = 38 * s; }
-                else if (thinking && !keep) { wantW = 232 * s; wantH = 74 * s; rx = 36 * s; rt = rb = 32 * s; }
+                else if (thinking && !keep) { wantW = liveBadge ? 296 * s : 232 * s; wantH = showWaveBars ? 104 * s : 88 * s; rx = 38 * s; rt = rb = 34 * s; }
                 else
                 {
                     float swell = listening ? amp : 0;
-                    wantW = 232 * s * (1 + 0.03f * swell); wantH = 80 * s * (1 + 0.05f * swell); // a pill: round ends
+                    wantW = (liveBadge ? 296 : 232) * s * (1 + 0.03f * swell); wantH = (showWaveBars ? 104 : 88) * s * (1 + 0.04f * swell); // a pill: round ends
                     rx = rt = rb = wantH / 2;
                 }
                 // never narrower than an island that is showing media or the time
@@ -386,14 +388,16 @@ namespace AddyOS
                     var inside = g.Save();
                     g.SetClip(path, CombineMode.Intersect);
 
-                    // the streak: it draws together into one bright point as thinking begins
+                    // Upper orb / wave lane strictly below the top notch and above the status badge.
+                    float orbBandTop = drop.Top + Math.Max(ih + 4 * s, 26 * s);
+                    float orbBandH = ready ? drop.Height - (orbBandTop - drop.Top) : 28 * s;
+                    float mid0 = orbBandTop + orbBandH * 0.5f;
                     float gather = 1 - thinkW, light = grown * Unit(1 - replyW * 2) * Unit(1.4f - thinkW * 1.8f);
-                    float mid0 = drop.Top + drop.Height * 0.5f;
-                    float waveWide = drop.Width * 0.92f * Math.Max(0.2f, gather); // listening: the wave, drawing in as the dots take over
-                    AddyLight.Wave(g, new RectangleF(cx - waveWide / 2, drop.Top, waveWide, drop.Height), t, amp, light * Unit(orbW + thinkW * 0.8f * (1 - readyW)));
+                    float waveWide = drop.Width * 0.86f * Math.Max(0.2f, gather);
+                    AddyLight.Wave(g, new RectangleF(cx - waveWide / 2, orbBandTop, waveWide, orbBandH), t, amp, light * Unit(orbW + thinkW * 0.8f * (1 - readyW)));
 
                     if (thinkW > 0.02f && replyW < 0.3f && !closed)
-                        AddyLight.Dots(g, cx, mid0, 12 * s, t, Unit(thinkW)); // the ring turns in the middle of the pill
+                        AddyLight.Dots(g, cx, mid0, 9.5f * s, t, Unit(thinkW)); // dedicated upper band, never overlaps status text below
 
                     if (reply)
                     {
@@ -447,29 +451,31 @@ namespace AddyOS
                     // Status indicator badge + Live Voice Waveform.
                     if (!closed && grown > 0.35f)
                     {
-                        string stText = AddyLive.StateLabel();
+                        string stText = isErrBanner ? "Gemini Live Unavailable" : AddyLive.StateLabel();
                         Color dotC = AddyLive.CurrentState == AddyLiveState.Error ? Color.FromArgb(255, 69, 58)
                             : AddyLive.CurrentState == AddyLiveState.Speaking ? Color.FromArgb(255, 179, 64)
                             : AddyLive.CurrentState == AddyLiveState.Listening ? Color.FromArgb(48, 209, 88)
                             : AddyLive.CurrentState == AddyLiveState.Connecting || AddyLive.CurrentState == AddyLiveState.Thinking ? Color.FromArgb(100, 180, 255)
                             : Color.FromArgb(165, 130, 255);
                         int sa = (int)(220 * grown);
-                        float badgeY = drop.Top + Math.Max(S.IdleSize.Height + 3 * s, 23 * s);
+                        float badgeY = (ready || reply)
+                            ? drop.Top + Math.Max(S.IdleSize.Height + 3 * s, 23 * s)
+                            : drop.Top + Math.Max(S.IdleSize.Height + 34 * s, 56 * s);
                         if (ready || listening || thinking || (reply && (AddyLive.IsActive || isErrBanner)))
                         {
-                            S.Dot(g, IslandSheet.A(dotC, sa), cx - g.MeasureString(stText, S.Small).Width / 2f - 8 * s, badgeY + 7 * s, 5 * s);
-                            S.Say(g, stText, S.Small, S.Gray(sa), new RectangleF(drop.Left + 24 * s, badgeY, drop.Width - 48 * s, 16 * s), StringAlignment.Center);
+                            S.Dot(g, IslandSheet.A(dotC, sa), cx - g.MeasureString(stText, S.Small).Width / 2f - 8 * s, badgeY + 7.5f * s, 5 * s);
+                            S.Say(g, stText, S.Small, S.Gray(sa), new RectangleF(drop.Left + 18 * s, badgeY, drop.Width - 36 * s, 17 * s), StringAlignment.Center);
                         }
-                        if (AddyLive.IsActive && !reply && (AddyLive.CurrentState == AddyLiveState.Listening || AddyLive.CurrentState == AddyLiveState.Speaking || listening))
+                        if (showWaveBars)
                         {
                             float[] bars = new float[16];
                             AddyLive.GetWaveform(bars);
                             float bw = 3 * s, barGap = 2.5f * s, totalW = bars.Length * (bw + barGap) - barGap;
-                            float wx = cx - totalW / 2f, wy = drop.Bottom - 18 * s;
+                            float wx = cx - totalW / 2f, wy = drop.Bottom - 13 * s;
                             for (int bi = 0; bi < bars.Length; bi++)
                             {
                                 float wave = bars[bi] * 0.75f + 0.12f * (float)Math.Abs(Math.Sin(t * 7 + bi * 0.45));
-                                float bh = (3 + 12 * Math.Min(1f, wave)) * s;
+                                float bh = (3 + 10 * Math.Min(1f, wave)) * s;
                                 Color bc = AddyLive.CurrentState == AddyLiveState.Speaking ? Color.FromArgb(sa, 255, 185, 80) : Color.FromArgb(sa, 120, 185, 255);
                                 using (var br = new SolidBrush(bc))
                                     g.FillRectangle(br, wx + bi * (bw + barGap), wy - bh / 2f, bw, bh);
