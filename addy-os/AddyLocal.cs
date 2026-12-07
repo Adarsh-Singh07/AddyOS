@@ -96,6 +96,12 @@ namespace AddyOS
                 AddyWake.Refresh(true);
                 BeginInvoke((Action)(() => { if (current == "island-addy") BuildPage("island-addy"); }));
             });
+            PickerRow(wake, "Wake sensitivity", AddyWake.SensitivityLabels, AddyWake.SensitivityIndex, i =>
+            {
+                AddyWake.SensitivityIndex = i;
+                AddyWake.Refresh(true);
+                return true;
+            }, "Could not update wake sensitivity.");
             Info(wake, "Wake listener", AddyWake.StatusText);
             Toggle(wake, "Push-to-Talk (off = continuous conversation)", AddyLive.PushToTalk, v => AddyLive.PushToTalk = v);
             Toggle(wake, "Headset / Full-duplex mode (off = Echo Guard)", AddyLive.HeadsetMode, v => AddyLive.HeadsetMode = v);
@@ -257,6 +263,7 @@ namespace AddyOS
             sb.AppendLine("Assistant Name   : " + AddyMemory.AssistantName);
             sb.AppendLine("Wake Phrases     : " + string.Join(", ", AddyMemory.WakePhrases().ToArray()));
             sb.AppendLine("Wake Status      : " + AddyWake.StatusText);
+            sb.AppendLine("Wake Guard       : Sink=" + AddyWake.HasDictationSink + ", MinConf=" + AddyWake.MinConfidence.ToString("0.00") + " (" + AddyWake.SensitivityLabels[AddyWake.SensitivityIndex] + ")");
             sb.AppendLine("Gemini Key Saved : " + (SecretsStore.Has(SecretsStore.GeminiApiKey) ? "Yes (DPAPI encrypted)" : "No"));
             sb.AppendLine("Live State       : " + AddyLive.CurrentState + " (" + AddyLive.StateLabel() + ")");
             sb.AppendLine("Last Turn TTFA   : " + (AddyLive.LastTurnLatencyMs > 0 ? AddyLive.LastTurnLatencyMs + " ms" : "(none)"));

@@ -206,6 +206,7 @@ namespace AddyOS
                     liveHooked = false;
                 }
                 if (AddyLive.IsActive) AddyLive.StopSession(true);
+                AddyWake.MarkClosed();
                 StopVoice(); SearchClosed();
                 foreach (var a in apps) a.Picture.Dispose();
                 apps.Clear();

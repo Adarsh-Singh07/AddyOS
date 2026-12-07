@@ -135,7 +135,7 @@ namespace AddyOS
         {
             if (id == HkNote) { OpenEntry(false); return true; }
             if (id == HkCalc) { OpenEntry(true); return true; }
-            if (id == HkAddy) { if (IslandSheet.ShowingAddy) IslandSheet.CloseOpen(); else if (Enabled) OpenAddy(); return true; } // the same keys close it
+            if (id == HkAddy) { if (IslandSheet.ShowingAddy) IslandSheet.CloseOpen(); else if (Enabled) OpenAddy(false, "hotkey"); return true; } // the same keys close it
             return false;
         }
 

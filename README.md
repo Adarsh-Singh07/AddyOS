@@ -15,7 +15,12 @@
 
 ---
 
-## ✨ What's New in AddyOS v1.2.2
+## ✨ What's New in AddyOS v1.2.3
+
+- **Zero False Wake Triggers (`AddyWake.cs`)**: Adds a `DictationGrammar` rejection sink alongside the wake grammar so ambient noise and room speech are absorbed instead of force-matched; raises default confidence gate to `0.88` with a **Wake sensitivity** picker (`Strict (0.88)` / `Balanced (0.82)` / `Sensitive (0.75)`) in **Settings > Addy**; trims default greetings to `Hey, Hello, Okay, Wake up`; adds a `2.5s` post-close debounce; and logs exact `OpenAddy(source=...)` triggers in `dock.log`.
+- **Direct Spotify Song & Playlist Autoplay + UIAutomation Verification (`AddyTools.cs`)**: Resolves exact `spotify:track:<id>`, `spotify:playlist:<id>`, and `spotify:album:<id>` URIs, focuses Desktop Spotify, invokes the content-area `Play` button via `System.Windows.Automation`, falls back cleanly if still paused, and verifies the live `"Artist - Track"` playing title.
+
+## ✨ Earlier in v1.2.2
 
 - **Sub-500ms `gemini-4-live` Priority & `thinkingLevel: MINIMAL`**: Prioritizes benchmark-verified `gemini-4-live` (`425–463 ms` Conv TTFA, **`399 ms` Tool TTFA** with `thinkingLevel: "MINIMAL"`), followed by `gemini-3.8-live` and `gemini-2.5-flash-native-audio-preview-09-2025`, demoting the slow `22s`-timeout models and automatically bypassing stale cached `@addy-last-good-model` entries.
 
@@ -458,7 +463,7 @@ AddyOS replaces upstream local GGUF inference with **Addy**, a real-time convers
 **Only one AddyOS install is supported.** Installing again, or installing a newer version, replaces the existing one in `%LOCALAPPDATA%\AddyOS`. Do not keep several copies or versions side by side. Install from File Explorer by double-clicking the installer; do not launch it from a sandboxed or packaged app's shell (such as a terminal inside another app), because per-user paths are redirected there and the install or restart can fail with a "path does not exist" popup.
 
 ### Single-file installer or Portable ZIP
-1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.2-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
+1. Download `AddyOS-Setup.exe` or `AddyOS-v1.2.3-win64.zip` from the [Releases page](https://github.com/Adarsh-Singh07/AddyOS/releases/latest). Optionally verify checksums against `SHA256SUMS.txt` (`certutil -hashfile AddyOS-Setup.exe SHA256`).
 2. Double-click `AddyOS-Setup.exe` (or extract the zip and run `AddyOS.exe` / `Install.bat`). If SmartScreen says "Windows protected your PC" for the unsigned binary, click **More info > Run anyway**.
 3. Setup stops any running AddyOS, installs to `%LOCALAPPDATA%\AddyOS`, adds a Start Menu shortcut and a *Settings > Apps > Installed apps* entry, configures GPU preference, asks whether to start at sign-in, and launches AddyOS.
 4. Silent install: `AddyOS-Setup.exe /S`.

@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Automation;
 using System.Windows.Forms;
 
 namespace AddyOS
@@ -29,6 +30,8 @@ namespace AddyOS
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern bool SetCursorPos(int X, int Y);
+        [DllImport("user32.dll")] static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
         delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
@@ -954,21 +957,405 @@ namespace AddyOS
             return searchUrl;
         }
 
-        internal static string ResolveSpotifyTrackUri(string query)
+        internal static string ResolveSpotifyUri(string query, out string kind, out string webUrl)
         {
+            kind = "track";
+            webUrl = null;
             string q = (query ?? "").Trim();
             if (q.Length == 0) return null;
+
+            string low = q.ToLowerInvariant();
+            string wantKind = "track";
+            if (Regex.IsMatch(low, @"\b(playlist|mix|mixtape|essentials|radio)\b")) wantKind = "playlist";
+            else if (Regex.IsMatch(low, @"\b(album|lp|ep)\b")) wantKind = "album";
+
+            string clean = Regex.Replace(q, @"\b(on\s+spotify|spotify|play)\b", " ", RegexOptions.IgnoreCase);
+            if (wantKind == "playlist") clean = Regex.Replace(clean, @"\b(playlist)\b", " ", RegexOptions.IgnoreCase);
+            clean = Regex.Replace(clean, @"\s+", " ").Trim();
+            if (clean.Length == 0) clean = q;
+
+            string html = HttpGetString("https://lite.duckduckgo.com/lite/?q=" + Uri.EscapeDataString("site:open.spotify.com/" + wantKind + " " + clean), 2000);
+            if (!string.IsNullOrEmpty(html))
+            {
+                string pattern = @"open\.spotify\.com(?:%2[fF]|/)(?:intl-[a-z-]+(?:%2[fF]|/))?(track|playlist|album)(?:%2[fF]|/)([A-Za-z0-9]{22})";
+                Match m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    kind = m.Groups[1].Value.ToLowerInvariant();
+                    string id = m.Groups[2].Value;
+                    webUrl = "https://open.spotify.com/" + kind + "/" + id;
+                    return "spotify:" + kind + ":" + id;
+                }
+            }
+
+            kind = wantKind;
+            webUrl = "https://open.spotify.com/search/" + Uri.EscapeDataString(clean);
+            return null;
+        }
+
+        internal static string ResolveSpotifyTrackUri(string query)
+        {
+            string kind, web;
+            return ResolveSpotifyUri(query, out kind, out web);
+        }
+
+        static IntPtr FindSpotifyWindow()
+        {
+            RECT r;
+            return FindMainSpotifyWindow(out r);
+        }
+
+        static IntPtr FindMainSpotifyWindow(out RECT winRect)
+        {
+            IntPtr best = IntPtr.Zero;
+            RECT bestRect = new RECT();
+            foreach (TopWindowInfo w in EnumTopWindows())
+            {
+                if (!string.Equals(w.ProcessName, "Spotify", StringComparison.OrdinalIgnoreCase)) continue;
+                var cls = new StringBuilder(64);
+                GetClassName(w.Hwnd, cls, cls.Capacity);
+                if (cls.ToString() == "#32770") continue;
+                RECT rc;
+                if (GetWindowRect(w.Hwnd, out rc) && (rc.Right - rc.Left) > 400 && (rc.Bottom - rc.Top) > 300)
+                {
+                    best = w.Hwnd;
+                    bestRect = rc;
+                    break;
+                }
+            }
+            winRect = bestRect;
+            return best;
+        }
+
+        static void CloseAnySpotifyNotRespondingDialog()
+        {
+            foreach (TopWindowInfo w in EnumTopWindows())
+            {
+                if (!string.Equals(w.ProcessName, "Spotify", StringComparison.OrdinalIgnoreCase)) continue;
+                var cls = new StringBuilder(64);
+                GetClassName(w.Hwnd, cls, cls.Capacity);
+                if (cls.ToString() == "#32770")
+                {
+                    try { PostMessage(w.Hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero); } catch { }
+                }
+            }
+        }
+
+        static string GetSpotifyExecutablePath()
+        {
+            string alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\Spotify.exe");
+            if (File.Exists(alias)) return alias;
+            string roaming = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Spotify\Spotify.exe");
+            if (File.Exists(roaming)) return roaming;
+            return null;
+        }
+
+        static string GetWindowTitleText(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return "";
+            int len = GetWindowTextLength(hwnd);
+            if (len <= 0) return "";
+            var sb = new StringBuilder(len + 1);
+            GetWindowText(hwnd, sb, sb.Capacity);
+            return sb.ToString().Trim();
+        }
+
+        static bool IsSpotifyTitlePlaying(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            string t = title.Trim();
+            if (string.Equals(t, "Spotify", StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.Equals(t, "Spotify Free", StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.Equals(t, "Spotify Premium", StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
+        static bool HasSpotifySearchUia(IntPtr hwnd, out AutomationElement searchBox)
+        {
+            searchBox = null;
+            if (hwnd == IntPtr.Zero) return false;
             try
             {
-                string html = HttpGetString("https://html.duckduckgo.com/html/?q=" + Uri.EscapeDataString("site:open.spotify.com/track " + q), 3500);
-                if (!string.IsNullOrEmpty(html))
+                AutomationElement root = AutomationElement.FromHandle(hwnd);
+                if (root == null) return false;
+                AutomationElement box = root.FindFirst(
+                    TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox));
+                if (box != null)
                 {
-                    Match m = Regex.Match(html, @"open\.spotify\.com(?:/intl-[a-z-]+)?/track/([A-Za-z0-9]{22})");
-                    if (m.Success) return "spotify:track:" + m.Groups[1].Value;
+                    searchBox = box;
+                    return true;
                 }
             }
             catch { }
-            return null;
+            return false;
+        }
+
+        static void ClickScreenCenter(System.Windows.Rect br)
+        {
+            if (br.IsEmpty || br.Width <= 0 || br.Height <= 0) return;
+            int cx = (int)Math.Round(br.Left + br.Width / 2.0);
+            int cy = (int)Math.Round(br.Top + br.Height / 2.0);
+            SetCursorPos(cx, cy);
+            Thread.Sleep(40);
+            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+        }
+
+        static bool InvokeOrClickElement(AutomationElement el)
+        {
+            if (el == null) return false;
+            try
+            {
+                object patObj;
+                if (el.TryGetCurrentPattern(InvokePattern.Pattern, out patObj))
+                {
+                    ((InvokePattern)patObj).Invoke();
+                    return true;
+                }
+            }
+            catch { }
+            try
+            {
+                ClickScreenCenter(el.Current.BoundingRectangle);
+                return true;
+            }
+            catch { }
+            return false;
+        }
+
+        static IntPtr FindChromeRenderWidget(IntPtr parent)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumChildWindows(parent, (h, lp) =>
+            {
+                var cls = new StringBuilder(128);
+                GetClassName(h, cls, cls.Capacity);
+                if (cls.ToString().IndexOf("Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    found = h;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        static void PostTypeSearchQuery(IntPtr spHwnd, AutomationElement searchBox, string text)
+        {
+            if (searchBox == null || string.IsNullOrEmpty(text)) return;
+            IntPtr targetHwnd = FindChromeRenderWidget(spHwnd);
+            if (targetHwnd == IntPtr.Zero) targetHwnd = spHwnd;
+
+            int existingLen = 0;
+            try
+            {
+                object vpObj;
+                if (searchBox.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj))
+                {
+                    string cur = ((ValuePattern)vpObj).Current.Value ?? "";
+                    existingLen = cur.Length;
+                }
+            }
+            catch { }
+
+            try { searchBox.SetFocus(); } catch { }
+            Thread.Sleep(260);
+
+            if (existingLen > 0)
+            {
+                for (int i = 0; i < existingLen + 4; i++)
+                {
+                    PostMessage(targetHwnd, 0x0100, (IntPtr)0x2E, IntPtr.Zero);
+                    PostMessage(targetHwnd, 0x0100, (IntPtr)0x08, IntPtr.Zero);
+                    PostMessage(targetHwnd, 0x0101, (IntPtr)0x08, IntPtr.Zero);
+                }
+                Thread.Sleep(120);
+            }
+
+            foreach (char ch in text)
+            {
+                PostMessage(targetHwnd, 0x0102, (IntPtr)ch, (IntPtr)1);
+                Thread.Sleep(12);
+            }
+            Thread.Sleep(160);
+            PostMessage(targetHwnd, 0x0100, (IntPtr)0x0D, (IntPtr)0x001C0001);
+            PostMessage(targetHwnd, 0x0102, (IntPtr)0x0D, (IntPtr)0x001C0001);
+            PostMessage(targetHwnd, 0x0101, (IntPtr)0x0D, (IntPtr)0xC01C0001);
+        }
+
+        static IntPtr EnsureAccessibleSpotifyWindow(out RECT winRect, out AutomationElement searchBox)
+        {
+            winRect = new RECT();
+            searchBox = null;
+            CloseAnySpotifyNotRespondingDialog();
+
+            IntPtr hwnd = FindMainSpotifyWindow(out winRect);
+            if (hwnd != IntPtr.Zero && HasSpotifySearchUia(hwnd, out searchBox))
+                return hwnd;
+
+            string spExe = GetSpotifyExecutablePath();
+            foreach (Process p in Process.GetProcessesByName("Spotify"))
+            {
+                try { p.Kill(); } catch { }
+                finally { p.Dispose(); }
+            }
+            Thread.Sleep(1500);
+
+            if (!string.IsNullOrEmpty(spExe))
+                Process.Start(new ProcessStartInfo(spExe, "--force-renderer-accessibility") { UseShellExecute = true });
+            else
+                Process.Start(new ProcessStartInfo("spotify:") { UseShellExecute = true });
+
+            for (int i = 0; i < 30; i++)
+            {
+                Thread.Sleep(500);
+                hwnd = FindMainSpotifyWindow(out winRect);
+                if (hwnd != IntPtr.Zero)
+                {
+                    string t = GetWindowTitleText(hwnd);
+                    if ((t.Length > 0 && t != "Spotify") || i >= 10)
+                    {
+                        if (HasSpotifySearchUia(hwnd, out searchBox))
+                        {
+                            try
+                            {
+                                AutomationElement root = AutomationElement.FromHandle(hwnd);
+                                var btns = root != null ? root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)) : null;
+                                if (btns != null && btns.Count > 25)
+                                {
+                                    Thread.Sleep(600);
+                                    return hwnd;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            return FindMainSpotifyWindow(out winRect);
+        }
+
+        static bool TrySearchAndPlaySpotify(IntPtr spHwnd, RECT winRect, AutomationElement searchBox, string query, string wantKind, bool hasDirectUri, out string clickedButtonName)
+        {
+            clickedButtonName = "";
+            if (spHwnd == IntPtr.Zero) return false;
+            try
+            {
+                AutomationElement root = AutomationElement.FromHandle(spHwnd);
+                if (root == null) return false;
+
+                if (searchBox == null) HasSpotifySearchUia(spHwnd, out searchBox);
+
+                string searchText = Regex.Replace(query ?? "", @"\b(on\s+spotify|spotify|play)\b", " ", RegexOptions.IgnoreCase);
+                if (wantKind == "playlist") searchText = Regex.Replace(searchText, @"\b(playlist)\b", " ", RegexOptions.IgnoreCase);
+                searchText = Regex.Replace(searchText, @"\s+", " ").Trim();
+                if (searchText.Length == 0) searchText = (query ?? "").Trim();
+                string searchLow = searchText.ToLowerInvariant();
+
+                if (!hasDirectUri && searchBox != null)
+                {
+                    PostTypeSearchQuery(spHwnd, searchBox, searchText);
+                    Thread.Sleep(2400);
+                }
+
+                if (wantKind == "playlist")
+                {
+                    AutomationElementCollection filterBtns = root.FindAll(
+                        TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                    if (filterBtns != null)
+                    {
+                        foreach (AutomationElement fb in filterBtns)
+                        {
+                            try
+                            {
+                                if (fb.Current.IsOffscreen) continue;
+                                if (!string.Equals((fb.Current.Name ?? "").Trim(), "Playlists", StringComparison.OrdinalIgnoreCase)) continue;
+                                if (fb.Current.BoundingRectangle.Left < winRect.Left + 260) continue;
+                                InvokeOrClickElement(fb);
+                                Thread.Sleep(1500);
+                                break;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+
+                string[] tokens = Regex.Split(searchLow, @"[^\p{L}\p{N}]+");
+                AutomationElement best = null;
+                int bestScore = -1;
+
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    AutomationElementCollection buttons = root.FindAll(
+                        TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                    if (buttons != null)
+                    {
+                        foreach (AutomationElement btn in buttons)
+                        {
+                            string name = "";
+                            try { name = (btn.Current.Name ?? "").Trim(); } catch { continue; }
+                            if (name.Length == 0) continue;
+                            bool offscreen = false;
+                            try { offscreen = btn.Current.IsOffscreen; } catch { }
+                            if (offscreen) continue;
+
+                            System.Windows.Rect br = System.Windows.Rect.Empty;
+                            try { br = btn.Current.BoundingRectangle; } catch { }
+                            if (br.IsEmpty || br.Width <= 0 || br.Height <= 0) continue;
+                            if (br.Left < winRect.Left + 260) continue;
+                            if ((br.Top + br.Height / 2.0) >= (winRect.Bottom > winRect.Top + 160 ? winRect.Bottom - 95 : winRect.Bottom)) continue;
+
+                            string low = name.ToLowerInvariant();
+                            bool isPlayWord = low == "play";
+                            bool isPlayNamed = low.StartsWith("play ") && !low.StartsWith("play on ") && !low.StartsWith("play queue") && !low.StartsWith("play previous");
+                            if (!isPlayWord && !isPlayNamed) continue;
+
+                            int score = isPlayNamed ? 10 : 1;
+                            int matchedTokens = 0;
+                            foreach (string tk in tokens)
+                            {
+                                if (tk.Length >= 2 && low.Contains(tk))
+                                {
+                                    score += 100;
+                                    matchedTokens++;
+                                }
+                            }
+                            if (wantKind == "playlist")
+                            {
+                                if (low.Contains("playlist")) score += 25;
+                            }
+                            else
+                            {
+                                if (low.Contains(" by ")) score += 50; // prefer official track row "Play <Track> by <Artist>" over random compilations
+                                if (!searchLow.Contains("cover") && low.Contains("cover")) score -= 40;
+                                if (!searchLow.Contains("karaoke") && low.Contains("karaoke")) score -= 40;
+                                if (!searchLow.Contains("lofi") && low.Contains("lofi")) score -= 30;
+                                if (!searchLow.Contains("version") && low.Contains("version")) score -= 25;
+                            }
+                            if (!hasDirectUri && matchedTokens == 0) continue;
+
+                            if (score > bestScore)
+                            {
+                                bestScore = score;
+                                best = btn;
+                            }
+                        }
+                    }
+                    if (best != null) break;
+                    Thread.Sleep(700);
+                }
+
+                if (best == null) return false;
+                try { clickedButtonName = best.Current.Name ?? "Play"; } catch { clickedButtonName = "Play"; }
+                return InvokeOrClickElement(best);
+            }
+            catch (Exception ex) { Program.Log("AddyTools UIA Spotify: " + ex.Message); }
+            return false;
         }
 
         internal static Dictionary<string, object> PlayMediaDirect(string query, string service)
@@ -984,37 +1371,67 @@ namespace AddyOS
             if (svc == "spotify")
             {
                 bool hasDesktopSpotify = HasSpotifyProtocolOrInstall();
-                string trackUri = ResolveSpotifyTrackUri(q);
+                string kind, webUrl;
+                string spotifyUri = ResolveSpotifyUri(q, out kind, out webUrl);
                 if (hasDesktopSpotify)
                 {
-                    string uri = trackUri ?? ("spotify:search:" + encoded);
-                    Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
-                    ThreadPool.QueueUserWorkItem(_ =>
+                    RECT winRect;
+                    AutomationElement searchBox;
+                    IntPtr spHwnd = EnsureAccessibleSpotifyWindow(out winRect, out searchBox);
+                    string titleBefore = GetWindowTitleText(spHwnd);
+
+                    if (spotifyUri != null)
                     {
-                        Thread.Sleep(950);
-                        try
-                        {
-                            FocusTopWindow("spotify");
-                            Thread.Sleep(150);
-                            if (trackUri != null) SendVk(0x0D);
-                            Thread.Sleep(120);
-                            bool playing = Feed.Media != null && Feed.Media.Playing;
-                            if (!playing) SendVk(0xB3);
-                        }
-                        catch { }
-                    });
+                        Process.Start(new ProcessStartInfo(spotifyUri) { UseShellExecute = true });
+                        Thread.Sleep(1600);
+                        spHwnd = FindMainSpotifyWindow(out winRect);
+                    }
+
+                    bool uiaClicked = false;
+                    string uiaBtn = "";
+                    if (spHwnd != IntPtr.Zero)
+                    {
+                        WinUtil.Focus(spHwnd);
+                        uiaClicked = TrySearchAndPlaySpotify(spHwnd, winRect, searchBox, q, kind, spotifyUri != null, out uiaBtn);
+                    }
+
+                    string titleAfter = "";
+                    bool playing = false;
+                    for (int poll = 0; poll < 6; poll++)
+                    {
+                        Thread.Sleep(450);
+                        titleAfter = GetWindowTitleText(spHwnd);
+                        playing = IsSpotifyTitlePlaying(titleAfter) && (titleAfter != titleBefore || uiaClicked);
+                        if (playing) break;
+                    }
+
+                    string finalUri = spotifyUri ?? ("spotify:search:" + encoded);
+                    Program.Log("PlayMedia Spotify query='" + q + "' uri=" + finalUri + " uiaClicked=" + uiaClicked + "('" + uiaBtn + "') playing=" + playing + " titleAfter='" + titleAfter + "'");
+
+                    string msg;
+                    if (playing && !string.IsNullOrEmpty(titleAfter))
+                        msg = "Now playing on Spotify: " + titleAfter + ".";
+                    else if (uiaClicked)
+                        msg = "Clicked '" + uiaBtn + "' in Spotify for '" + q + "'.";
+                    else
+                        msg = "Opened Spotify for '" + q + "', but could not find a matching playable result via UIAutomation.";
+
                     return new Dictionary<string, object>
                     {
                         { "ok", true },
-                        { "uri", uri },
-                        { "message", (trackUri != null ? "Playing track '" : "Searching and playing '") + q + "' in Spotify." }
+                        { "uri", finalUri },
+                        { "kind", kind },
+                        { "uiaClicked", uiaClicked },
+                        { "uiaButton", uiaBtn },
+                        { "playing", playing },
+                        { "nowPlayingTitle", titleAfter },
+                        { "message", msg }
                     };
                 }
-                string webUrl = trackUri != null
-                    ? ("https://open.spotify.com/track/" + trackUri.Substring("spotify:track:".Length))
-                    : ("https://open.spotify.com/search/" + encoded);
-                Process.Start(new ProcessStartInfo(webUrl) { UseShellExecute = true });
-                return new Dictionary<string, object> { { "ok", true }, { "url", webUrl }, { "message", "Opened '" + q + "' in Spotify Web." } };
+
+                string openWeb = webUrl ?? ("https://open.spotify.com/search/" + encoded);
+                Process.Start(new ProcessStartInfo(openWeb) { UseShellExecute = true });
+                return new Dictionary<string, object> { { "ok", true }, { "url", openWeb }, { "kind", kind }, { "message", "Opened '" + q + "' in Spotify Web." } };
             }
 
             string watchUrl = ResolveYouTubeWatchUrl(q);

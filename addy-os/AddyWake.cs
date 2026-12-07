@@ -16,9 +16,37 @@ namespace AddyOS
         static Action onWake;
         static volatile bool paused;
         static volatile bool running;
+        static volatile bool sinkLoaded;
         static volatile string statusText = "Off";
         static volatile string activePhrase = "";
         static DateTime lastWake = DateTime.MinValue;
+        static DateTime lastCloseUtc = DateTime.MinValue;
+
+        public static readonly string[] SensitivityLabels = { "Strict (0.88)", "Balanced (0.82)", "Sensitive (0.75)" };
+        static readonly float[] SensitivityThresholds = { 0.88f, 0.82f, 0.75f };
+
+        public static int SensitivityIndex
+        {
+            get
+            {
+                int i;
+                if (!int.TryParse((SetCfg.Get("addy-wake-sensitivity") ?? "").Trim(), out i)) return 0;
+                return Math.Max(0, Math.Min(2, i));
+            }
+            set
+            {
+                int i = Math.Max(0, Math.Min(2, value));
+                SetCfg.Set("addy-wake-sensitivity", i.ToString(), false);
+            }
+        }
+
+        public static float MinConfidence { get { return SensitivityThresholds[SensitivityIndex]; } }
+        public static bool HasDictationSink { get { return sinkLoaded; } }
+
+        public static void MarkClosed()
+        {
+            lastCloseUtc = DateTime.UtcNow;
+        }
 
         public static bool Enabled
         {
@@ -46,6 +74,7 @@ namespace AddyOS
         {
             paused = value;
             if (value) TeardownSync();
+            else MarkClosed();
             Refresh();
         }
 
@@ -95,14 +124,35 @@ namespace AddyOS
                 var e = new SpeechRecognitionEngine();
                 e.SetInputToDefaultAudioDevice();
                 var gb = new GrammarBuilder(choices) { Culture = e.RecognizerInfo.Culture };
-                e.LoadGrammar(new Grammar(gb));
+                var wakeGrammar = new Grammar(gb) { Name = "AddyWakeGrammar" };
+                e.LoadGrammar(wakeGrammar);
+
+                // DictationGrammar rejection sink absorbs background room noise / normal conversation
+                // so SAPI does not force-match unrelated audio onto a closed wake grammar.
+                bool hasSink = false;
+                try
+                {
+                    var sink = new DictationGrammar { Name = "DictationRejectSink" };
+                    e.LoadGrammar(sink);
+                    hasSink = true;
+                }
+                catch (Exception exSink)
+                {
+                    Program.Log("AddyWake sink note: " + exSink.Message);
+                }
+                sinkLoaded = hasSink;
+
                 e.SpeechRecognized += (s, a) =>
                 {
-                    if (a == null || a.Result == null || a.Result.Confidence < 0.55f) return;
+                    if (a == null || a.Result == null || a.Result.Grammar != wakeGrammar) return;
+                    float minConf = MinConfidence;
+                    if (a.Result.Confidence < minConf) return;
                     if (paused || Muted || !Enabled) return;
-                    if ((DateTime.UtcNow - lastWake).TotalMilliseconds < 1500) return;
-                    lastWake = DateTime.UtcNow;
-                    Program.Log("AddyWake heard '" + a.Result.Text + "' (conf=" + a.Result.Confidence.ToString("0.00") + ")");
+                    DateTime now = DateTime.UtcNow;
+                    if ((now - lastWake).TotalMilliseconds < 2500) return;
+                    if ((now - lastCloseUtc).TotalMilliseconds < 2500) return;
+                    lastWake = now;
+                    Program.Log("AddyWake triggered '" + a.Result.Text + "' (conf=" + a.Result.Confidence.ToString("0.00") + ", min=" + minConf.ToString("0.00") + ", sink=" + sinkLoaded + ")");
                     paused = true;
                     Teardown();
                     PlayChime();
@@ -128,7 +178,7 @@ namespace AddyOS
                     string preview = string.Join(" / ", phrases.ToArray());
                     if (preview.Length > 48) preview = phrases[0] + " (+" + (phrases.Count - 1) + " more)";
                     statusText = "Listening (" + preview + ")";
-                    Program.Log("AddyWake listening for: " + string.Join(", ", phrases.ToArray()));
+                    Program.Log("AddyWake listening for: " + string.Join(", ", phrases.ToArray()) + " (sink=" + sinkLoaded + ", minConf=" + MinConfidence.ToString("0.00") + ")");
                 }
             }
             catch (Exception ex)

@@ -513,8 +513,8 @@ namespace AddyOS
             if (id == "close") { ClosePanel(); CloseMenu(); return; } // test hook: "@panel:close"
             if (id == "bell") { if (BellClicked != null) BellClicked(); return; } // test hooks: the bell and Search, which toggle
             if (id == "search") { if (SearchClicked != null) SearchClicked(); return; }
-            if (id == "addy") { IslandForm.OpenAddy(); return; }
-            if (id == "addy-live") { IslandForm.OpenAddy(true); return; }
+            if (id == "addy") { IslandForm.OpenAddy(false, "menubar-click"); return; }
+            if (id == "addy-live") { IslandForm.OpenAddy(true, "menubar-live"); return; }
             if (id == "pcmanager") { OpenPcMenu(Width - 300); return; } // test hook: "@panel:pcmanager"
             if (id == "menu") { OpenMenu(0); return; } // test hook: "@panel:menu", the first menu bar menu
             if (panel == null || panelId != id) { TogglePanel(id); return; }
@@ -1016,7 +1016,7 @@ namespace AddyOS
             }
             double pose = active ? 1.3 + Environment.TickCount / 420.0 : 1.3;
             AddyOrb.Draw(g, right + 8f, BaseHeight / 2f, 16f, pose, orbAmp, 255);
-            AddHit("addy", right - 5, 26, () => { ClosePanel(); IslandForm.OpenAddy(); });
+            AddHit("addy", right - 5, 26, () => { ClosePanel(); IslandForm.OpenAddy(false, "topbar-orb"); });
             right -= 12;
             };
             blocks["dictation"] = () =>

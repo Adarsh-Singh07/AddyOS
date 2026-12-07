@@ -17,7 +17,7 @@ namespace AddyOS
                 () => IslandForm.OpenQuickNoteFromTile(),
                 () => After(() => ScreenCapture.Take(ShotKind.Region, 0, true)),
                 () => After(() => ScreenCapture.ToggleRecord()),
-                () => After(() => { if (IslandForm.OpenAddy() == null) Program.Log("Quick Actions: Addy is off or the Island is not running"); }),
+                () => After(() => { if (IslandForm.OpenAddy(false, "quick-actions") == null) Program.Log("Quick Actions: Addy is off or the Island is not running"); }),
                 () => After(() => { if (IslandForm.CanOpenTimers) IslandForm.OpenTimersFromBar(); else Program.Log("Quick Actions: Island timers are off"); }),
                 () => After(() => { string t = RenameBox.Show("", "New reminder"); if (!string.IsNullOrWhiteSpace(t)) { IslandNotes.Add(t.Trim()); IslandForm.DeskRemindersChanged(); } }),
             };

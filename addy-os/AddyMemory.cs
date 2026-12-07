@@ -36,7 +36,7 @@ namespace AddyOS
 
         public static string WakePhrase { get { return "Hey " + AssistantName; } }
 
-        public const string DefaultGreetings = "Hey, Hi, Hello, OK, Okay, Yo, Wake up, Listen";
+        public const string DefaultGreetings = "Hey, Hello, Okay, Wake up";
 
         public static string WakeGreetingsRaw
         {

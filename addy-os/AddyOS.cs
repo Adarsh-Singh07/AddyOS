@@ -291,7 +291,7 @@ Typography.Configure(AppPaths.Config); Program.T("typo");
                     AddyBrainStore.StartScheduler();
                     System.Threading.ThreadPool.QueueUserWorkItem(_ => { System.Threading.Thread.Sleep(3500); AddyTools.WarmAppIndex(); });
                     RecycleBin.SyncDesktopVisibility();
-                    AddyWake.Start(() => { try { if (!island.IsDisposed && island.IsHandleCreated) island.BeginInvoke((Action)(() => IslandForm.OpenAddy(true))); } catch { } });
+                    AddyWake.Start(() => { try { if (!island.IsDisposed && island.IsHandleCreated) island.BeginInvoke((Action)(() => IslandForm.OpenAddy(true, "wake"))); } catch { } });
                     TrafficLightOverlay.Start();
                     Displays.Start(); // monitor list is read in the background and re-read on display changes
                     Panels.WarmControlCenter();
@@ -2716,7 +2716,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 if (preview != null) preview.Close();
                 MissionControl.DismissForLaunch();
                 if (IslandSheet.ShowingAddy) IslandSheet.CloseOpen();
-                else IslandForm.OpenAddy();
+                else IslandForm.OpenAddy(false, "dock-click");
                 return;
             }
             if (it.Kind == Kind.Widget)
@@ -3178,7 +3178,7 @@ Program.Mark = "RebuildItems:layout"; items = list; Program.Slow("RebuildItems.A
                 if (it.Kind == Kind.Addy)
                 {
                     string assistant = AddyMemory.AssistantName;
-                    list.Add(MenuEntry.Item("Open " + assistant, null, () => IslandForm.OpenAddy()));
+                    list.Add(MenuEntry.Item("Open " + assistant, null, () => IslandForm.OpenAddy(false, "tray-menu")));
                     list.Add(MenuEntry.Item("Hide " + assistant + " from Dock", null, () => { SetCfg.SetBool("dock-addy", false); RebuildItems(); }));
                     list.Add(MenuEntry.Item(assistant + " Settings...", null, () => SettingsForm.ShowSettings("island-addy")));
                     list.Add(MenuEntry.Sep());

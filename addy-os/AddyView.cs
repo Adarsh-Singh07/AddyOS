@@ -46,10 +46,11 @@ namespace AddyOS
         }
 
         // From the menu bar icon, Dock icon, wake word, or shortcut: the open stack or the idle pill grows into Addy.
-        public static IslandSheet OpenAddy(bool startLive = false)
+        public static IslandSheet OpenAddy(bool startLive = false, string source = "unknown")
         {
             IslandForm f = live;
             if (f == null || f.IsDisposed || !AddyOn) return null;
+            Program.Log("OpenAddy(source=" + source + ", live=" + startLive + ")");
             f.EnsureCards();
             sheetOwner = f;
             bool island = Enabled && !Fullscreen.Active;
@@ -88,7 +89,7 @@ namespace AddyOS
         void AddyTest(string request)
         {
             IslandSheet.TestMode = true;
-            IslandSheet sheet = OpenAddy();
+            IslandSheet sheet = OpenAddy(false, "test-hook");
             if (sheet == null) { IslandSheet.TestMode = false; return; }
             var view = sheet.View as AddyView;
             if (view != null && request.StartsWith("~chat ")) { AddyChatTest(view, request.Substring(6).Split('|')); return; }
